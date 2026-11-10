@@ -1,0 +1,587 @@
+// strategies_backtests/helios/tests/arbiter/test_auction.rs
+#![allow(unused_imports, dead_code)]
+
+use std::sync::Arc;
+use std::collections::HashMap;
+use smallvec::SmallVec;
+
+use ferro_trade::strategy::TickContext;
+use ferro_trade::data::{DataView, RawDataCache};
+use ferro_trade::backtest::manager::IndicatorManager;
+use ferro_trade::broker::position::Position;
+
+use helios::strategy::sensors::HeliosSensors;
+use helios::strategy::core_v3::matrix::MarketMatrixV3;
+use helios::strategy::core_v3::config::HeliosConfigV3;
+use helios::strategy::core_v3::gatekeeper::MarketRegime;
+use helios::strategy::core_v3::arbiter::{
+    HeliosArbiter, Proposal, SignalType, ScannerId, AuctionStatus, TacticalScanner,
+};
+
+#[derive(Clone)]
+pub struct MockScanner {
+    pub id: ScannerId,
+    pub proposal: Option<Proposal>,
+}
+
+impl TacticalScanner for MockScanner {
+    fn id(&self) -> ScannerId { self.id }
+    fn scan(&self, _tick: &TickContext, _sensors: &HeliosSensors, _matrix: &MarketMatrixV3, _config: &HeliosConfigV3) -> Option<Proposal> {
+        self.proposal.clone()
+    }
+    fn clone_box(&self) -> Box<dyn TacticalScanner> {
+        Box::new(self.clone())
+    }
+}
+
+
+
+#[test]
+fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
+    use ferro_trade::data::{RawDataCache, DataView};
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::position::Position;
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: std::sync::Arc::new(vec![0i64; len]),
+        open: std::sync::Arc::new(vec![2000.0; len]),
+        high: std::sync::Arc::new(vec![2001.0; len]),
+        low: std::sync::Arc::new(vec![1999.0; len]),
+        close: std::sync::Arc::new(vec![2000.0; len]),
+        volume: std::sync::Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.arbiter.min_confidence_threshold = 0.50;
+    config.arbiter.chaos_veto_threshold = 0.65;
+    config.arbiter.min_natr_threshold = 0.0010;
+    config.risk_management.risk_base.leverage = 20.0;
+    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15; // Trần 15% ROE (0.75% giá = 15 giá)
+
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
+    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]); // 0.10% > 0.04% micro floor
+    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 -> Trending regime
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+
+    // Mock proposal với SL = 1970.0 (cách 30 giá = 1.5% giá ở 20x = 30% ROE > 15% ROE)
+    let deep_sl_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.90, // Tự tin rất cao nhưng SL sâu
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1970.0),
+        suggested_tp: None,
+    };
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(deep_sl_prop),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    // 🛡️ [TODO-AUDIT-NEW-04]: Proposal có SL cấu trúc rộng (30% ROE > 15% ROE) nhưng an toàn thanh lý sàn
+    // PHẢI được APPROVE và giữ nguyên SL thô để RiskManager::clamp_sl_price kẹp lại tại mod.rs!
+    assert!(decision.is_approved, "Proposal có SL cấu trúc 30% ROE (> 15% ROE) PHẢI được APPROVE!");
+    assert_eq!(decision.winning_scanner, Some(ScannerId::TrendPullback));
+    assert_eq!(decision.final_sl, Some(1970.0), "Arbiter phải giữ nguyên SL thô 1970.0 để mod.rs:332 clamp!");
+    assert_eq!(decision.auction_ledger.len(), 1);
+    assert_eq!(decision.auction_ledger[0].status, AuctionStatus::Won);
+    assert!(decision.auction_ledger[0].reason.contains("passed to RiskManager for clamping"));
+}
+
+#[test]
+fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
+    use ferro_trade::data::{RawDataCache, DataView};
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::position::Position;
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: std::sync::Arc::new(vec![0i64; len]),
+        open: std::sync::Arc::new(vec![2000.0; len]),
+        high: std::sync::Arc::new(vec![2001.0; len]),
+        low: std::sync::Arc::new(vec![1999.0; len]),
+        close: std::sync::Arc::new(vec![2000.0; len]),
+        volume: std::sync::Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.arbiter.min_confidence_threshold = 0.50;
+    config.risk_management.risk_base.leverage = 20.0;
+    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
+
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]);
+    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
+    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 -> Trending regime
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+
+    // Mock proposal với SL = 1850.0 (cách 150 giá = 7.5% giá ở 20x, vượt xa khoảng cách thanh lý an toàn ~4.42%)
+    let kamikaze_sl_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.95,
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1850.0),
+        suggested_tp: None,
+    };
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(kamikaze_sl_prop),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    assert!(!decision.is_approved, "Proposal có SL vi phạm khoảng cách thanh lý an toàn PHẢI bị VETO!");
+    assert_eq!(decision.auction_ledger.len(), 1);
+    assert_eq!(decision.auction_ledger[0].status, AuctionStatus::LiquidationRiskVeto);
+}
+
+#[test]
+fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
+    use ferro_trade::data::{RawDataCache, DataView};
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::position::Position;
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: std::sync::Arc::new(vec![0i64; len]),
+        open: std::sync::Arc::new(vec![2000.0; len]),
+        high: std::sync::Arc::new(vec![2001.0; len]),
+        low: std::sync::Arc::new(vec![1999.0; len]),
+        close: std::sync::Arc::new(vec![2000.0; len]),
+        volume: std::sync::Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.arbiter.min_confidence_threshold = 0.50;
+    config.arbiter.chaos_veto_threshold = 0.65;
+    config.arbiter.min_natr_threshold = 0.0010;
+    config.risk_management.risk_base.leverage = 20.0;
+    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
+
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
+    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]); // 0.10% > 0.04% micro floor
+    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 -> Trending regime
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+
+    // Mock proposal với SL = 1990.0 (cách 10 giá = 0.5% giá ở 20x = 10% ROE <= 15% ROE)
+    let safe_sl_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.85,
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(safe_sl_prop),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    assert!(decision.is_approved, "Proposal có SL cấu trúc 10% ROE (<= 15% ROE) PHẢI được APPROVE!");
+    assert_eq!(decision.winning_scanner, Some(ScannerId::TrendPullback));
+    assert_eq!(decision.final_sl, Some(1990.0));
+}
+
+#[test]
+fn test_selective_routing_matrix_contract() {
+    // 1. Trending: Cho phép TrendPullback, MomentumIgnition, AbsorptionScout. Cấm 3 scanner còn lại.
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::Trending).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::Trending).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::Trending).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::Trending).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::Trending).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AnomalyFade, MarketRegime::Trending).0);
+
+    // 2. RangeBound: Cho phép RangeOscillator, AbsorptionScout, ClimaxReversal, AnomalyFade. Cấm TrendPullback, MomentumIgnition.
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::RangeBound).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::RangeBound).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::RangeBound).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AnomalyFade, MarketRegime::RangeBound).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::RangeBound).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::RangeBound).0);
+
+    // 3. Breakout: Cho phép MomentumIgnition, AbsorptionScout. Cấm 4 scanner còn lại.
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::Breakout).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::Breakout).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::Breakout).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::Breakout).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::Breakout).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AnomalyFade, MarketRegime::Breakout).0);
+
+    // 4. Các chế độ rủi ro an toàn: Cấm tuyệt đối toàn bộ
+    for id in &[
+        ScannerId::TrendPullback,
+        ScannerId::MomentumIgnition,
+        ScannerId::RangeOscillator,
+        ScannerId::ClimaxReversal,
+        ScannerId::AnomalyFade,
+        ScannerId::AbsorptionScout,
+    ] {
+        assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::VolatilityFlatline).0);
+        assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::TurbulentChaos).0);
+        assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::DataAnomaly).0);
+    }
+}
+
+#[test]
+fn test_arbiter_process_tick_selective_routing_ledger() {
+    use ferro_trade::data::{RawDataCache, DataView};
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::position::Position;
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: std::sync::Arc::new(vec![0i64; len]),
+        open: std::sync::Arc::new(vec![2000.0; len]),
+        high: std::sync::Arc::new(vec![2001.0; len]),
+        low: std::sync::Arc::new(vec![1999.0; len]),
+        close: std::sync::Arc::new(vec![2000.0; len]),
+        volume: std::sync::Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.arbiter.min_confidence_threshold = 0.50;
+    config.risk_management.risk_base.leverage = 20.0;
+    config.tactical_sniper.range.max_initial_sl_pct = 0.15;
+    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
+
+    // Cấu hình thị trường RangeBound (ADX = 12.0 < 25.0, ER = 0.10 < 0.35, Squeeze = 0.50)
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]);
+    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
+    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.adx = std::sync::Arc::new(vec![12.0; len]);
+    sensors.efficiency_ratio = std::sync::Arc::new(vec![0.10; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = std::sync::Arc::new(vec![0.50; len]);
+
+    // Đề xuất 1: TrendPullback (Long, raw 0.90) - Không hợp lệ trong RangeBound!
+    let trend_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.90,
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+
+    // Đề xuất 2: RangeOscillator (Long, raw 0.75) - Hợp lệ trong RangeBound!
+    let range_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.75,
+        scanner_id: ScannerId::RangeOscillator,
+        suggested_sl: Some(1992.0),
+        suggested_tp: None,
+    };
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(trend_prop),
+    }));
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::RangeOscillator,
+        proposal: Some(range_prop),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+
+    // KẾT QUẢ KỲ VỌNG:
+    // 1. Quyết định được APPROVE vì có RangeOscillator hợp lệ.
+    assert!(decision.is_approved);
+    // 2. Winner PHẢI là RangeOscillator dù TrendPullback có raw_score cao hơn (0.90 vs 0.75)
+    // vì TrendPullback đã bị Selective Routing từ chối!
+    assert_eq!(decision.winning_scanner, Some(ScannerId::RangeOscillator));
+    // 3. Sổ cái đấu thầu (Auction Ledger) phải ghi nhận đầy đủ 2 proposals
+    assert_eq!(decision.auction_ledger.len(), 2);
+
+    let trend_candidate = decision.auction_ledger.iter().find(|c| c.scanner_id == ScannerId::TrendPullback).unwrap();
+    assert_eq!(trend_candidate.status, AuctionStatus::RegimeIneligible(MarketRegime::RangeBound));
+    assert!(trend_candidate.reason.contains("Ineligible in RangeBound regime"));
+
+    let range_candidate = decision.auction_ledger.iter().find(|c| c.scanner_id == ScannerId::RangeOscillator).unwrap();
+    assert_eq!(range_candidate.status, AuctionStatus::Won);
+}
+
+#[test]
+fn test_intra_regime_fair_auction_pattern_quality_wins() {
+    use ferro_trade::data::{RawDataCache, DataView};
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::position::Position;
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: std::sync::Arc::new(vec![0i64; len]),
+        open: std::sync::Arc::new(vec![2000.0; len]),
+        high: std::sync::Arc::new(vec![2001.0; len]),
+        low: std::sync::Arc::new(vec![1999.0; len]),
+        close: std::sync::Arc::new(vec![2000.0; len]),
+        volume: std::sync::Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.arbiter.min_confidence_threshold = 0.50;
+    config.risk_management.risk_base.leverage = 20.0;
+    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
+    config.tactical_sniper.momentum.max_initial_sl_pct = 0.15;
+
+    // Cấu hình thị trường Trending mạnh mẽ (ADX = 32.0 >= 25.0, ER = 0.45 >= 0.35)
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]);
+    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
+    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.adx = std::sync::Arc::new(vec![32.0; len]);
+    sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+
+    // Đề xuất 1: TrendPullback (Long, raw 0.75, SL = 1990.0) - Hợp lệ trong Trending!
+    let trend_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.75,
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+
+    // Đề xuất 2: MomentumIgnition (Long, raw 0.88, SL = 1992.0) - Cùng hợp lệ trong Trending!
+    let mom_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.88,
+        scanner_id: ScannerId::MomentumIgnition,
+        suggested_sl: Some(1992.0),
+        suggested_tp: None,
+    };
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(trend_prop),
+    }));
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::MomentumIgnition,
+        proposal: Some(mom_prop),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+
+    // KẾT QUẢ KỲ VỌNG:
+    // 1. Quyết định được APPROVE vì cả 2 đều hợp lệ trong Trending và vượt min_confidence_threshold
+    assert!(decision.is_approved);
+    // 2. Winner PHẢI là MomentumIgnition vì có điểm tự tin Pattern Quality cao hơn (0.88 > 0.75)
+    assert_eq!(decision.winning_scanner, Some(ScannerId::MomentumIgnition));
+    let expected_conf = HeliosArbiter::compute_calibrated_confidence(0.88, config.tactical_sniper.momentum.min_activation_score);
+    assert!((decision.final_confidence - expected_conf).abs() < 1e-6);
+    assert_eq!(decision.final_sl, Some(1992.0));
+    // 3. Sổ cái đấu thầu (Auction Ledger) phải ghi nhận đầy đủ 2 proposals
+    assert_eq!(decision.auction_ledger.len(), 2);
+
+    let mom_candidate = decision.auction_ledger.iter().find(|c| c.scanner_id == ScannerId::MomentumIgnition).unwrap();
+    assert_eq!(mom_candidate.status, AuctionStatus::Won);
+
+    let trend_candidate = decision.auction_ledger.iter().find(|c| c.scanner_id == ScannerId::TrendPullback).unwrap();
+    assert_eq!(trend_candidate.status, AuctionStatus::RunnerUp);
+    assert!(trend_candidate.reason.contains("Subordinate to winner on same side"));
+}
+
+#[test]
+fn test_arbiter_vetos_inverted_sl_proposal() {
+    use ferro_trade::data::{RawDataCache, DataView};
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::position::Position;
+    use smallvec::SmallVec;
+    use std::collections::HashMap;
+
+    // 🛡️ [TODO-AUDIT-NEW-05]: Kiểm chứng Arbiter VETO dứt khoát proposal có SL ngược chiều (Inverted SL)
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: std::sync::Arc::new(vec![0i64; len]),
+        open: std::sync::Arc::new(vec![2000.0; len]),
+        high: std::sync::Arc::new(vec![2001.0; len]),
+        low: std::sync::Arc::new(vec![1999.0; len]),
+        close: std::sync::Arc::new(vec![2000.0; len]),
+        volume: std::sync::Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.arbiter.min_confidence_threshold = 0.50;
+    config.risk_management.risk_base.leverage = 20.0;
+    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
+    config.tactical_sniper.momentum.max_initial_sl_pct = 0.15;
+
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]);
+    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
+    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.adx = std::sync::Arc::new(vec![32.0; len]);
+    sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+
+    // Đề xuất 1: Long nhưng SL = 2005.0 (> Entry 2000.0) -> Dị tật Inverted SL
+    let inverted_long_prop = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.90, // Điểm rất cao nhưng SL dị tật
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(2005.0),
+        suggested_tp: None,
+    };
+
+    // Đề xuất 2: Short nhưng SL = 1995.0 (< Entry 2000.0) -> Dị tật Inverted SL
+    let inverted_short_prop = Proposal {
+        signal_type: SignalType::Short,
+        raw_score: 0.85,
+        scanner_id: ScannerId::MomentumIgnition,
+        suggested_sl: Some(1995.0),
+        suggested_tp: None,
+    };
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(inverted_long_prop),
+    }));
+    arbiter.add_scanner(Box::new(MockScanner {
+        id: ScannerId::MomentumIgnition,
+        proposal: Some(inverted_short_prop),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+
+    // KẾT QUẢ KỲ VỌNG:
+    // 1. Toàn bộ phiên đấu thầu bị từ chối phê duyệt (is_approved = false)
+    assert!(!decision.is_approved, "Arbiter tuyệt đối không được phê duyệt khi mọi proposal đều bị Inverted SL!");
+    assert_eq!(decision.winning_scanner, None);
+
+    // 2. Cả 2 đề xuất đều bị gán StructuralRiskVeto trong Auction Ledger
+    assert_eq!(decision.auction_ledger.len(), 2);
+    for candidate in &decision.auction_ledger {
+        assert_eq!(candidate.status, AuctionStatus::StructuralRiskVeto);
+        assert!(
+            candidate.reason.contains("Inverted SL: suggested SL violates position direction"),
+            "Lý do VETO phải chỉ rõ Inverted SL: {}",
+            candidate.reason
+        );
+    }
+}
