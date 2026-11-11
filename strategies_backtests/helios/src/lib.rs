@@ -1,11 +1,11 @@
 // strategies_backtests/helios/src/lib.rs
-// strategies_backtests/helios/src/lib.rs
 
 pub mod types;
 pub mod sensors;
 pub mod matrix;
 pub mod gatekeeper;
 pub mod scanners;
+pub mod arbiter;
 pub mod strategy;
 pub mod utils; // Đăng ký module utils
 
