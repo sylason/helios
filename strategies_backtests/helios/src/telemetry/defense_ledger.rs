@@ -9,8 +9,8 @@
 //!
 //! Tách biệt 100% tầng logic tính toán với việc thu thập số liệu kiểm toán.
 
-use crate::strategy::core_v3::gatekeeper::{GateEvaluation, GateVetoReason, MarketRegime};
-use crate::strategy::core_v3::arbiter::{ArbiterDecision, AuctionStatus};
+use crate::gatekeeper::{GateEvaluation, GateVetoReason, MarketRegime};
+use crate::arbiter::{ArbiterDecision, AuctionStatus};
 
 /// Helper chuẩn hóa định dạng timestamp mili-giây UTC sang chuỗi hiển thị YYYY-MM-DD HH:MM:SS
 fn format_utc_ts(ts_ms: i64) -> String {

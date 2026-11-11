@@ -9,9 +9,9 @@
 //! Tách biệt 100% tầng trình diễn (Presentation Layer) khỏi tầng logic chiến lược (Domain Core).
 
 use ferro_trade::strategy::TickContext;
-use crate::strategy::core_v3::arbiter::{ArbiterDecision, AuctionStatus, SignalType};
-use crate::strategy::sensors::HeliosSensors;
-use crate::strategy::core_v3::matrix::MarketMatrixV3;
+use crate::arbiter::{ArbiterDecision, AuctionStatus, SignalType};
+use crate::sensors::HeliosSensors;
+use crate::matrix::MarketMatrixV3;
 
 pub struct DecisionCardFormatter;
 

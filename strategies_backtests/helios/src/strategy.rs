@@ -1,12 +1,28 @@
-// strategies_backtests/helios/src/strategy/core_v3/mod.rs
+// strategies_backtests/helios/src/strategy.rs
 
-pub mod arbiter;
-pub mod matrix;
+// Re-export crate root modules để duy trì tính tương thích
 pub use crate::scanners;
-pub mod risk;
-pub mod config;
-pub mod normalization;
-pub mod gatekeeper;
+pub use crate::sensors;
+pub use crate::matrix;
+pub use crate::gatekeeper;
+pub use crate::arbiter;
+pub use crate::risk;
+pub use crate::config;
+pub use crate::telemetry;
+
+/// Tương thích ngược: Re-export toàn bộ module cũ từ `core_v3` trỏ về các module phẳng tại crate root.
+pub mod core_v3 {
+    pub use super::HeliosStrategyV3;
+    pub use crate::scanners as scanners;
+    pub use crate::sensors as sensors;
+    pub use crate::matrix as matrix;
+    pub use crate::gatekeeper as gatekeeper;
+    pub use crate::arbiter as arbiter;
+    pub use crate::risk as risk;
+    pub use crate::config as config;
+    pub use crate::telemetry as telemetry;
+    pub use crate::sensors::normalizer as normalization;
+}
 
 use std::collections::HashMap;
 
@@ -15,15 +31,14 @@ use ferro_trade::optimizer::DnaMappable;
 use ferro_trade::strategy::{InitContext, Strategy, TickContext};
 use ferro_trade::broker::policies::RiskPolicy;
 
-use crate::strategy::core_v3::config::HeliosConfigV3;
-use crate::strategy::sensors::HeliosSensors;
-use crate::strategy::core_v3::matrix::MarketMatrixV3;
-use crate::strategy::core_v3::arbiter::{HeliosArbiter, SignalType, ScannerId, AuctionStatus};
-use crate::strategy::core_v3::risk::RiskManager;
+use crate::config::HeliosConfigV3;
+use crate::sensors::HeliosSensors;
+use crate::matrix::MarketMatrixV3;
+use crate::arbiter::{HeliosArbiter, SignalType, ScannerId, AuctionStatus};
+use crate::risk::RiskManager;
 use tracing::warn;
 
-pub mod telemetry;
-use telemetry::{DecisionCardFormatter, DefenseLedger};
+use crate::telemetry::{DecisionCardFormatter, DefenseLedger};
 
 /// Chiến lược Helios V3.3 - Clean Quant Architecture
 #[derive(Clone, Debug)]
