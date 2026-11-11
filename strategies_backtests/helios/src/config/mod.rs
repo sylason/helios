@@ -1,0 +1,159 @@
+// strategies_backtests/helios/src/config/mod.rs
+
+pub mod indicators;
+pub mod gatekeeper;
+pub mod arbiter;
+pub mod tactical;
+pub mod risk;
+
+pub use indicators::*;
+pub use gatekeeper::*;
+pub use arbiter::*;
+pub use tactical::*;
+pub use risk::*;
+
+pub use crate::matrix::MatrixConfig;
+
+use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
+use serde::Deserialize;
+
+/// CẤU TRÚC TỔNG THỂ (Root Config V3.3)
+#[derive(Debug, Clone, Deserialize, Default, DnaMappableMacro)]
+pub struct HeliosConfigV3 {
+    #[dna(nest)]
+    pub indicators: IndicatorsConfig,
+    #[dna(nest)]
+    pub matrix: MatrixConfig,
+    #[dna(nest)]
+    pub arbiter: ArbiterConfig,
+    #[dna(nest)]
+    pub tactical_sniper: TacticalSniperConfig,
+    #[dna(nest)]
+    pub risk_management: RiskManagementConfig,
+    #[serde(default)]
+    #[dna(skip)]
+    pub macro_regime: MacroRegimeConfig,
+    #[dna(nest)]
+    #[serde(default)]
+    pub circuit_breaker: FlashCrashBreakerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
+pub struct WarmupConfig {
+    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    pub num: usize,
+}
+
+impl Default for WarmupConfig {
+    fn default() -> Self {
+        Self { num: 50 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferro_trade::optimizer::DnaMappable;
+
+    #[test]
+    fn test_helios_config_v3_default_has_no_zero_periods() {
+        let config = HeliosConfigV3::default();
+        assert!(config.indicators.kama.short_period > 0);
+        assert!(config.indicators.kama.long_period > 0);
+        assert!(config.indicators.adx.period > 0);
+        assert!(config.indicators.rsi_trend.period > 0);
+        assert!(config.indicators.rsi_reversal.period > 0);
+        assert!(config.indicators.rsi_momentum.period > 0);
+        assert!(config.indicators.bbands.period > 0);
+        assert!(config.indicators.keltner.period > 0);
+        assert!(config.indicators.macd.fast > 0);
+        assert!(config.indicators.macd.slow > 0);
+        assert!(config.indicators.macd.signal > 0);
+        assert!(config.indicators.stoch_trend.period > 0);
+        assert!(config.indicators.atr.period > 0);
+        assert!(config.indicators.natr.period > 0);
+        assert!(config.indicators.mfi.period > 0);
+        assert!(config.indicators.vol_ma.period > 0);
+        assert!(config.indicators.vwma.period > 0);
+        assert!(config.indicators.price_z_score.lookback > 0);
+        assert!(config.indicators.vol_z_score.lookback > 0);
+        assert!(config.matrix.kama_slope_scale_atr > 0.0);
+        assert!(config.tactical_sniper.pullback.max_initial_sl_pct > 0.0);
+        assert!(config.tactical_sniper.momentum.max_initial_sl_pct > 0.0);
+        assert!(config.tactical_sniper.reversal.max_initial_sl_pct > 0.0);
+        assert!(config.tactical_sniper.absorption.max_initial_sl_pct > 0.0);
+        assert!(config.risk_management.stop_management.time_countdown_bars > 0);
+    }
+
+    #[test]
+    fn test_price_and_vol_zscore_params_dna_independence() {
+        assert_eq!(PriceZScoreParams::DNA_WIDTH, 2);
+        assert_eq!(VolZScoreParams::DNA_WIDTH, 2);
+        assert_eq!(AtrParams::DNA_WIDTH, 2);
+
+        // Kiểm tra parameter definitions
+        let p_defs = PriceZScoreParams::parameter_defs();
+        assert_eq!(p_defs.len(), 2);
+        assert_eq!(p_defs[0].0, "lookback");
+        assert_eq!(p_defs[1].0, "timeframe");
+
+        let v_defs = VolZScoreParams::parameter_defs();
+        assert_eq!(v_defs.len(), 2);
+        assert_eq!(v_defs[0].0, "lookback");
+        assert_eq!(v_defs[1].0, "timeframe");
+
+        // Kiểm tra IndicatorsConfig có chứa các khóa độc lập
+        let ind_defs = IndicatorsConfig::parameter_defs();
+        let has_price_lookback = ind_defs.iter().any(|(k, _)| k == "price_z_score.lookback");
+        let has_price_tf = ind_defs.iter().any(|(k, _)| k == "price_z_score.timeframe");
+        let has_vol_lookback = ind_defs.iter().any(|(k, _)| k == "vol_z_score.lookback");
+        let has_vol_tf = ind_defs.iter().any(|(k, _)| k == "vol_z_score.timeframe");
+
+        assert!(has_price_lookback, "Phải có indicators.price_z_score.lookback");
+        assert!(has_price_tf, "Phải có indicators.price_z_score.timeframe");
+        assert!(has_vol_lookback, "Phải có indicators.vol_z_score.lookback");
+        assert!(has_vol_tf, "Phải có indicators.vol_z_score.timeframe");
+    }
+
+    #[test]
+    fn test_micro_sensors_timeframe_subset() {
+        let p_defs = PriceZScoreParams::parameter_defs();
+        let p_tf_def = &p_defs[1].1;
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = p_tf_def {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert!(str_values.contains(&"1m"));
+            assert!(str_values.contains(&"3m"));
+            assert!(str_values.contains(&"5m"));
+            assert!(!str_values.contains(&"1h"), "Price Z-score không được chứa 1h");
+            assert!(!str_values.contains(&"4h"), "Price Z-score không được chứa 4h");
+        } else {
+            panic!("timeframe phải là ParamDefinition::Options");
+        }
+
+        let atr_defs = AtrParams::parameter_defs();
+        let atr_tf_def = &atr_defs[1].1;
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = atr_tf_def {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert!(str_values.contains(&"1m"));
+            assert!(str_values.contains(&"3m"));
+            assert!(str_values.contains(&"5m"));
+            assert!(!str_values.contains(&"1h"), "AtrParams không được chứa 1h");
+            assert!(!str_values.contains(&"4h"), "AtrParams không được chứa 4h");
+        } else {
+            panic!("timeframe phải là ParamDefinition::Options");
+        }
+
+        let natr_defs = NAtrParams::parameter_defs();
+        let natr_tf_def = &natr_defs[1].1;
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = natr_tf_def {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert!(str_values.contains(&"15m"));
+            assert!(str_values.contains(&"1h"));
+            assert!(str_values.contains(&"4h"));
+            assert!(!str_values.contains(&"1m"), "NAtrParams không được chứa 1m");
+            assert!(!str_values.contains(&"5m"), "NAtrParams không được chứa 5m");
+        } else {
+            panic!("timeframe phải là ParamDefinition::Options");
+        }
+    }
+}
