@@ -13,9 +13,9 @@ use ferro_trade::broker::actions::Action;
 use ferro_trade::broker::trade::Trade;
 
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::gatekeeper::{RegimeGatekeeper, MarketRegime, GateVetoReason, GateEvaluation};
+use helios::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::gatekeeper::{RegimeGatekeeper, MarketRegime, GateVetoReason, GateEvaluation};
 
 struct MockTickEnv {
     data_view: DataView,

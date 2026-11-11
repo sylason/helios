@@ -10,19 +10,6 @@ pub use crate::risk;
 pub use crate::config;
 pub use crate::telemetry;
 
-/// Tương thích ngược: Re-export toàn bộ module cũ từ `core_v3` trỏ về các module phẳng tại crate root.
-pub mod core_v3 {
-    pub use super::HeliosStrategyV3;
-    pub use crate::scanners as scanners;
-    pub use crate::sensors as sensors;
-    pub use crate::matrix as matrix;
-    pub use crate::gatekeeper as gatekeeper;
-    pub use crate::arbiter as arbiter;
-    pub use crate::risk as risk;
-    pub use crate::config as config;
-    pub use crate::telemetry as telemetry;
-    pub use crate::sensors::normalizer as normalization;
-}
 
 use std::collections::HashMap;
 

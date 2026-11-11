@@ -13,11 +13,11 @@ mod tests {
     use ferro_trade::broker::trade::Trade;
 
     use helios::strategy::sensors::HeliosSensors;
-    use helios::strategy::core_v3::matrix::MarketMatrixV3;
-    use helios::strategy::core_v3::config::HeliosConfigV3;
-    use helios::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-    use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-    use helios::strategy::core_v3::risk::RiskManager;
+    use helios::matrix::MarketMatrixV3;
+    use helios::config::HeliosConfigV3;
+    use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+    use helios::scanners::absorption::AbsorptionScanner;
+    use helios::risk::RiskManager;
 
     #[test]
     fn test_absorption_sl_spring_geometry() {
@@ -736,8 +736,8 @@ mod tests {
     
     #[test]
     fn test_absorption_falling_knife_blocked_by_macro_trend() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -853,8 +853,8 @@ mod tests {
 
     #[test]
     fn test_absorption_valid_accumulation_in_neutral_range() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-        use helios::strategy::core_v3::arbiter::{TacticalScanner, SignalType};
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::arbiter::{TacticalScanner, SignalType};
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -926,8 +926,8 @@ mod tests {
 
     #[test]
     fn test_absorption_spring_geometry_wick_deep_close_controlled() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-        use helios::strategy::core_v3::arbiter::{TacticalScanner, SignalType};
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::arbiter::{TacticalScanner, SignalType};
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1002,7 +1002,7 @@ mod tests {
 
     #[test]
     fn test_absorption_blocks_chasing_when_close_crosses_middle() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
+        use helios::scanners::absorption::AbsorptionScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1065,7 +1065,7 @@ mod tests {
 
     #[test]
     fn test_absorption_blocks_marubozu_knife_at_lower_band() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
+        use helios::scanners::absorption::AbsorptionScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1129,8 +1129,8 @@ mod tests {
 
     #[test]
     fn test_absorption_upthrust_short_symmetric() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-        use helios::strategy::core_v3::arbiter::{TacticalScanner, SignalType};
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::arbiter::{TacticalScanner, SignalType};
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1204,8 +1204,8 @@ mod tests {
 
     #[test]
     fn test_absorption_blocks_deep_underground_breakdown() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1276,8 +1276,8 @@ mod tests {
 
     #[test]
     fn test_absorption_blocks_runaway_breakout() {
-        use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;

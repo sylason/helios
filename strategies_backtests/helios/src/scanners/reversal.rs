@@ -24,12 +24,12 @@
 //!   + Short: Khi z_score > 0.0, close > kama_mid, CLV <= -min_clv, MFI >= 100 - mfi_thresh. SL: high + wick_buffer, TP: Some(kama_mid).
 
 use ferro_trade::strategy::TickContext;
-use crate::strategy::sensors::HeliosSensors;
-use crate::strategy::core_v3::matrix::MarketMatrixV3;
-use crate::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-use crate::strategy::core_v3::config::HeliosConfigV3;
-use crate::strategy::core_v3::normalization::{sat_unbounded, convex_combine};
-use crate::strategy::core_v3::risk::RiskManager;
+use crate::sensors::HeliosSensors;
+use crate::matrix::MarketMatrixV3;
+use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use crate::config::HeliosConfigV3;
+use crate::sensors::normalizer::{sat_unbounded, convex_combine};
+use crate::risk::RiskManager;
 
 pub struct ReversalScanner;
 

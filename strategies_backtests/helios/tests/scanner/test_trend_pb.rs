@@ -1,10 +1,10 @@
 #![allow(unused_imports, dead_code)]
 
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
+use helios::matrix::MarketMatrixV3;
+use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use helios::config::HeliosConfigV3;
+use helios::scanners::trend_pb::TrendPBScanner;
 use ferro_trade::strategy::TickContext;
 use crate::common::setup_mock_tick;
 
@@ -1138,8 +1138,8 @@ mod tests {
     
     #[test]
     fn test_trend_pb_healthy_pullback_approved() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1220,8 +1220,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_breakdown_invalidation_blocked() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1287,8 +1287,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_parabolic_chasing_blocked() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1354,8 +1354,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_marubozu_knife_blocked() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1423,8 +1423,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_short_symmetric() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1506,8 +1506,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_boundary_guard_long_overbought_blocked() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1570,8 +1570,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_boundary_guard_short_oversold_blocked() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1634,8 +1634,8 @@ mod tests {
 
     #[test]
     fn test_trend_pb_chop_zone_squeeze_blocked() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1690,7 +1690,7 @@ mod tests {
     
     #[test]
     fn test_trend_pb_vetoes_when_close_below_dow_floor() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
 
         let len = 50;
         let i = len - 1;
@@ -1745,7 +1745,7 @@ mod tests {
 
     #[test]
     fn test_trend_pb_passes_and_anchors_sl_below_dow_floor() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
 
         let len = 50;
         let i = len - 1;
@@ -1823,7 +1823,7 @@ mod tests {
 
     #[test]
     fn test_trend_pb_short_vetoes_when_close_above_dow_ceiling() {
-        use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
+        use helios::scanners::trend_pb::TrendPBScanner;
 
         let len = 50;
         let i = len - 1;

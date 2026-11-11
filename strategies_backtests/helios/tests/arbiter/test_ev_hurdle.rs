@@ -11,9 +11,9 @@ use ferro_trade::backtest::manager::IndicatorManager;
 use ferro_trade::broker::position::Position;
 
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::arbiter::{
+use helios::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::arbiter::{
     HeliosArbiter, Proposal, SignalType, ScannerId, AuctionStatus, TacticalScanner,
 };
 

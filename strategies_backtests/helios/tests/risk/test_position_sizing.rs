@@ -13,10 +13,10 @@ use ferro_trade::broker::trade::Trade;
 use ferro_trade::broker::actions::Action;
 
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::risk::{RiskManager, SlValidationResult};
-use helios::strategy::core_v3::arbiter::{ScannerId, SignalType, Proposal};
+use helios::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::risk::{RiskManager, SlValidationResult};
+use helios::arbiter::{ScannerId, SignalType, Proposal};
 
 
 #[test]

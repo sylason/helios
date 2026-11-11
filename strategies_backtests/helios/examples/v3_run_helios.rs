@@ -12,7 +12,7 @@ use ferro_trade::backtest::BacktestBuilder;
 use ferro_trade::data::load_data;
 use ferro_trade::optimizer::prospector::{Prospector, ProspectorConfig};
 use ferro_trade::stats::StatItem;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 
 #[derive(Debug, Deserialize)]
 struct FullOptimizerConfig {

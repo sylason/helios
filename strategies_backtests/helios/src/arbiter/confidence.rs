@@ -1,5 +1,5 @@
 use crate::types::ScannerId;
-use crate::strategy::core_v3::config::HeliosConfigV3;
+use crate::config::HeliosConfigV3;
 
 /// [LEVEL 4: PURE CONFIDENCE (FLAW-RISK.11 Refactor)]
 /// Sau khi Cầu Dao Gatekeeper (Tầng 1) đã thẩm định thị trường an toàn (Tradable Regime),

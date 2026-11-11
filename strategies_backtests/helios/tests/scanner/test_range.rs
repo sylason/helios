@@ -14,10 +14,10 @@ mod tests {
     use ferro_trade::broker::trade::Trade;
 
     use helios::strategy::sensors::HeliosSensors;
-    use helios::strategy::core_v3::matrix::MarketMatrixV3;
-    use helios::strategy::core_v3::config::HeliosConfigV3;
-    use helios::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-    use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
+    use helios::matrix::MarketMatrixV3;
+    use helios::config::HeliosConfigV3;
+    use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+    use helios::scanners::range_osc::RangeOscScanner;
 
     fn setup_mock_tick(
         opens: Vec<f64>,
@@ -837,8 +837,8 @@ mod tests {
     
     #[test]
     fn test_range_osc_band_walking_drift_blocked() {
-        use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::range_osc::RangeOscScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -899,8 +899,8 @@ mod tests {
 
     #[test]
     fn test_range_osc_rejection_candle_confirmed() {
-        use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
-        use helios::strategy::core_v3::arbiter::{TacticalScanner, SignalType};
+        use helios::scanners::range_osc::RangeOscScanner;
+        use helios::arbiter::{TacticalScanner, SignalType};
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -978,8 +978,8 @@ mod tests {
 
     #[test]
     fn test_range_osc_breakdown_penetration_blocked() {
-        use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::range_osc::RangeOscScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -1042,7 +1042,7 @@ mod tests {
     /// 🛡️ TODO-AUDIT-NEW-17 (TODO-SEN-08): Khử bom nổ chậm Panic Crash trong RangeOsc khi cảm biến rỗng
     #[test]
     fn test_range_osc_empty_sensors_no_panic() {
-        use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
+        use helios::scanners::range_osc::RangeOscScanner;
 
         let len = 50;
         let i = 25;
@@ -1097,8 +1097,8 @@ mod tests {
     
     #[test]
     fn test_range_osc_revived_with_opposite_boundary_tp_rr() {
-        use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
-        use helios::strategy::core_v3::arbiter::{TacticalScanner, SignalType};
+        use helios::scanners::range_osc::RangeOscScanner;
+        use helios::arbiter::{TacticalScanner, SignalType};
 
         let len = 50;
         let i = len - 1;
@@ -1176,8 +1176,8 @@ mod tests {
 
     #[test]
     fn test_range_osc_spring_liquidity_sweep_approved() {
-        use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::range_osc::RangeOscScanner;
+        use helios::arbiter::TacticalScanner;
 
         let len = 50;
         let i = len - 1;

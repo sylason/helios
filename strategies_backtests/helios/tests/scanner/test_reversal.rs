@@ -13,17 +13,17 @@ mod tests {
     use ferro_trade::broker::trade::Trade;
 
     use helios::strategy::sensors::HeliosSensors;
-    use helios::strategy::core_v3::matrix::MarketMatrixV3;
-    use helios::strategy::core_v3::config::HeliosConfigV3;
-    use helios::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-    use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-    use helios::strategy::core_v3::scanners::anomaly::AnomalyScanner;
-    use helios::strategy::core_v3::risk::RiskManager;
+    use helios::matrix::MarketMatrixV3;
+    use helios::config::HeliosConfigV3;
+    use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+    use helios::scanners::reversal::ReversalScanner;
+    use helios::scanners::anomaly::AnomalyScanner;
+    use helios::risk::RiskManager;
     #[test]
     fn test_reversal_and_anomaly_use_raw_z_score_not_double_tanh() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::scanners::anomaly::AnomalyScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::scanners::anomaly::AnomalyScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -114,8 +114,8 @@ mod tests {
 
     #[test]
     fn test_reversal_clv_guard_rejects_marubozu_and_accepts_hammer() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::{TacticalScanner, SignalType};
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::{TacticalScanner, SignalType};
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -208,8 +208,8 @@ mod tests {
 
     #[test]
     fn test_reversal_rejects_poor_low_without_excess_wick() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -276,8 +276,8 @@ mod tests {
 
     #[test]
     fn test_reversal_remaining_displacement_guard() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -342,8 +342,8 @@ mod tests {
 
     #[test]
     fn test_reversal_mfi_exhaustion_filter() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -410,8 +410,8 @@ mod tests {
 
     #[test]
     fn test_reversal_nan_safety() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -462,8 +462,8 @@ mod tests {
 
     #[test]
     fn test_reversal_volume_exhaustion_behavior() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -538,8 +538,8 @@ mod tests {
 
     #[test]
     fn test_reversal_kama_slope_adverse_rejection() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -592,8 +592,8 @@ mod tests {
 
     #[test]
     fn test_reversal_chaos_index_storm_rejection() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -647,8 +647,8 @@ mod tests {
     #[test]
     fn test_reversal_adx_hurricane_selling_rejection() {
         // 🌪️ TODO-AUDIT-NEW-191 (REV-MACRO-GATE): Kiểm tra VETO Long khi KAMA âm nhẹ nhưng ADX vọt lên bão xả lũ
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -705,8 +705,8 @@ mod tests {
     #[test]
     fn test_reversal_adx_hurricane_buying_rejection() {
         // 🌪️ TODO-AUDIT-NEW-191 (REV-MACRO-GATE): Kiểm tra VETO Short khi KAMA dương nhẹ nhưng ADX vọt lên bão tăng vĩ mô
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -771,8 +771,8 @@ mod tests {
 
     #[test]
     fn test_reversal_rr_hurdle_gate() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
@@ -824,8 +824,8 @@ mod tests {
 
     #[test]
     fn test_reversal_dual_bar_confirmation() {
-        use helios::strategy::core_v3::scanners::reversal::ReversalScanner;
-        use helios::strategy::core_v3::arbiter::TacticalScanner;
+        use helios::scanners::reversal::ReversalScanner;
+        use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;

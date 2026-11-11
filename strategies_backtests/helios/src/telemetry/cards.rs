@@ -1,4 +1,4 @@
-// strategies_backtests/helios/src/strategy/core_v3/telemetry/cards.rs
+// strategies_backtests/helios/src/telemetry/cards.rs
 
 //! # 🎴 Decision & Defense Telemetry Cards Formatter
 //!
@@ -256,9 +256,9 @@ impl DecisionCardFormatter {
 
         let regime_str = decision.gate_eval.regime.as_str();
         let eligible_str = match decision.gate_eval.regime {
-            crate::strategy::core_v3::gatekeeper::MarketRegime::Trending => "[TrendPB, MomIGN, AbsScout]",
-            crate::strategy::core_v3::gatekeeper::MarketRegime::RangeBound => "[RangeOsc, ClimaxRev, AbsScout, AnomalyFade]",
-            crate::strategy::core_v3::gatekeeper::MarketRegime::Breakout => "[MomIGN, AbsScout]",
+            crate::gatekeeper::MarketRegime::Trending => "[TrendPB, MomIGN, AbsScout]",
+            crate::gatekeeper::MarketRegime::RangeBound => "[RangeOsc, ClimaxRev, AbsScout, AnomalyFade]",
+            crate::gatekeeper::MarketRegime::Breakout => "[MomIGN, AbsScout]",
             _ => "[] (All Blocked)",
         };
         let regime_info = format!("Macro Regime: {:<17} | Eligible: {:<40}", regime_str, eligible_str);

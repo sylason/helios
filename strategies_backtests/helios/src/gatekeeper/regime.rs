@@ -3,7 +3,7 @@
 use ferro_trade::strategy::TickContext;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
-use crate::strategy::core_v3::config::MacroRegimeConfig;
+use crate::config::MacroRegimeConfig;
 use crate::types::{GateVetoReason, MarketRegime};
 
 /// Phân loại chế độ thị trường vĩ mô khách quan dựa trên KER, ADX và Squeeze Intensity.

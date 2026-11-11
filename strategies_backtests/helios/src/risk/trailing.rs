@@ -1,5 +1,5 @@
 use ferro_trade::strategy::TickContext;
-use crate::strategy::core_v3::config::HeliosConfigV3;
+use crate::config::HeliosConfigV3;
 use crate::matrix::MarketMatrixV3;
 use crate::sensors::HeliosSensors;
 

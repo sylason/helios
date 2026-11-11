@@ -1,4 +1,4 @@
-// strategies_backtests/helios/src/strategy/core_v3/telemetry/defense_ledger.rs
+// strategies_backtests/helios/src/telemetry/defense_ledger.rs
 
 //! # 🛡️ Defense Matrix Ledger (Sổ Cái Quản Trị Phòng Thủ Vốn)
 //!
@@ -410,8 +410,8 @@ impl DefenseLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::strategy::core_v3::gatekeeper::GateVetoReason;
-    use crate::strategy::core_v3::arbiter::{AuctionCandidate, ScannerId, SignalType};
+    use crate::gatekeeper::GateVetoReason;
+    use crate::arbiter::{AuctionCandidate, ScannerId, SignalType};
 
     #[test]
     fn test_gatekeeper_state_transition_edge_detection() {
@@ -557,7 +557,7 @@ mod tests {
     fn test_tier3_sniper_veto_and_clamping_counters() {
         let mut ledger = DefenseLedger::new();
 
-        use crate::strategy::core_v3::gatekeeper::GateEvaluation;
+        use crate::gatekeeper::GateEvaluation;
 
         let decision = ArbiterDecision {
             is_approved: false,

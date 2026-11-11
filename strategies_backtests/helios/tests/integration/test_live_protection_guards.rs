@@ -17,15 +17,15 @@ use ferro_trade::optimizer::params::{ParamValue, DnaMappable};
 
 use helios::strategy::HeliosStrategyV3;
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::gatekeeper::{MarketRegime, GateVetoReason};
-use helios::strategy::core_v3::arbiter::{
+use helios::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::gatekeeper::{MarketRegime, GateVetoReason};
+use helios::arbiter::{
     ScannerId, SignalType, Proposal, HeliosArbiter, TacticalScanner,
     ArbiterDecision, AuctionCandidate, AuctionStatus,
 };
-use helios::strategy::core_v3::telemetry::{DecisionCardFormatter, DefenseLedger};
-use helios::strategy::core_v3::scanners::momentum_ignition::MomentumIgnitionScanner;
+use helios::telemetry::{DecisionCardFormatter, DefenseLedger};
+use helios::scanners::momentum_ignition::MomentumIgnitionScanner;
 
 
 #[test]
@@ -73,8 +73,8 @@ fn test_mod_clean_exclusive_order_without_prev_open_trade() {
 #[test]
 fn test_veto_card_formatting_and_suppression_logic() {
     use ferro_trade::strategy::Strategy;
-    use helios::strategy::core_v3::arbiter::{ArbiterDecision, AuctionCandidate, AuctionStatus, ScannerId};
-    use helios::strategy::core_v3::gatekeeper::MarketRegime;
+    use helios::arbiter::{ArbiterDecision, AuctionCandidate, AuctionStatus, ScannerId};
+    use helios::gatekeeper::MarketRegime;
 
     let mut strategy = HeliosStrategyV3::new(&std::collections::HashMap::new());
     strategy.set_telemetry_enabled(true);
@@ -86,7 +86,7 @@ fn test_veto_card_formatting_and_suppression_logic() {
     decision.gate_eval.regime = MarketRegime::RangeBound;
     decision.auction_ledger.push(AuctionCandidate {
         scanner_id: ScannerId::TrendPullback,
-        signal_type: Some(helios::strategy::core_v3::arbiter::SignalType::Long),
+        signal_type: Some(helios::arbiter::SignalType::Long),
         raw_score: 0.85,
         confidence: 0.80,
         status: AuctionStatus::RegimeIneligible(MarketRegime::RangeBound),
@@ -161,7 +161,7 @@ fn test_veto_card_formatting_and_suppression_logic() {
 
 #[test]
 fn test_tsl_hierarchy_enforcement_prevents_inversion() {
-    use helios::strategy::core_v3::config::RiskStopParams;
+    use helios::config::RiskStopParams;
 
     // 1. Kiểm tra trực tiếp trên struct RiskStopParams khi có giá trị nghịch lý
     let mut stop_params = RiskStopParams {
@@ -212,11 +212,11 @@ fn test_tsl_hierarchy_enforcement_prevents_inversion() {
 
 #[test]
 fn test_structural_sl_per_playbook_integrity() {
-    use helios::strategy::core_v3::scanners::trend_pb::TrendPBScanner;
-    use helios::strategy::core_v3::scanners::momentum_ignition::MomentumIgnitionScanner;
-    use helios::strategy::core_v3::scanners::range_osc::RangeOscScanner;
-    use helios::strategy::core_v3::scanners::absorption::AbsorptionScanner;
-    use helios::strategy::core_v3::arbiter::TacticalScanner;
+    use helios::scanners::trend_pb::TrendPBScanner;
+    use helios::scanners::momentum_ignition::MomentumIgnitionScanner;
+    use helios::scanners::range_osc::RangeOscScanner;
+    use helios::scanners::absorption::AbsorptionScanner;
+    use helios::arbiter::TacticalScanner;
     use ferro_trade::data::{RawDataCache, DataView};
     use ferro_trade::backtest::manager::IndicatorManager;
     use ferro_trade::broker::position::Position;
@@ -466,8 +466,8 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     use ferro_trade::strategy::Strategy;
     use smallvec::SmallVec;
     use std::collections::HashMap;
-    use helios::strategy::core_v3::gatekeeper::GateVetoReason;
-    use helios::strategy::core_v3::telemetry::defense_ledger::DefenseLedger;
+    use helios::gatekeeper::GateVetoReason;
+    use helios::telemetry::defense_ledger::DefenseLedger;
 
     let len = 50;
     let opens = vec![2000.0; len];

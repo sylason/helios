@@ -9,7 +9,7 @@ use std::sync::Arc;
 use ferro_trade::strategy::InitContext;
 use ferro_trade::data::Timeframe;
 use ferro_trade::indicators::factory::BulkIndicatorFactory;
-use crate::strategy::core_v3::config::IndicatorsConfig;
+use crate::config::IndicatorsConfig;
 
 /// [SENSOR MANAGER]
 /// Quản lý việc kiểm định chu kỳ chỉ báo (fail-fast) và nạp toàn bộ cảm biến MTF từ `InitContext`.

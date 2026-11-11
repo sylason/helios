@@ -20,11 +20,11 @@
 //!   + Take Profit: `None` (để Trailing SL tự động xử lý).
 
 use ferro_trade::strategy::TickContext;
-use crate::strategy::sensors::HeliosSensors;
-use crate::strategy::core_v3::matrix::MarketMatrixV3;
-use crate::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-use crate::strategy::core_v3::config::HeliosConfigV3;
-use crate::strategy::core_v3::risk::RiskManager;
+use crate::sensors::HeliosSensors;
+use crate::matrix::MarketMatrixV3;
+use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use crate::config::HeliosConfigV3;
+use crate::risk::RiskManager;
 
 pub struct AnomalyScanner;
 

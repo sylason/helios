@@ -13,11 +13,11 @@ use ferro_trade::broker::actions::Action;
 use ferro_trade::broker::trade::Trade;
 
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-use helios::strategy::core_v3::scanners::momentum_ignition::MomentumIgnitionScanner;
-use helios::strategy::core_v3::risk::RiskManager;
+use helios::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use helios::scanners::momentum_ignition::MomentumIgnitionScanner;
+use helios::risk::RiskManager;
 
 use crate::common::{MockContext, setup_mock_tick};
 

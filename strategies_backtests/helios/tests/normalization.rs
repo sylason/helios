@@ -1,7 +1,7 @@
 // strategies_backtests/helios/tests/normalization.rs
 #![allow(unused_imports, dead_code)]
 
-use helios::strategy::core_v3::normalization::{
+use helios::sensors::normalizer::{
     sat_unbounded, sat_proximity, sat_ratio_damped, sat_penetration, convex_combine
 };
 

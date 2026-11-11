@@ -10,7 +10,6 @@ pub mod risk;
 pub mod config;
 pub mod strategy;
 pub mod telemetry;
-pub mod utils; // Đăng ký module utils
 
 // Re-export HeliosStrategyV3 làm đại diện chính thức cho Helios
 pub use strategy::HeliosStrategyV3;

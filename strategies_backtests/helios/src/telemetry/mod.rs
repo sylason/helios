@@ -1,4 +1,4 @@
-// strategies_backtests/helios/src/strategy/core_v3/telemetry/mod.rs
+// strategies_backtests/helios/src/telemetry/mod.rs
 
 //! # 📡 Telemetry & Observability Subsystem
 //!

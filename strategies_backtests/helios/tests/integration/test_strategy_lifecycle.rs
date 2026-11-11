@@ -17,20 +17,20 @@ use ferro_trade::optimizer::params::{ParamValue, DnaMappable};
 
 use helios::strategy::HeliosStrategyV3;
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::gatekeeper::{MarketRegime, GateVetoReason};
-use helios::strategy::core_v3::arbiter::{ScannerId, SignalType, Proposal, HeliosArbiter, TacticalScanner};
-use helios::strategy::core_v3::telemetry::{DecisionCardFormatter, DefenseLedger};
-use helios::strategy::core_v3::scanners::momentum_ignition::MomentumIgnitionScanner;
+use helios::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::gatekeeper::{MarketRegime, GateVetoReason};
+use helios::arbiter::{ScannerId, SignalType, Proposal, HeliosArbiter, TacticalScanner};
+use helios::telemetry::{DecisionCardFormatter, DefenseLedger};
+use helios::scanners::momentum_ignition::MomentumIgnitionScanner;
 
 
 
 #[test]
 fn test_volume_zscore_differentiation_from_price() {
     use helios::strategy::sensors::HeliosSensors;
-    use helios::strategy::core_v3::matrix::MarketMatrixV3;
-    use helios::strategy::core_v3::config::HeliosConfigV3;
+    use helios::matrix::MarketMatrixV3;
+    use helios::config::HeliosConfigV3;
 
     // Mô phỏng: Giá đi ngang phẳng lặng (z_score = 0.0), nhưng volume nổ tung (vol_z_score = 3.5, MFI = 80.0)
     let mut sensors = HeliosSensors::default();
@@ -392,7 +392,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
 fn test_keltner_bbands_timeframe_synchronization() {
     use ferro_trade::strategy::Strategy;
     use ferro_trade::data::Timeframe;
-    use helios::strategy::core_v3::config::KeltnerParams;
+    use helios::config::KeltnerParams;
 
     let mut strategy = HeliosStrategyV3::new(&std::collections::HashMap::new());
 

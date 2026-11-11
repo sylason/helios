@@ -1,6 +1,6 @@
 use crate::arbiter::types::{Proposal, AuctionStatus};
 use crate::types::SignalType;
-use crate::strategy::core_v3::config::HeliosConfigV3;
+use crate::config::HeliosConfigV3;
 
 /// 💰 [EV HURDLE GATE: BỘ LỌC CHI PHÍ MA SÁT SÀN NHẬN THỨC KỲ VỌNG TOÁN HỌC] (TODO-AUDIT-NEW-30 / TODO-ARB-05)
 /// Thẩm định biên độ lợi nhuận tiềm năng của đề xuất (Proposal) có vượt qua rào cản ma sát sàn 2 chiều:

@@ -11,7 +11,7 @@ use ferro_trade::backtest::{BacktestBuilder, EarlyTermination, TerminationReason
 use ferro_trade::data::load_data;
 use ferro_trade::optimizer::prospector::{Prospector, ProspectorConfig};
 use ferro_trade::stats::StatItem;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 
 // --- CONFIG WRAPPER ---
 #[derive(Debug, Deserialize)]
@@ -107,7 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let needs_initial_job = !db_exists || prospector.backlog_storage.get_max_job_id() == 0;
     if needs_initial_job {
         use ferro_trade::optimizer::params::DnaMappable;
-        let flat_search_space = helios::strategy::core_v3::config::HeliosConfigV3::parameter_defs();
+        let flat_search_space = helios::config::HeliosConfigV3::parameter_defs();
         
         println!("Adding Initial Job... ({} parameters detected automatically from Struct)", flat_search_space.len());
         prospector.add_initial_job(flat_search_space);

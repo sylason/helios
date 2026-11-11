@@ -5,7 +5,7 @@ pub mod regime;
 
 use std::sync::Arc;
 use crate::sensors::HeliosSensors;
-use crate::strategy::core_v3::config::HeliosConfigV3;
+use crate::config::HeliosConfigV3;
 
 pub use config::MatrixConfig;
 

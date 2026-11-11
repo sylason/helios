@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use helios::strategy::sensors::HeliosSensors;
-use helios::strategy::core_v3::config::HeliosConfigV3;
-use helios::strategy::core_v3::matrix::MarketMatrixV3;
+use helios::config::HeliosConfigV3;
+use helios::matrix::MarketMatrixV3;
 
 
 #[test]

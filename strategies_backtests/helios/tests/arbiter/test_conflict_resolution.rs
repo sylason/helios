@@ -1,7 +1,7 @@
 // strategies_backtests/helios/tests/arbiter/test_conflict_resolution.rs
 #![allow(unused_imports, dead_code)]
 
-use helios::strategy::core_v3::arbiter::{HeliosArbiter, Proposal, SignalType, ScannerId};
+use helios::arbiter::{HeliosArbiter, Proposal, SignalType, ScannerId};
 
 
 #[test]

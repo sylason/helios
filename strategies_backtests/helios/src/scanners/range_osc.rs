@@ -15,11 +15,11 @@
 //! - **Chốt Lời & Cắt Lỗ:** TP hướng sang biên đối diện hộp (VAL -> VAH, VAH -> VAL) đạt R:R >= 1.50; SL neo dưới chân râu nến vi mô.
 
 use ferro_trade::strategy::TickContext;
-use crate::strategy::sensors::HeliosSensors;
-use crate::strategy::core_v3::matrix::MarketMatrixV3;
-use crate::strategy::core_v3::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-use crate::strategy::core_v3::config::HeliosConfigV3;
-use crate::strategy::core_v3::risk::RiskManager;
+use crate::sensors::HeliosSensors;
+use crate::matrix::MarketMatrixV3;
+use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use crate::config::HeliosConfigV3;
+use crate::risk::RiskManager;
 
 pub struct RangeOscScanner;
 

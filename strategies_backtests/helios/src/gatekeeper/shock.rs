@@ -2,7 +2,7 @@
 
 use ferro_trade::strategy::TickContext;
 use crate::sensors::HeliosSensors;
-use crate::strategy::core_v3::config::FlashCrashBreakerConfig;
+use crate::config::FlashCrashBreakerConfig;
 use crate::types::GateVetoReason;
 
 /// 2.3. Cầu Dao Khẩn Cấp Flash Crash & Liquidity Vacuum Circuit Breaker (TODO-AUDIT-NEW-161)

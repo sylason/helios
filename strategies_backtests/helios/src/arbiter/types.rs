@@ -1,7 +1,7 @@
 use ferro_trade::strategy::TickContext;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
-use crate::strategy::core_v3::config::HeliosConfigV3;
+use crate::config::HeliosConfigV3;
 use crate::gatekeeper::{GateEvaluation, GateVetoReason};
 pub use crate::types::{SignalType, ScannerId, MarketRegime};
 
