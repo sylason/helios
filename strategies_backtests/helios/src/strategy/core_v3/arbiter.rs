@@ -8,36 +8,7 @@ use crate::strategy::core_v3::gatekeeper::{RegimeGatekeeper, GateVetoReason, Mar
 use crate::strategy::core_v3::risk::{RiskManager, SlValidationResult};
 use tracing::info;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SignalType {
-    Long,
-    Short,
-}
-
-/// [TYPE-SAFE SCANNER ID]
-/// Định danh duy nhất cho từng Tactical Scanner theo chuẩn Idiomatic Rust.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ScannerId {
-    TrendPullback,      // TREND_PB
-    MomentumIgnition,   // MOMENTUM_IGN
-    RangeOscillator,    // RANGE_OSC
-    ClimaxReversal,     // REVERSAL
-    AnomalyFade,        // ANOMALY
-    AbsorptionScout,    // ABSORPTION
-}
-
-impl ScannerId {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            ScannerId::TrendPullback => "TREND_PB",
-            ScannerId::MomentumIgnition => "MOMENTUM_IGN",
-            ScannerId::RangeOscillator => "RANGE_OSC",
-            ScannerId::ClimaxReversal => "REVERSAL",
-            ScannerId::AnomalyFade => "ANOMALY",
-            ScannerId::AbsorptionScout => "ABSORPTION",
-        }
-    }
-}
+pub use crate::types::{SignalType, ScannerId};
 
 #[derive(Debug, Clone)]
 pub struct Proposal {

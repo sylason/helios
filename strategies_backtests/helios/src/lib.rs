@@ -2,6 +2,7 @@
 // strategies_backtests/helios/src/lib.rs
 
 pub mod types;
+pub mod sensors;
 pub mod strategy;
 pub mod utils; // Đăng ký module utils
 
