@@ -3,6 +3,7 @@
 
 pub mod types;
 pub mod sensors;
+pub mod matrix;
 pub mod strategy;
 pub mod utils; // Đăng ký module utils
 
