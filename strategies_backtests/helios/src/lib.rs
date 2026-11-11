@@ -6,6 +6,7 @@ pub mod matrix;
 pub mod gatekeeper;
 pub mod scanners;
 pub mod arbiter;
+pub mod risk;
 pub mod strategy;
 pub mod utils; // Đăng ký module utils
 
