@@ -2,7 +2,7 @@
 
 pub mod arbiter;
 pub mod matrix;
-pub mod scanners;
+pub use crate::scanners;
 pub mod risk;
 pub mod config;
 pub mod normalization;
