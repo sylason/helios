@@ -211,6 +211,7 @@ pub struct RiskStopParams {
 
     /// 🛡️ CƠ CHẾ CẦU DAO BẢO VỆ TÀI KHOẢN TẠI BOT ENGINE (ENGINE COOLDOWN SENTINEL - PURE TTL)
     /// Cờ Bật/Tắt Cơ Chế Giãn Cách Cooldown Tại Bot Engine (true: BẬT, false: TẮT)
+    #[dna(skip)]
     #[serde(default = "default_true")]
     pub enable_re_entry_cooldown: bool,
 

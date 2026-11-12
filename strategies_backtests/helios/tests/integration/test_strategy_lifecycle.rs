@@ -248,7 +248,10 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
     }
 
-    assert_eq!(width, 141, "DNA_WIDTH phải là 141 chiều sau khi khôi phục và tái cấu trúc 8 gen trực giao của TacticalRangeParams (TODO-AUDIT-NEW-198)!");
+    assert_eq!(width, 140, "DNA_WIDTH phải là 140 chiều sau khi gắn #[dna(skip)] cho enable_re_entry_cooldown (TASK-FORENSIC-02)!");
+
+    let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
+    assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
 
     let dow_tf_def = defs.iter().find(|(name, _)| name.contains("indicators.dow_structure.timeframe"));
     assert!(dow_tf_def.is_some(), "defs phải chứa indicators.dow_structure.timeframe!");

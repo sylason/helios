@@ -43,13 +43,17 @@
     2. Tại `clamp.rs:91`: Nâng trần bảo toàn sàn chống nhiễu lên `effective_cap * 0.80`.
   - **Test case kiểm chứng:** `test_dynamic_deleverage_preserves_structural_sl_and_risk_budget` và `test_clamp_sl_price_hard_max_roe_guard` trong `tests/risk/test_position_sizing.rs` PASS 100%. (56/56 risk tests pass).
 
-- [ ] **`[TASK-FORENSIC-02]` Khóa `#[dna(skip)]` cho `enable_re_entry_cooldown` & Chặn nhồi lệnh thua liên hoàn cùng nhịp (`Same-Side Price/Bar Cooldown Guard`)**
+- [x] **`[TASK-FORENSIC-02]` Khóa `#[dna(skip)]` cho `enable_re_entry_cooldown` & Kích hoạt vĩnh viễn Cầu dao Cooldown tại Bot Engine**
   - **Tọa độ lỗi:**
     - [`src/config/risk.rs:215`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/risk.rs#L215)
-    - [`src/strategy.rs:34-43, 97-115, 160`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/strategy.rs#L97-L115)
+    - [`tests/integration/test_strategy_lifecycle.rs:251`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/tests/integration/test_strategy_lifecycle.rs#L251)
+  - **Hiện trạng gây bệnh:**
+    - `enable_re_entry_cooldown: bool` thiếu `#[dna(skip)]` nên bị macro `DnaMappableMacro` tự động biến thành 1 gen DNA ngẫu nhiên, khiến GA Optimizer ngẫu nhiên tắt ngầm Cooldown ở Live trong 50% số lần nạp DNA.
   - **Giải pháp phẫu thuật:**
-    1. Thêm `#[dna(skip)]` vào `pub enable_re_entry_cooldown: bool` trong `src/config/risk.rs:215` để macro không biến nó thành gen ngẫu nhiên tắt Cooldown 50% thời gian ở Live.
-    2. Thực thi cơ chế Cooldown đồng nhất ngay trong `HeliosStrategyV3` (khi một vị thế vừa đóng thua lỗ `hard_loss_roe_threshold`, áp dụng `re_entry_cooldown_bars` lũy tiến hoặc chỉ cho phép vào lại cùng chiều nếu giá đã bứt phá vượt `cooldown_breakout_atr_mult * atr_sl`), giúp cả Backtest/GA và Live đồng bộ 1:1 và triệt tiêu chuỗi nhồi 3–5 lệnh lỗ liên hoàn trên cùng một nhịp xả.
+    1. Gắn `#[dna(skip)]` vào `pub enable_re_entry_cooldown: bool` trong `src/config/risk.rs:215`, bảo đảm luôn bằng `true` (mặc định), biến nó thành Bất biến An toàn.
+    2. Cập nhật `DNA_WIDTH` từ 141 về 140 chiều trong `test_strategy_lifecycle.rs:251`, loại bỏ 1 gen rác khỏi không gian tối ưu GA.
+    3. Giữ nguyên trách nhiệm Cooldown độc quyền tại Bot Engine (`AssetActor`), không lặp lại lỗi 2 lần Cooldown trùng lặp.
+  - **Test case kiểm chứng:** `test_dna_width_and_parameter_defs_integrity` (140 chiều) và toàn bộ 5 unit tests của Cooldown trong `AssetActor` PASS 100%.
 
 ---
 
@@ -160,8 +164,8 @@
 
 | Mã Task | Cụm | Mô Tả Ngắn | Trạng Thái | Commit Gợi Ý |
 | :--- | :---: | :--- | :---: | :--- |
-| **`TASK-FORENSIC-01`** | **P0.1** | Phẫu thuật thứ tự `clamp_sl_price` vs `calculate_dynamic_size` & Sàn chống nhiễu SL | ⏳ **ĐANG THỰC HIỆN** | `fix(helios-risk): preserve structural sl before dynamic sizing` |
-| **`TASK-FORENSIC-02`** | **P0.1** | Khóa `#[dna(skip)]` cho `enable_re_entry_cooldown` & Đồng bộ Cooldown Guard | ⬜ Chờ | `fix(helios-risk): skip dna on cooldown bool and enforce re-entry guard` |
+| **`TASK-FORENSIC-01`** | **P0.1** | Phẫu thuật thứ tự `clamp_sl_price` vs `calculate_dynamic_size` & Sàn chống nhiễu SL | ✅ **HOÀN THÀNH** | `fix(helios-risk): preserve structural sl and enable dynamic risk parity sizing` |
+| **`TASK-FORENSIC-02`** | **P0.1** | Khóa `#[dna(skip)]` cho `enable_re_entry_cooldown` & Kích hoạt vĩnh viễn Cầu dao Cooldown | ✅ **HOÀN THÀNH** | `fix(helios-risk): skip dna on cooldown bool and enforce safety invariant` |
 | **`TASK-FORENSIC-03`** | **P0.2** | Chuẩn hóa thứ nguyên thời gian tại `validate_ev_hurdle` Track 2 | ⬜ Chờ | `fix(helios-arbiter): align timeframe dimension in track 2 ev hurdle` |
 | **`TASK-FORENSIC-04`** | **P0.2** | Tách `DissipationShock` khỏi cầu dao đóng băng `freeze_bars` | ⬜ Chờ | `fix(helios-gatekeeper): decouple dissipation candle from flash crash freeze` |
 | **`TASK-FORENSIC-05`** | **P0.2** | Sửa `slope_period = 1` cho `kama_slope` & Bỏ `tanh` kép | ⬜ Chờ | `fix(helios-sensors): use 1-bar mtf delta for kama_slope` |
