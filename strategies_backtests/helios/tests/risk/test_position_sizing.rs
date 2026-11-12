@@ -410,20 +410,23 @@ fn test_clamp_sl_price_floor_guard_never_exceeds_roe_cap() {
 fn test_clamp_sl_price_hard_max_roe_guard() {
     let price = 2000.0;
     let is_long = true;
-    let crazy_roe_cap = 0.50; // Cố tình truyền vào 50% ROE
+    let crazy_roe_cap = 0.90; // Cố tình truyền vào 90% ROE (vượt trần GLOBAL_HARD_MAX_ROE = 70%)
     let min_initial_sl_pct = 0.002;
     let leverage = 20.0;
     let mmr = 0.010;
     let taker_fee = 0.0004;
     let buffer_ratio = 0.15;
 
-    let too_far_sl = 1800.0;
+    let too_far_sl = 1800.0; // Khoảng cách 10% giá = 200% ROE
     let clamped = RiskManager::clamp_sl_price(
         price, too_far_sl, is_long, crazy_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
     );
     
-    // 15% ROE / 20x = 0.75% giá = 15.0 giá -> SL xa nhất là 1985.0
-    assert_eq!(clamped, 1985.0, "Dù truyền vào 50% ROE thì GLOBAL_HARD_MAX_ROE vẫn kẹp cứng tại 15% ROE (1985.0)!");
+    // raw_liq_dist = 1/20 - 0.010 - 2*0.0004 = 0.0392
+    // safe_liq_dist = 0.0392 * 0.85 = 0.03332 (3.332% giá = 66.64% ROE < 70% ROE)
+    // SL xa nhất an toàn thanh lý = 2000 * (1 - 0.03332) = 1933.36
+    let expected_sl = price * (1.0 - 0.03332);
+    assert!((clamped - expected_sl).abs() < 1e-4, "Dù truyền vào 90% ROE, SL vẫn bị chặn cứng tại safe_liq_dist (1933.36) để né thanh lý!");
 }
 
 #[test]
@@ -635,4 +638,54 @@ fn test_dynamic_risk_parity_sizing() {
     assert_eq!(RiskManager::calculate_dynamic_size(equity, risk_pct, f64::NAN, 95.0, lev, min_order, max_cap), 0.0);
     assert_eq!(RiskManager::calculate_dynamic_size(equity, risk_pct, price, f64::NAN, lev, min_order, max_cap), 0.0);
     assert_eq!(RiskManager::calculate_dynamic_size(equity, risk_pct, price, 95.0, f64::NAN, min_order, max_cap), 0.0);
+}
+
+#[test]
+fn test_dynamic_deleverage_preserves_structural_sl_and_risk_budget() {
+    let equity = 100.0;
+    let price = 100.0;
+    let leverage = 20.0;
+    let min_order_usd = 21.0;
+    let max_cap_fraction = 0.25;
+    let percent_per_trade = 0.20;
+    let playbook_max_sl_roe = 0.08; // 8% ROE
+    let min_initial_sl_pct = 0.005; // 0.5% min SL
+
+    // Scanner đề xuất raw_sl rộng 1.20% (dưới đáy cấu trúc nến: 100 - 1.20 = 98.80)
+    let raw_sl = 98.80;
+
+    // 1. Kẹp SL với GLOBAL_HARD_MAX_ROE
+    let initial_sl = RiskManager::clamp_sl_price(
+        price,
+        raw_sl,
+        true,
+        helios::risk::GLOBAL_HARD_MAX_ROE,
+        min_initial_sl_pct,
+        leverage,
+        0.01,
+        0.0004,
+        0.15,
+    );
+
+    // KỲ VỌNG 1: SL không bị cắt cụt về 99.60 mà giữ nguyên 98.80
+    assert_eq!(initial_sl, 98.80, "SL cấu trúc 1.20% PHẢI được bảo toàn!");
+
+    // 2. Định cỡ vị thế với effective_equity_risk
+    let effective_risk = percent_per_trade * playbook_max_sl_roe; // 0.016 (1.6% vốn)
+    let size = RiskManager::calculate_dynamic_size(
+        equity,
+        effective_risk,
+        price,
+        initial_sl,
+        leverage,
+        min_order_usd,
+        max_cap_fraction,
+    );
+
+    // KỲ VỌNG 2: Size tự động giảm về ~0.0667 Margin (thay vì kẹt cứng ở 0.25)
+    assert!((size - 0.0667).abs() < 1e-4, "Size phải co giãn về ~0.0667, nhận được: {}", size);
+
+    // KỲ VỌNG 3: Số tiền lỗ thực tế nếu chạm SL đúng bằng $1.60 (1.6% vốn)
+    let dollar_loss = equity * size * leverage * ((price - initial_sl) / price);
+    assert!((dollar_loss - 1.60).abs() < 0.02, "Thiệt hại thực tế phải là $1.60!");
 }

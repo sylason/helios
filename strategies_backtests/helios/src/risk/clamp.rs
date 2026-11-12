@@ -87,8 +87,8 @@ pub fn clamp_sl_price(
     };
 
     // 2. Sàn khoảng cách tối thiểu chống quét spread/noise (PHẢI LUÔN NẰM DƯỚI TRẦN)
-    // Áp dụng tỷ lệ an toàn 50% trần: Sàn tối đa chỉ được chiếm 50% khoảng cách của Trần.
-    let effective_min_pct = min_pct.min(effective_cap * 0.50);
+    // Bảo toàn sàn chống nhiễu min_pct lên tới 80% trần an toàn thanh lý.
+    let effective_min_pct = min_pct.min(effective_cap * 0.80);
 
     if is_long {
         let max_allowed_sl = price * (1.0 - effective_min_pct); // SL gần nhất (chống cắn spread)

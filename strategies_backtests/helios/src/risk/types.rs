@@ -1,7 +1,7 @@
 
-/// 🛡️ TRẦN RỦI RO ROE TỐI ĐA TOÀN CỤC BẤT KHẢ XÂM PHẠM (15.0% ROE)
-/// Không một lệnh nào trên toàn hệ sinh thái được phép có mức cắt lỗ ban đầu vượt quá ngưỡng này.
-pub const GLOBAL_HARD_MAX_ROE: f64 = 0.15;
+/// 🛡️ TRẦN RỦI RO ROE TỐI ĐA TOÀN CỤC BẤT KHẢ XÂM PHẠM (70.0% ROE)
+/// Đại diện cho trần an toàn thanh lý sàn sau khi khấu trừ MMR và vùng đệm 15% buffer.
+pub const GLOBAL_HARD_MAX_ROE: f64 = 0.70;
 
 /// 🛡️ Kết quả thẩm định Stop Loss của Risk Manager
 #[derive(Debug, Clone, Copy, PartialEq)]

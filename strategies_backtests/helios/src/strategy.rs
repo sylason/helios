@@ -194,11 +194,12 @@ impl Strategy for HeliosStrategyV3 {
                 });
                 
                 let price = tick.closes()[tick.i];
+                // 1. Kẹp SL cấu trúc trong vùng an toàn thanh lý sàn (Bảo toàn khoảng thở cấu trúc)
                 let initial_sl = RiskManager::clamp_sl_price(
                     price,
                     raw_sl,
                     is_long,
-                    playbook_max_sl_roe,
+                    crate::risk::GLOBAL_HARD_MAX_ROE,
                     min_initial_sl_pct,
                     leverage,
                     risk_base.maintenance_margin_rate,
@@ -206,11 +207,13 @@ impl Strategy for HeliosStrategyV3 {
                     risk_base.liquidation_buffer_ratio,
                 );
 
-                // 🛡️ [TODO-AUDIT-NEW-37]: Định cỡ vị thế động theo $Risk Parity (Dynamic De-leverage)
-                // Tính toán size dựa trên khoảng cách SL thực tế đã được kẹp an toàn.
+                // 2. 🛡️ [TODO-AUDIT-NEW-37 / TASK-FORENSIC-01]: Định cỡ vị thế động theo $Risk Parity (Dynamic De-leverage)
+                // Ngân sách rủi ro vốn tài khoản = percent_per_trade * playbook_max_sl_roe
+                // Bảo đảm SL cấu trúc càng rộng thì size tự động giảm tuyến tính để số tiền mất cố định.
+                let effective_equity_risk = risk_base.percent_per_trade * playbook_max_sl_roe;
                 let size = RiskManager::calculate_dynamic_size(
                     tick.equity, 
-                    risk_base.percent_per_trade, 
+                    effective_equity_risk, 
                     price,
                     initial_sl,
                     leverage,
