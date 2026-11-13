@@ -248,7 +248,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
     }
 
-    assert_eq!(width, 140, "DNA_WIDTH phải là 140 chiều sau khi gắn #[dna(skip)] cho enable_re_entry_cooldown (TASK-FORENSIC-02)!");
+    assert_eq!(width, 138, "DNA_WIDTH phải là 138 chiều sau khi gỡ 2 gen DissipationShock thừa (TASK-FORENSIC-04)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -334,29 +334,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("mfi_absorption_thresh phải là ParamDefinition::Range"),
     }
 
-    let diss_span_def = defs.iter().find(|(name, _)| name.contains("circuit_breaker.dissipation_span_threshold"));
-    assert!(diss_span_def.is_some(), "defs phải chứa circuit_breaker.dissipation_span_threshold!");
-    let (_, diss_span_attr) = diss_span_def.unwrap();
-    match diss_span_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 1.0).abs() < 1e-12, "dissipation_span_threshold min phải là 1.0");
-            assert!((max - 2.5).abs() < 1e-12, "dissipation_span_threshold max phải là 2.5");
-            assert_eq!(*step, Some(0.1), "dissipation_span_threshold step phải là Some(0.1)");
-        }
-        _ => panic!("dissipation_span_threshold phải là ParamDefinition::Range"),
-    }
-
-    let diss_body_def = defs.iter().find(|(name, _)| name.contains("circuit_breaker.dissipation_max_body_ratio"));
-    assert!(diss_body_def.is_some(), "defs phải chứa circuit_breaker.dissipation_max_body_ratio!");
-    let (_, diss_body_attr) = diss_body_def.unwrap();
-    match diss_body_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.15).abs() < 1e-12, "dissipation_max_body_ratio min phải là 0.15");
-            assert!((max - 0.45).abs() < 1e-12, "dissipation_max_body_ratio max phải là 0.45");
-            assert_eq!(*step, Some(0.05), "dissipation_max_body_ratio step phải là Some(0.05)");
-        }
-        _ => panic!("dissipation_max_body_ratio phải là ParamDefinition::Range"),
-    }
+    // Kiểm chứng TASK-FORENSIC-04: 2 gen DissipationShock đã bị gỡ bỏ khỏi không gian DNA (không còn trói cầu dao toàn cục)
+    assert!(
+        defs.iter().all(|(name, _)| !name.contains("dissipation_span_threshold") && !name.contains("dissipation_max_body_ratio")),
+        "defs KHÔNG được chứa dissipation_span_threshold hoặc dissipation_max_body_ratio sau TASK-FORENSIC-04!"
+    );
 
     let count_struct_sl = defs.iter().filter(|(name, _)| name.contains("struct_sl_buffer_atr")).count();
     assert_eq!(count_struct_sl, 4, "defs phải chứa chính xác 4 gene struct_sl_buffer_atr cho 4 Scanners (pullback, momentum, range, absorption)!");

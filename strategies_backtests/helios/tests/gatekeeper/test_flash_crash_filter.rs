@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use smallvec::SmallVec;
 
 use ferro_trade::strategy::TickContext;
-use ferro_trade::data::{DataView, RawDataCache};
+use ferro_trade::data::{DataView, RawDataCache, Timeframe};
 use ferro_trade::backtest::manager::IndicatorManager;
 use ferro_trade::broker::position::Position;
 use ferro_trade::broker::actions::Action;
@@ -69,7 +69,8 @@ impl MockTickEnv {
     #[test]
     fn test_gatekeeper_triggers_emergency_freeze_on_flash_crash_candle() {
         // ⚡ Nến rơi/giật 4.0 ATR và Z_vol = 4.5 >= 4.0 => Phải ngắt mạch khẩn cấp FlashCrashFreeze
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.indicators.atr.timeframe = Timeframe::T1m;
         let len = 30;
         let opens = vec![2000.0; len];
         let mut highs = vec![2005.0; len];
@@ -127,7 +128,8 @@ impl MockTickEnv {
     #[test]
     fn test_gatekeeper_triggers_on_liquidity_vacuum_without_volume() {
         // ⚡ Nến trượt rỗng thanh khoản: span = 4.8 ATR (vượt vacuum_atr_threshold = 4.5) dù Z_vol = 0.5 thấp
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.indicators.atr.timeframe = Timeframe::T1m;
         let len = 20;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -181,7 +183,8 @@ impl MockTickEnv {
         // ⚡ Nến sốc xảy ra tại i = 5 (span = 4.0 ATR, Z_vol = 4.5).
         // Với freeze_bars = 20: Trong các nến i = 6..24, Cầu dao phải duy trì đóng băng (FlashCrashFreeze).
         // Tại nến i = 25 (khi nến sốc trôi khỏi cửa sổ 20 bars lookback): Cầu dao phải tự động mở lại (PASS).
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.indicators.atr.timeframe = Timeframe::T1m;
         assert_eq!(config.circuit_breaker.freeze_bars, 20);
 
         let len = 35;
@@ -270,7 +273,8 @@ impl MockTickEnv {
     #[test]
     fn test_gatekeeper_ignores_normal_breakout_candle() {
         // ⚡ Nến bứt phá lành mạnh 2.2 ATR và Z_vol = 3.0 (< ngưỡng shock 3.5 ATR và 4.0 Z_vol) => Không báo động giả!
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.indicators.atr.timeframe = Timeframe::T1m;
         let len = 20;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -327,10 +331,11 @@ impl MockTickEnv {
     }
 
     #[test]
-    fn test_session_open_volatility_buffer_cooldown() {
-        // 🌪️ [TODO-AUDIT-NEW-164]: Kiểm chứng Cú sốc tiêu tán động năng (Dissipation Shock / Wick Sweep)
-        // Nến tại i = 5 có biên độ 2.0 ATR, Vol_Z = 2.5, nhưng thân nến teo tóp (|Close - Open| / Span = 2.0 / 20.0 = 10%)
-        let config = HeliosConfigV3::default();
+    fn test_pinbar_wick_sweep_does_not_freeze_gatekeeper() {
+        // ⚡ [TASK-FORENSIC-04]: Nến rút chân / hấp thụ thanh khoản (span = 2.0 ATR, Vol_Z = 2.5, body = 10%)
+        // là mồi chuẩn của Reversal/Absorption — KHÔNG được kích hoạt đóng băng toàn cục freeze_bars!
+        let mut config = HeliosConfigV3::default();
+        config.indicators.atr.timeframe = Timeframe::T1m;
         let len = 30;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -364,13 +369,13 @@ impl MockTickEnv {
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         sensors.adx = Arc::new(vec![30.0; len]);
         let mut vol_z = vec![0.0; len];
-        vol_z[5] = 2.5; // Xung lực Volume bất thường
+        vol_z[5] = 2.5;
         sensors.vol_z_score = Arc::new(vol_z);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
 
-        // 1. Tại nến i = 5 (ngay khi cú sốc xảy ra): Phải bị Veto DissipationShock!
-        let tick_shock = TickContext {
+        // 1. Tại nến i = 5 (ngay khi nến rút chân xảy ra): Gatekeeper PHẢI mở cửa cho Scanner đánh giá!
+        let tick_pinbar = TickContext {
             i: 5,
             equity: 1000.0,
             data_view: &data_view,
@@ -380,14 +385,13 @@ impl MockTickEnv {
             actions: &mut actions,
             position: Position::default(),
         };
-        let eval_shock = RegimeGatekeeper::evaluate(&tick_shock, &sensors, &matrix, &config);
-        assert!(!eval_shock.passed, "Cú sốc tiêu tán động năng PHẢI bị Gatekeeper phủ quyết!");
-        assert_eq!(eval_shock.veto_reason, Some(GateVetoReason::DissipationShock));
-        assert!(eval_shock.is_shock_freeze_active);
-        assert_eq!(eval_shock.regime, MarketRegime::TurbulentChaos);
+        let eval_pinbar = RegimeGatekeeper::evaluate(&tick_pinbar, &sensors, &matrix, &config);
+        assert!(eval_pinbar.passed, "Nến rút chân 2.0 ATR KHÔNG được bị shock freeze phủ quyết!");
+        assert_eq!(eval_pinbar.veto_reason, None);
+        assert!(!eval_pinbar.is_shock_freeze_active);
 
-        // 2. Tại nến i = 10 (trong cửa sổ đóng băng freeze_bars = 20 nến): Vẫn phải bị đóng băng bảo vệ vốn!
-        let tick_frozen = TickContext {
+        // 2. Tại nến i = 10: Không được tồn dư trạng thái đóng băng từ nến rút chân i = 5!
+        let tick_later = TickContext {
             i: 10,
             equity: 1000.0,
             data_view: &data_view,
@@ -397,13 +401,61 @@ impl MockTickEnv {
             actions: &mut actions,
             position: Position::default(),
         };
-        let eval_frozen = RegimeGatekeeper::evaluate(&tick_frozen, &sensors, &matrix, &config);
-        assert!(!eval_frozen.passed, "Vẫn trong thời gian cooldown 20 nến thì PHẢI tiếp tục đóng băng!");
-        assert_eq!(eval_frozen.veto_reason, Some(GateVetoReason::DissipationShock));
+        let eval_later = RegimeGatekeeper::evaluate(&tick_later, &sensors, &matrix, &config);
+        assert!(eval_later.passed, "Sau nến rút chân 2.0 ATR, Gatekeeper vẫn phải thông suốt!");
+        assert_eq!(eval_later.veto_reason, None);
+        assert!(!eval_later.is_shock_freeze_active);
+    }
 
-        // 3. Tại nến i = 26 (sau khi hết 20 nến freeze_bars tính từ nến 5: 5 + 20 = 25): Tự động giải phóng!
-        let tick_resumed = TickContext {
-            i: 26,
+    #[test]
+    fn test_shock_freeze_normalizes_5m_atr_dimension() {
+        // ⚡ [TASK-FORENSIC-04]: Đồng bộ thứ nguyên span_1m / atr_1m_equiv khi atr.timeframe = T5m
+        // atr_sl = 10.0 * sqrt(5) => atr_1m_equiv = 10.0
+        let config = HeliosConfigV3::default();
+        assert_eq!(config.indicators.atr.timeframe, Timeframe::T5m);
+        let len = 20;
+        let mut highs = vec![2005.0; len];
+        let mut lows = vec![1995.0; len];
+
+        // i = 5: Nến breakout lành mạnh (span_1m = 22.0 => 2.2 ATR_1m < 3.5 ATR) dù vol_z = 3.0
+        highs[5] = 2011.0;
+        lows[5] = 1989.0;
+
+        // i = 10: Nến sốc thật sự (span_1m = 36.0 => 3.6 ATR_1m >= 3.5 ATR) với vol_z = 4.5 >= 4.0
+        highs[10] = 2018.0;
+        lows[10] = 1982.0;
+
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![2000.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(vec![2000.0; len]),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(),
+        };
+
+        let data_view = DataView::new(raw_cache);
+        let indicator_manager = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+        sensors.natr = Arc::new(vec![0.50; len]);
+        sensors.micro_natr = Arc::new(vec![0.10; len]);
+        sensors.atr_sl = Arc::new(vec![10.0 * 5.0_f64.sqrt(); len]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        sensors.adx = Arc::new(vec![30.0; len]);
+        let mut vol_z = vec![0.0; len];
+        vol_z[5] = 3.0;
+        vol_z[10] = 4.5;
+        sensors.vol_z_score = Arc::new(vol_z);
+        matrix.chaos_index = Arc::new(vec![0.20; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+
+        let tick_normal = TickContext {
+            i: 5,
             equity: 1000.0,
             data_view: &data_view,
             indicator_manager: &indicator_manager,
@@ -412,8 +464,22 @@ impl MockTickEnv {
             actions: &mut actions,
             position: Position::default(),
         };
-        let eval_resumed = RegimeGatekeeper::evaluate(&tick_resumed, &sensors, &matrix, &config);
-        assert!(eval_resumed.passed, "Sau khi hết thời gian cooldown freeze_bars, Gatekeeper PHẢI mở cửa trở lại!");
-        assert_eq!(eval_resumed.veto_reason, None);
-        assert!(!eval_resumed.is_shock_freeze_active);
+        let eval_normal = RegimeGatekeeper::evaluate(&tick_normal, &sensors, &matrix, &config);
+        assert!(eval_normal.passed, "Nến breakout 2.2 ATR_1m trên khung ATR 5m phải đi qua!");
+        assert_eq!(eval_normal.veto_reason, None);
+
+        let tick_shock = TickContext {
+            i: 10,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+        let eval_shock = RegimeGatekeeper::evaluate(&tick_shock, &sensors, &matrix, &config);
+        assert!(!eval_shock.passed, "Nến sốc 3.6 ATR_1m trên khung ATR 5m với Vol_Z 4.5 phải kích hoạt FlashCrashFreeze!");
+        assert_eq!(eval_shock.veto_reason, Some(GateVetoReason::FlashCrashFreeze));
+        assert!(eval_shock.is_shock_freeze_active);
     }

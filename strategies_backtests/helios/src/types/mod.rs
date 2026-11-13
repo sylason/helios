@@ -52,8 +52,6 @@ pub enum GateVetoReason {
     MicroFlatline,
     /// Bất thường dữ liệu (NaN, Inf, hoặc chưa đủ warmup)
     DataAnomaly,
-    /// 🌪️ Cú sốc nến râu quét thanh khoản / tiêu tán động năng (TODO-AUDIT-NEW-164)
-    DissipationShock,
 }
 
 impl GateVetoReason {
@@ -64,7 +62,6 @@ impl GateVetoReason {
             GateVetoReason::MacroFlatline => "MACRO_FLATLINE",
             GateVetoReason::MicroFlatline => "MICRO_FLATLINE",
             GateVetoReason::DataAnomaly => "DATA_ANOMALY",
-            GateVetoReason::DissipationShock => "DISSIPATION_SHOCK",
         }
     }
 }

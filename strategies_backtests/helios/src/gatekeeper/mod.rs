@@ -120,7 +120,7 @@ impl RegimeGatekeeper {
         }
 
         // 2.3: Cầu Dao Khẩn Cấp Flash Crash & Liquidity Vacuum
-        if let Some(veto) = shock::check_shock_freeze(tick, sensors, i, &config.circuit_breaker) {
+        if let Some(veto) = shock::check_shock_freeze(tick, sensors, i, &config.circuit_breaker, config.indicators.atr.timeframe) {
             return build_eval(MarketRegime::TurbulentChaos, Some(veto), true, true);
         }
 

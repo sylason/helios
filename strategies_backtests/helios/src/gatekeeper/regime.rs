@@ -16,7 +16,7 @@ pub fn classify_macro_regime(
 ) -> MarketRegime {
     if let Some(reason) = veto_reason {
         return match reason {
-            GateVetoReason::FlashCrashFreeze | GateVetoReason::DissipationShock => MarketRegime::TurbulentChaos,
+            GateVetoReason::FlashCrashFreeze => MarketRegime::TurbulentChaos,
             GateVetoReason::MacroFlatline | GateVetoReason::MicroFlatline => MarketRegime::VolatilityFlatline,
             GateVetoReason::ChaosWhipsaw => MarketRegime::TurbulentChaos,
             GateVetoReason::DataAnomaly => MarketRegime::DataAnomaly,
