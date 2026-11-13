@@ -75,10 +75,9 @@ impl HeliosArbiter {
     pub fn validate_ev_hurdle(
         proposal: &Proposal,
         current_price: f64,
-        current_atr_sl: f64,
         config: &HeliosConfigV3,
     ) -> Result<(), (AuctionStatus, String)> {
-        ev_hurdle::validate_ev_hurdle(proposal, current_price, current_atr_sl, config)
+        ev_hurdle::validate_ev_hurdle(proposal, current_price, config)
     }
 
     #[inline]
@@ -128,7 +127,6 @@ impl HeliosArbiter {
         let chaos_penalty = 0.0;
 
         let current_price = tick.closes()[i];
-        let current_atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(0.0);
         let leverage = config.risk_management.risk_base.leverage.max(1.0);
 
         let mut scanned_info = Vec::with_capacity(self.scanners.len());
@@ -218,7 +216,7 @@ impl HeliosArbiter {
                             // Tín hiệu có SL cấu trúc vượt trần ROE không bị Arbiter VETO loại bỏ,
                             // mà được phê duyệt tham gia đấu thầu để chuyển tiếp xuống RiskManager kẹp SL và định cỡ Dynamic De-leverage.
                             if confidence >= min_threshold {
-                                match Self::validate_ev_hurdle(proposal, current_price, current_atr_sl, config) {
+                                match Self::validate_ev_hurdle(proposal, current_price, config) {
                                     Ok(()) => {
                                         approved_proposals.push((proposal.clone(), confidence));
                                         (
@@ -261,7 +259,7 @@ impl HeliosArbiter {
                         }
                         SlValidationResult::Acceptable => {
                             if confidence >= min_threshold {
-                                match Self::validate_ev_hurdle(proposal, current_price, current_atr_sl, config) {
+                                match Self::validate_ev_hurdle(proposal, current_price, config) {
                                     Ok(()) => {
                                         approved_proposals.push((proposal.clone(), confidence));
                                         (confidence, true, None, String::new())

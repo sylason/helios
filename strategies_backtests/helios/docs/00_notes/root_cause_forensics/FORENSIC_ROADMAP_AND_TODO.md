@@ -60,9 +60,10 @@
 ## 🔥 CỤM P0.2: KHAI THÔNG DÒNG TÍN HIỆU — SỬA LỖI LỆCH THỨ NGUYÊN THỜI GIAN & KHÓA BẬC THANG MTF (`Gatekeeper, Arbiter & MTF Sensors`)
 *Mục tiêu: Giải cứu 90%–99% các tín hiệu đúng bản chất đang bị VETO oan uổng hoặc bị trễ pha hàng giờ đồng hồ.*
 
-- [ ] **`[TASK-FORENSIC-03]` Chuẩn hóa thứ nguyên thời gian trong `validate_ev_hurdle` Track 2 (`src/arbiter/ev_hurdle.rs:81-103`)**
-  - **Hiện trạng gây bệnh:** So sánh trực tiếp `current_atr_sl / current_price` (ATR của **1 cây nến 1m/3m/5m**) với `required_hurdle` (`~0.25%` của cả vòng đời lệnh kéo dài hàng chục/hàng trăm phút), chặn chết 80%–99% lệnh `TrendPB`, `Momentum`, `Absorption`.
-  - **Giải pháp phẫu thuật:** Sử dụng biên độ kỳ vọng của con sóng theo căn bậc hai thời gian nắm giữ ($\text{Expected Wave Range} = \text{ATR}_{\text{SL}} \times \sqrt{N_{\text{horizon}}}$ hoặc dùng khoảng cách rủi ro cấu trúc thực tế $|P_{\text{entry}} - P_{\text{SL}}| \times R_{\text{target\_min}}$) để đối chiếu với `required_hurdle`, hoặc dùng `sensors.natr` (khung MTF `15m..4h`) đã có sẵn trong `HeliosSensors`!
+- [x] **`[TASK-FORENSIC-03]` Chuẩn hóa `validate_ev_hurdle`: Loại bỏ Track 2 micro-ATR lệch thứ nguyên (`src/arbiter/ev_hurdle.rs:29-33`, `src/arbiter/mod.rs:75-81,220,263`)**
+  - **Hiện trạng gây bệnh:** So sánh trực tiếp `current_atr_sl / current_price` (ATR của **1 cây nến 1m/3m/5m**) với `required_hurdle` (`~0.25%` của cả vòng đời lệnh kéo dài hàng chục/hàng trăm phút), chặn chết 80%–99% lệnh `TrendPB`, `Momentum`, `Absorption`, `Anomaly`.
+  - **Giải pháp phẫu thuật (Đã kiểm định `/helios-audit` 16/16 PASS):** Sàn biến động kinh tế (`market_natr_pct`, `micro_natr_pct`) và tính hợp lệ của `atr_sl` đã do `Gatekeeper::floor` bảo chứng độc quyền ở tuyến trước. Do đó `validate_ev_hurdle` chỉ thẩm định Track 1 (`suggested_tp: Some(tp)` cho `RangeOscillator`/`ClimaxReversal`); các lệnh thả nổi TP (`suggested_tp: None`) trả `Ok(())` ngay và xóa bỏ tham số `current_atr_sl` thừa khỏi `ev_hurdle.rs` và `arbiter/mod.rs`.
+  - **Test case kiểm chứng:** `test_ev_hurdle_dynamic_trend_passes_with_tight_micro_atr`, `test_ev_hurdle_pass_and_forex_multi_asset_compatibility`, toàn bộ `cargo test --test arbiter` (21/21 PASS) & `--test integration` (11/11 PASS).
 
 - [ ] **`[TASK-FORENSIC-04]` Tách `DissipationShock` ra khỏi cầu dao đóng băng toàn cục `freeze_bars` (`src/gatekeeper/shock.rs:21-52`)**
   - **Hiện trạng gây bệnh:** Một cây nến rút chân Volume cao (`span >= 1.5 ATR`, `vol_z >= 1.5`, `body_ratio <= 0.35`) là nến tín hiệu vào lệnh chuẩn của `Reversal`, `Absorption`, `RangeOsc`, nhưng bị `shock.rs` quy thành `DissipationShock` và kích hoạt `freeze_bars` đóng băng toàn bộ bot suốt 10–40 phút!
@@ -166,7 +167,7 @@
 | :--- | :---: | :--- | :---: | :--- |
 | **`TASK-FORENSIC-01`** | **P0.1** | Phẫu thuật thứ tự `clamp_sl_price` vs `calculate_dynamic_size` & Sàn chống nhiễu SL | ✅ **HOÀN THÀNH** | `fix(helios-risk): preserve structural sl and enable dynamic risk parity sizing` |
 | **`TASK-FORENSIC-02`** | **P0.1** | Khóa `#[dna(skip)]` cho `enable_re_entry_cooldown` & Kích hoạt vĩnh viễn Cầu dao Cooldown | ✅ **HOÀN THÀNH** | `fix(helios-risk): skip dna on cooldown bool and enforce safety invariant` |
-| **`TASK-FORENSIC-03`** | **P0.2** | Chuẩn hóa thứ nguyên thời gian tại `validate_ev_hurdle` Track 2 | ⬜ Chờ | `fix(helios-arbiter): align timeframe dimension in track 2 ev hurdle` |
+| **`TASK-FORENSIC-03`** | **P0.2** | Loại bỏ Track 2 micro-ATR lệch thứ nguyên khỏi `validate_ev_hurdle` | ✅ **HOÀN THÀNH** | `fix(helios-arbiter): remove micro-atr track 2 hurdle and clean up signature` |
 | **`TASK-FORENSIC-04`** | **P0.2** | Tách `DissipationShock` khỏi cầu dao đóng băng `freeze_bars` | ⬜ Chờ | `fix(helios-gatekeeper): decouple dissipation candle from flash crash freeze` |
 | **`TASK-FORENSIC-05`** | **P0.2** | Sửa `slope_period = 1` cho `kama_slope` & Bỏ `tanh` kép | ⬜ Chờ | `fix(helios-sensors): use 1-bar mtf delta for kama_slope` |
 | **`TASK-FORENSIC-06`** | **P0.2** | Khai thông nghịch lý `Gatekeeper::Breakout` vs `MomentumIgnition` | ⬜ Chờ | `fix(helios-breakout): reconcile squeeze window between gatekeeper and momentum` |

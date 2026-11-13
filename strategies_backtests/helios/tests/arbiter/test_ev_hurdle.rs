@@ -119,7 +119,6 @@ impl TacticalScanner for MockScanner {
     fn test_ev_hurdle_explicit_tp_direction_contradiction() {
         let config = HeliosConfigV3::default();
         let current_price = 2000.0;
-        let current_atr = 10.0;
 
         // 1. Long nhưng TP <= Price (1995.0 <= 2000.0)
         let bad_long = Proposal {
@@ -129,7 +128,7 @@ impl TacticalScanner for MockScanner {
             suggested_sl: Some(1985.0),
             suggested_tp: Some(1995.0),
         };
-        let res_long = HeliosArbiter::validate_ev_hurdle(&bad_long, current_price, current_atr, &config);
+        let res_long = HeliosArbiter::validate_ev_hurdle(&bad_long, current_price, &config);
         assert!(res_long.is_err());
         let (st_l, msg_l) = res_long.unwrap_err();
         assert_eq!(st_l, AuctionStatus::FrictionalHurdleVeto);
@@ -143,7 +142,7 @@ impl TacticalScanner for MockScanner {
             suggested_sl: Some(2015.0),
             suggested_tp: Some(2005.0),
         };
-        let res_short = HeliosArbiter::validate_ev_hurdle(&bad_short, current_price, current_atr, &config);
+        let res_short = HeliosArbiter::validate_ev_hurdle(&bad_short, current_price, &config);
         assert!(res_short.is_err());
         let (st_s, msg_s) = res_short.unwrap_err();
         assert_eq!(st_s, AuctionStatus::FrictionalHurdleVeto);
@@ -151,15 +150,16 @@ impl TacticalScanner for MockScanner {
     }
 
     #[test]
-    fn test_ev_hurdle_dynamic_trend_rejection() {
+    fn test_ev_hurdle_dynamic_trend_passes_with_tight_micro_atr() {
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
         use smallvec::SmallVec;
         use std::collections::HashMap;
 
-        // 💰 [TODO-AUDIT-NEW-30]: Track 2 (Dynamic Trend, suggested_tp = None)
-        // Khi ATR_micro / Price = 2.0 / 2000.0 = 0.10% < 0.25% required hurdle => Phải bị FrictionalHurdleVeto!
+        // 🛡️ [TASK-FORENSIC-03]: Track 2 (Dynamic Trend, suggested_tp = None)
+        // Khi Gatekeeper đã cho qua (natr = 0.30%, micro_natr = 0.10%), dù ATR_sl của 1 nến vi mô
+        // chỉ bằng 2.0 / 2000.0 = 0.10% (< 0.25% roundtrip hurdle), Arbiter KHÔNG được VETO oan uổng!
         let len = 50;
         let i = len - 1;
         let raw_cache = RawDataCache {
@@ -194,7 +194,7 @@ impl TacticalScanner for MockScanner {
         let mut sensors = HeliosSensors::default();
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
         sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
-        // ATR vi mô bóp nghẹt chỉ còn 2.0 USD trên nền giá 2000.0 (0.10% < 0.25%)
+        // ATR 1 nến vi mô chỉ 2.0 USD trên nền giá 2000.0 (0.10% < 0.25% hurdle của cả thương vụ)
         sensors.atr_sl = std::sync::Arc::new(vec![2.0; len]);
         sensors.adx = std::sync::Arc::new(vec![32.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
@@ -217,14 +217,9 @@ impl TacticalScanner for MockScanner {
         }));
 
         let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
-        assert!(!decision.is_approved, "Proposal Trend khi ATR vi mô quá hẹp (0.10% < 0.25%) PHẢI bị từ chối!");
+        assert!(decision.is_approved, "Dynamic Trend (suggested_tp = None) đã qua Gatekeeper KHÔNG được bị micro-ATR VETO oan!");
         assert_eq!(decision.auction_ledger.len(), 1);
-        assert_eq!(decision.auction_ledger[0].status, AuctionStatus::FrictionalHurdleVeto);
-        assert!(
-            decision.auction_ledger[0].reason.contains("Micro volatility room 0.100% < required hurdle 0.250%"),
-            "Reason thực tế: {}",
-            decision.auction_ledger[0].reason
-        );
+        assert_eq!(decision.auction_ledger[0].status, AuctionStatus::Won);
     }
 
     #[test]
@@ -239,14 +234,15 @@ impl TacticalScanner for MockScanner {
             suggested_sl: Some(1990.0),
             suggested_tp: Some(2006.0),
         };
-        assert!(HeliosArbiter::validate_ev_hurdle(&crypto_prop, 2000.0, 10.0, &config).is_ok());
+        assert!(HeliosArbiter::validate_ev_hurdle(&crypto_prop, 2000.0, &config).is_ok());
 
-        // 2. Kịch bản Forex biến động thấp (TODO-AUDIT-NEW-61):
+        // 2. Kịch bản Forex biến động thấp & phí thấp (TODO-AUDIT-NEW-61 / TASK-FORENSIC-03):
         // EUR/USD @ 1.1000, taker_fee = 0.005% (0.00005), slippage = 0.005% (0.00005)
         // Roundtrip friction = 0.015% => Required hurdle (2.5x) = 0.0375%
-        // ATR_micro = 0.0006 (tương đương 6 pips = 0.0545% >= 0.0375%) -> PASS hoàn hảo!
         config.risk_management.risk_base.taker_fee_rate = 0.00005;
         config.risk_management.risk_base.slippage_allowance_pct = 0.00005;
+
+        // 2a. Dynamic Trend (suggested_tp = None) luôn PASS qua EV Hurdle
         let forex_trend_prop = Proposal {
             signal_type: SignalType::Short,
             raw_score: 0.82,
@@ -255,8 +251,33 @@ impl TacticalScanner for MockScanner {
             suggested_tp: None,
         };
         assert!(
-            HeliosArbiter::validate_ev_hurdle(&forex_trend_prop, 1.1000, 0.0006, &config).is_ok(),
-            "Forex setup với 6 pips ATR (0.0545% >= 0.0375% hurdle) phải PASS!"
+            HeliosArbiter::validate_ev_hurdle(&forex_trend_prop, 1.1000, &config).is_ok(),
+            "Forex Dynamic Trend (suggested_tp = None) phải PASS!"
+        );
+
+        // 2b. Track 1 Explicit TP trên Forex: 6 pips (0.0545% >= 0.0375%) -> PASS; 2 pips (0.0182% < 0.0375%) -> VETO
+        let forex_range_pass = Proposal {
+            signal_type: SignalType::Short,
+            raw_score: 0.85,
+            scanner_id: ScannerId::RangeOscillator,
+            suggested_sl: Some(1.1020),
+            suggested_tp: Some(1.0994),
+        };
+        assert!(
+            HeliosArbiter::validate_ev_hurdle(&forex_range_pass, 1.1000, &config).is_ok(),
+            "Forex Explicit TP 6 pips (0.0545% >= 0.0375% hurdle) phải PASS!"
+        );
+
+        let forex_range_veto = Proposal {
+            signal_type: SignalType::Short,
+            raw_score: 0.85,
+            scanner_id: ScannerId::RangeOscillator,
+            suggested_sl: Some(1.1020),
+            suggested_tp: Some(1.0998),
+        };
+        assert!(
+            HeliosArbiter::validate_ev_hurdle(&forex_range_veto, 1.1000, &config).is_err(),
+            "Forex Explicit TP 2 pips (0.0182% < 0.0375% hurdle) phải bị VETO!"
         );
     }
 
