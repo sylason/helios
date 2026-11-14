@@ -130,14 +130,13 @@ impl Strategy for HeliosStrategyV3 {
             // Tầng 1: Chuyển đổi trạng thái Gatekeeper (Vào bão / Ra bão)
             let candle_ts = tick.data_view.raw_cache().datetime.get(tick.i).copied().unwrap_or(0) / 1_000_000;
             let squeeze = self.matrix.squeeze_intensity.get(tick.i).copied().unwrap_or(0.0);
-            let kama_slope = self.matrix.kama_slope_atr.get(tick.i).copied()
-                .unwrap_or_else(|| self.sensors.kama_slope_adj.get(tick.i).copied().unwrap_or(0.0));
+            let dir_force = self.matrix.directional_force_or(tick.i, &self.sensors);
 
             if let Some(msg) = ledger.on_gatekeeper_tick(tick.i, candle_ts, &decision.gate_eval) {
                 self.last_decision_telemetry = Some(msg);
             } else if self.last_decision_telemetry.is_none() {
                 let price = tick.closes().get(tick.i).copied().unwrap_or(0.0);
-                if let Some(hb_msg) = ledger.check_hourly_heartbeat(tick.i, candle_ts, price, &decision.gate_eval, kama_slope, squeeze) {
+                if let Some(hb_msg) = ledger.check_hourly_heartbeat(tick.i, candle_ts, price, &decision.gate_eval, dir_force, squeeze) {
                     self.last_decision_telemetry = Some(hb_msg);
                 }
             }
@@ -148,8 +147,8 @@ impl Strategy for HeliosStrategyV3 {
             ledger.on_trend_pb_tick(
                 squeeze,
                 pb_cfg.max_squeeze_intensity,
-                kama_slope,
-                pb_cfg.kama_slope_threshold.max(1e-4),
+                dir_force,
+                pb_cfg.min_directional_force.max(1e-4),
                 z_score,
                 pb_cfg.max_boundary_z,
             );

@@ -80,7 +80,8 @@ mod tests {
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
         sensors.adx = std::sync::Arc::new(vec![25.0; len]);
         sensors.kama_mid = std::sync::Arc::new(vec![2070.0; len]); // KAMA ở trên (2070, đảm bảo R:R >= 1.20)
-        sensors.kama_slope_adj = std::sync::Arc::new(vec![-0.05; len]);
+        sensors.pdi = std::sync::Arc::new(vec![17.5; len]);
+        sensors.mdi = std::sync::Arc::new(vec![22.5; len]); // Force = -0.05
         sensors.bb_upper = std::sync::Arc::new(vec![2050.0; len]);
         sensors.bb_middle = std::sync::Arc::new(vec![2040.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
@@ -537,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn test_reversal_kama_slope_adverse_rejection() {
+    fn test_reversal_directional_force_adverse_rejection() {
         use helios::scanners::reversal::ReversalScanner;
         use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
@@ -577,17 +578,17 @@ mod tests {
 
         let config = HeliosConfigV3::default();
 
-        // 1. Kịch bản A: KAMA dốc xuống xả lũ (-0.50 < -0.40) -> Bắt buộc VETO!
+        // 1. Kịch bản A: Lực định hướng xả lũ (-0.50 < -0.40) -> Bắt buộc VETO!
         let mut matrix_adverse = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_adverse.kama_slope_atr = std::sync::Arc::new(vec![-0.50; len]);
+        matrix_adverse.directional_force = std::sync::Arc::new(vec![-0.50; len]);
         let prop_adverse = ReversalScanner.scan(&tick, &sensors, &matrix_adverse, &config);
-        assert!(prop_adverse.is_none(), "ReversalScanner PHẢI từ chối Long khi KAMA dốc xả lũ (-0.50 < -0.40)!");
+        assert!(prop_adverse.is_none(), "ReversalScanner PHẢI từ chối Long khi lực định hướng xả lũ (-0.50 < -0.40)!");
 
-        // 2. Kịch bản B: KAMA dốc nhẹ an toàn (-0.15 >= -0.40) -> Phê duyệt!
+        // 2. Kịch bản B: Lực định hướng nhẹ an toàn (-0.15 >= -0.40) -> Phê duyệt!
         let mut matrix_safe = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_safe.kama_slope_atr = std::sync::Arc::new(vec![-0.15; len]);
+        matrix_safe.directional_force = std::sync::Arc::new(vec![-0.15; len]);
         let prop_safe = ReversalScanner.scan(&tick, &sensors, &matrix_safe, &config);
-        assert!(prop_safe.is_some(), "ReversalScanner PHẢI phê duyệt khi KAMA dốc nhẹ an toàn (-0.15 >= -0.40)!");
+        assert!(prop_safe.is_some(), "ReversalScanner PHẢI phê duyệt khi lực định hướng nhẹ an toàn (-0.15 >= -0.40)!");
     }
 
     #[test]
@@ -690,7 +691,7 @@ mod tests {
 
         // KAMA chỉ hơi dốc nhẹ âm (-0.08 >= -0.20 thỏa mãn dốc), nhưng ADX = 48.0 >= 35.0 -> Bắt buộc VETO Long!
         let mut matrix_storm = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_storm.kama_slope_atr = std::sync::Arc::new(vec![-0.08; len]);
+        matrix_storm.directional_force = std::sync::Arc::new(vec![-0.08; len]);
         let prop_storm = ReversalScanner.scan(&tick, &sensors, &matrix_storm, &config);
         assert!(prop_storm.is_none(), "ReversalScanner PHẢI từ chối Long khi xu hướng giảm vĩ mô có bão ADX (48.0 >= 35.0)!");
 
@@ -757,7 +758,7 @@ mod tests {
 
         // KAMA hơi dốc lên dương (+0.08 <= 0.20 thỏa mãn dốc), nhưng ADX = 55.0 >= 35.0 -> Bắt buộc VETO Short cản tàu!
         let mut matrix_storm = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_storm.kama_slope_atr = std::sync::Arc::new(vec![0.08; len]);
+        matrix_storm.directional_force = std::sync::Arc::new(vec![0.08; len]);
         let prop_storm = ReversalScanner.scan(&tick, &sensors, &matrix_storm, &config);
         assert!(prop_storm.is_none(), "ReversalScanner PHẢI từ chối Short cản tàu khi xu hướng tăng vĩ mô có bão ADX (55.0 >= 35.0)!");
 

@@ -77,7 +77,7 @@ mod tests {
         assert!(config.indicators.vwma.period > 0);
         assert!(config.indicators.price_z_score.lookback > 0);
         assert!(config.indicators.vol_z_score.lookback > 0);
-        assert!(config.matrix.kama_slope_scale_atr > 0.0);
+        assert_eq!(MatrixConfig::DNA_WIDTH, 0);
         assert!(config.tactical_sniper.pullback.max_initial_sl_pct > 0.0);
         assert!(config.tactical_sniper.momentum.max_initial_sl_pct > 0.0);
         assert!(config.tactical_sniper.reversal.max_initial_sl_pct > 0.0);
@@ -155,5 +155,61 @@ mod tests {
         } else {
             panic!("timeframe phải là ParamDefinition::Options");
         }
+    }
+
+    #[test]
+    fn test_legacy_kama_slope_json_aliases_deserialize_cleanly() {
+        // Hỗ trợ ngược các file JSON champion cũ chứa kama_slope_scale_atr & tên biến slope cũ
+        let raw_json = serde_json::json!({
+            "matrix": { "kama_slope_scale_atr": 0.20 },
+            "tactical_sniper": {
+                "pullback": {
+                    "max_initial_sl_pct": 0.12,
+                    "stoch_pullback_thresh": 30.0,
+                    "kama_slope_threshold": 0.08
+                },
+                "momentum": {
+                    "max_initial_sl_pct": 0.10,
+                    "rsi_threshold": 55.0,
+                    "vol_z_threshold": 1.2,
+                    "max_adverse_slope": 0.12
+                },
+                "range": {
+                    "max_initial_sl_pct": 0.08,
+                    "max_adverse_slope": 0.22
+                },
+                "reversal": {
+                    "max_initial_sl_pct": 0.15,
+                    "z_score_threshold": 2.0,
+                    "min_reversal_displacement": 0.5,
+                    "wick_sl_buffer_atr": 0.5,
+                    "max_adverse_kama_slope": 0.45
+                },
+                "anomaly": {
+                    "max_initial_sl_pct": 0.10,
+                    "wick_atr_threshold": 2.0,
+                    "z_score_threshold": 2.0,
+                    "wick_sl_buffer_atr": 0.5,
+                    "min_activation_score": 0.1
+                },
+                "absorption": {
+                    "max_initial_sl_pct": 0.15,
+                    "squeeze_threshold": 0.5,
+                    "vol_z_threshold": 2.0,
+                    "max_adverse_slope": 0.18
+                }
+            }
+        });
+        let parsed: TacticalSniperConfig =
+            serde_json::from_value(raw_json["tactical_sniper"].clone()).unwrap();
+        let parsed_matrix: MatrixConfig =
+            serde_json::from_value(raw_json["matrix"].clone()).unwrap();
+        assert_eq!(MatrixConfig::DNA_WIDTH, 0);
+        let _ = parsed_matrix;
+        assert!((parsed.pullback.min_directional_force - 0.08).abs() < 1e-12);
+        assert!((parsed.momentum.max_adverse_force - 0.12).abs() < 1e-12);
+        assert!((parsed.range.max_adverse_force - 0.22).abs() < 1e-12);
+        assert!((parsed.reversal.max_adverse_force - 0.45).abs() < 1e-12);
+        assert!((parsed.absorption.max_adverse_force - 0.18).abs() < 1e-12);
     }
 }

@@ -22,11 +22,11 @@ pub struct HeliosSensors {
     pub z_score: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
     
-    // --- Trend & Regime (KAMA & KAMA Slope) ---
+    // --- Trend & Regime (ADX / DI & KAMA Midline) ---
     pub adx: Arc<Vec<f64>>,
+    pub pdi: Arc<Vec<f64>>,
+    pub mdi: Arc<Vec<f64>>,
     pub kama_mid: Arc<Vec<f64>>,
-    pub kama_slope: Arc<Vec<f64>>,
-    pub kama_slope_adj: Arc<Vec<f64>>,
     
     // --- Volatility & Squeeze ---
     pub bb_upper: Arc<Vec<f64>>,

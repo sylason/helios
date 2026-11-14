@@ -265,7 +265,7 @@ fn test_structural_sl_per_playbook_integrity() {
     };
 
     let mut config = HeliosConfigV3::default();
-    config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+    config.tactical_sniper.pullback.min_directional_force = 0.05;
     config.tactical_sniper.pullback.stoch_pullback_thresh = 30.0;
     config.tactical_sniper.pullback.rsi_max_cap = 70.0;
     config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
@@ -278,7 +278,7 @@ fn test_structural_sl_per_playbook_integrity() {
     config.tactical_sniper.momentum.min_activation_score = 0.1;
     config.tactical_sniper.momentum.struct_sl_buffer_atr = 0.3;
 
-    config.tactical_sniper.range.max_adverse_slope = 0.2;
+    config.tactical_sniper.range.max_adverse_force = 0.2;
     config.tactical_sniper.range.min_activation_score = 0.1;
     config.tactical_sniper.range.struct_sl_buffer_atr = 0.3;
 
@@ -300,8 +300,9 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]);
+    sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
+    sensors.mdi = std::sync::Arc::new(vec![15.0; len]); // Force = +0.15 -> Long
     sensors.kama_mid = std::sync::Arc::new(vec![1995.0; len]);
-    sensors.kama_slope_adj = std::sync::Arc::new(vec![0.15; len]); // Slope dương -> Long
     sensors.stoch_trend_k = std::sync::Arc::new(vec![20.0; len]);
     sensors.rsi_trend = std::sync::Arc::new(vec![40.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -372,7 +373,7 @@ fn test_structural_sl_per_playbook_integrity() {
     let mut matrix_range = MarketMatrixV3::from_sensors(&config, &sensors);
     matrix_range.trend_strength = std::sync::Arc::new(vec![0.2; len]);
     matrix_range.bb_width_norm = std::sync::Arc::new(vec![0.04; len]);
-    matrix_range.kama_slope_atr = std::sync::Arc::new(vec![0.0; len]);
+    matrix_range.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
     let mut opens_range = vec![2000.0; len];
     let mut highs_range = vec![2050.0; len];
@@ -446,9 +447,9 @@ fn test_structural_sl_per_playbook_integrity() {
     };
     let mut matrix_abs = MarketMatrixV3::from_sensors(&config, &sensors);
     matrix_abs.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
-    let mut slope_abs = vec![-0.05; len];
-    slope_abs[i] = 0.02; // a = +0.07 > 0
-    matrix_abs.kama_slope_atr = std::sync::Arc::new(slope_abs);
+    let mut force_abs = vec![-0.05; len];
+    force_abs[i] = 0.02; // a = +0.07 > 0
+    matrix_abs.directional_force = std::sync::Arc::new(force_abs);
     let abs_prop = AbsorptionScanner.scan(&tick_abs, &sensors, &matrix_abs, &config);
     assert!(abs_prop.is_some(), "AbsorptionScanner phải sinh Proposal Long khi tích lũy rút chân ở nửa dưới BB!");
     let abs_p = abs_prop.unwrap();
@@ -510,8 +511,9 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.mfi = std::sync::Arc::new(vec![50.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![25.0; len]);
+    sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+    sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
     sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-    sensors.kama_slope_adj = std::sync::Arc::new(vec![0.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);

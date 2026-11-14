@@ -15,9 +15,9 @@ pub use config::MatrixConfig;
 #[derive(Clone, Debug, Default)]
 pub struct MarketMatrixV3 {
     // --- 🚀 3 TRỤC ĐO VẬT LÝ TRỰC GIAO ---
-    pub kama_slope_atr: Arc<Vec<f64>>,   // Độ dốc KAMA chuẩn hóa theo ATR phi thứ nguyên [-1.0, 1.0]
-    pub chaos_index: Arc<Vec<f64>>,      // Chỉ số bão hỗn loạn Whipsaw [0.0, 1.0]
-    pub trend_strength: Arc<Vec<f64>>,   // Sức mạnh xu hướng ADX tuyến tính [0.0, 1.0]
+    pub directional_force: Arc<Vec<f64>>, // Lực định hướng ròng (DI+ - DI-) / 100.0 phi thứ nguyên [-1.0, 1.0]
+    pub chaos_index: Arc<Vec<f64>>,       // Chỉ số bão hỗn loạn Whipsaw [0.0, 1.0]
+    pub trend_strength: Arc<Vec<f64>>,    // Sức mạnh xu hướng ADX tuyến tính [0.0, 1.0]
 
     // --- 🧭 Hướng & Biến động Dải Bollinger/Keltner ---
     pub bb_middle_slope_adj: Arc<Vec<f64>>, // 🛡️ FLAW-REG.10: Độ dốc chuẩn hóa của trục giữa BB Middle (SMA 20) [-2.0, 2.0]
@@ -35,7 +35,7 @@ impl MarketMatrixV3 {
     }
 
     /// Khởi tạo MarketMatrixV3 trực tiếp từ MatrixConfig và HeliosSensors (Decoupled & Testable).
-    pub fn from_config(config: &MatrixConfig, sensors: &HeliosSensors) -> Self {
+    pub fn from_config(_config: &MatrixConfig, sensors: &HeliosSensors) -> Self {
         let len = sensors.closes.len();
         if len == 0 {
             return Self::default();
@@ -43,18 +43,29 @@ impl MarketMatrixV3 {
 
         let (squeeze_intensity, bb_width_norm) = regime::compute_squeeze_and_width(sensors);
         let trend_strength = regime::compute_trend_strength(sensors);
-        let scale_atr = if config.kama_slope_scale_atr <= 0.0 { 0.20 } else { config.kama_slope_scale_atr };
-        let kama_slope_atr = regime::compute_kama_slope_atr(sensors, scale_atr);
+        let directional_force = regime::compute_directional_force(sensors);
         let chaos_index = regime::compute_chaos_index(sensors);
         let bb_middle_slope_adj = regime::compute_bb_middle_slope_adj(sensors);
 
         Self {
-            kama_slope_atr: Arc::new(kama_slope_atr),
+            directional_force: Arc::new(directional_force),
             chaos_index: Arc::new(chaos_index),
             trend_strength: Arc::new(trend_strength),
             bb_middle_slope_adj: Arc::new(bb_middle_slope_adj),
             squeeze_intensity: Arc::new(squeeze_intensity),
             bb_width_norm: Arc::new(bb_width_norm),
         }
+    }
+
+    /// Đọc lực định hướng ròng tại bar `i`, tự động fallback về `(sensors.pdi - sensors.mdi) / 100.0`
+    /// khi `MarketMatrixV3` rỗng hoặc chưa được tính (nhất quán 1:1 qua mọi Scanner & Telemetry).
+    #[inline]
+    pub fn directional_force_or(&self, i: usize, sensors: &HeliosSensors) -> f64 {
+        if let Some(val) = self.directional_force.get(i).copied().filter(|v| v.is_finite()) {
+            return val;
+        }
+        let pdi = sensors.pdi.get(i).copied().unwrap_or(f64::NAN);
+        let mdi = sensors.mdi.get(i).copied().unwrap_or(f64::NAN);
+        regime::compute_directional_force_point(pdi, mdi)
     }
 }

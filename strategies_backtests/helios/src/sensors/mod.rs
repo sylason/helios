@@ -55,28 +55,21 @@ impl SensorManager {
         s.chaos_ratio = ctx.chaos_ratio(ind.natr.timeframe, "ChaosRatio", ind.natr.period);
         s.efficiency_ratio = ctx.efficiency_ratio(ind.kama.timeframe, "ER", ind.kama.short_period);
 
-        let (mfi, _tp, _mf, _pmf, _nmf) = ctx.mfi(ind.mfi.timeframe, "MFI", ind.mfi.period);
-        s.mfi = mfi;
+        s.mfi = ctx.mfi(ind.mfi.timeframe, "MFI", ind.mfi.period);
 
-        let (adx, _pdi, _mdi, _adxr) = ctx.adx(ind.adx.timeframe, "ADX", ind.adx.period);
+        let (adx, pdi, mdi) = ctx.adx(ind.adx.timeframe, "ADX", ind.adx.period);
         s.adx = adx;
+        s.pdi = pdi;
+        s.mdi = mdi;
 
         s.kama_mid = ctx.kama(ind.kama.timeframe, "KAMA", ind.kama.short_period, 2, ind.kama.long_period);
-        
-        // 🛡️ TASK-NEW-26: Chuẩn hóa bằng chu kỳ tự thân của KAMA (short_period), triệt tiêu ô nhiễm từ Stop Loss vi mô (ind.atr.period)
-        let (_k_slope, k_slope_adj) = ctx.kama_slope(
-            ind.kama.timeframe, "KAMA_Slope", 
-            ind.kama.short_period, 2, ind.kama.long_period, 
-            ind.kama.short_period, ind.kama.short_period
-        );
-        s.kama_slope_adj = k_slope_adj;
 
-        let (bb_u, bb_m, bb_l, _bb_w, _bb_wp, _bb_sw, _bb_sq) = ctx.bbands(ind.bbands.timeframe, "BB", ind.bbands.period, ind.bbands.nbdev);
+        let (bb_u, bb_m, bb_l) = ctx.bbands(ind.bbands.timeframe, "BB", ind.bbands.period, ind.bbands.nbdev);
         s.bb_upper = bb_u;
         s.bb_middle = bb_m;
         s.bb_lower = bb_l;
 
-        let (bb_mom_u, _, bb_mom_l, ..) = ctx.bbands(
+        let (bb_mom_u, _, bb_mom_l) = ctx.bbands(
             ind.bbands_momentum.timeframe, 
             "BB_Mom", 
             ind.bbands_momentum.period, 
@@ -97,17 +90,14 @@ impl SensorManager {
         s.kc_lower = kc_l;
 
         // DEDICATED PER-PLAYBOOK RSI SENSORS
-        let (rsi_t, _, _) = ctx.rsi(ind.rsi_trend.timeframe, "RSI_Trend", ind.rsi_trend.period);
-        s.rsi_trend = rsi_t;
+        s.rsi_trend = ctx.rsi(ind.rsi_trend.timeframe, "RSI_Trend", ind.rsi_trend.period);
 
-        let (rsi_r, _, _) = ctx.rsi(ind.rsi_reversal.timeframe, "RSI_Rev", ind.rsi_reversal.period);
-        s.rsi_reversal = rsi_r;
+        s.rsi_reversal = ctx.rsi(ind.rsi_reversal.timeframe, "RSI_Rev", ind.rsi_reversal.period);
 
-        let (rsi_m, _, _) = ctx.rsi(ind.rsi_momentum.timeframe, "RSI_Mom", ind.rsi_momentum.period);
-        s.rsi_momentum = rsi_m;
+        s.rsi_momentum = ctx.rsi(ind.rsi_momentum.timeframe, "RSI_Mom", ind.rsi_momentum.period);
 
         // DEDICATED PER-PLAYBOOK STOCHASTIC SENSORS
-        let (st_t_k, st_t_d, _, _, _) = ctx.stoch(
+        let (st_t_k, st_t_d) = ctx.stoch(
             ind.stoch_trend.timeframe, "STOCH_Trend", 
             ind.stoch_trend.period as u32, 
             ind.stoch_trend.k_period as u32, ind.stoch_trend.k_ma_type.clone(),
@@ -118,7 +108,7 @@ impl SensorManager {
         s.stoch_trend_d = st_t_d;
 
         // 🎯 [TODO-AUDIT-H-03] Kích hoạt cảm biến Stochastic cho RangeOscScanner
-        let (st_r_k, st_r_d, _, _, _) = ctx.stoch(
+        let (st_r_k, st_r_d) = ctx.stoch(
             ind.stoch_range.timeframe, "STOCH_Range", 
             ind.stoch_range.period as u32, 
             ind.stoch_range.k_period as u32, ind.stoch_range.k_ma_type.clone(),

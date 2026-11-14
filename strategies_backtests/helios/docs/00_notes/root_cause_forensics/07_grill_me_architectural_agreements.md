@@ -72,7 +72,14 @@
 | **Bảo Toàn SL Cấu Trúc & Dynamic De-leverage** | `TASK-FORENSIC-01` | `src/strategy.rs`, `src/risk/clamp.rs`, `src/risk/sizing.rs` |
 | **Đồng Bộ Cooldown & Chặn Nhồi Cùng Nhịp** | `TASK-FORENSIC-02` | `src/config/risk.rs`, `src/strategy.rs` |
 | **Instant Velocity Regime Switch & Chuẩn Hóa Arbiter** | `TASK-FORENSIC-03, 04, 08` | `src/arbiter/ev_hurdle.rs`, `src/gatekeeper/shock.rs`, `regime.rs` |
-| **Sửa KAMA Slope Tức Thời (`slope_period = 1`)** | `TASK-FORENSIC-05` | `src/sensors/mod.rs`, `src/matrix/regime.rs` |
+| **Thay `kama_slope` bằng Lực Định Hướng `(DI+ - DI-)/100` (`A1/A2/A3`)** | `TASK-FORENSIC-05` | `src/sensors/`, `src/matrix/`, `src/config/tactical.rs`, `src/scanners/` |
 | **Phẫu Thuật 4 Scanners Chống Bắt Dao Rơi** | `TASK-FORENSIC-06, 07, 12, 13, 14, 15` | `src/scanners/` (`reversal`, `trend_pb`, `absorption`, `range_osc`) |
 | **Hợp Nhất Dual-Terrain Ratchet & Dọn Sạch Trailing** | `TASK-FORENSIC-09, 10, 11` | `src/risk/trailing.rs`, `src/config/risk.rs` |
 | **Dọn DNA Rác & Sửa Hố Đen Warmup OOS** | `TASK-FORENSIC-17, 18` | `src/config/`, `prospector_runner.rs` |
+
+---
+
+## 🔒 3. CẬP NHẬT THỎA THUẬN BỔ SUNG (`TASK-FORENSIC-05`)
+- **A1 (Pure Linear Directional Force):** Trục đo lực xu hướng dùng `((DI+ - DI-) / 100.0).clamp(-1.0, 1.0)` lấy trực tiếp từ `ctx.adx(...)`; loại bỏ `ctx.kama_slope(...)` và xóa gen `matrix.kama_slope_scale_atr` (`DNA_WIDTH: 138 -> 137`).
+- **A2 (Unified Naming & Serde Backward Alias):** Đổi sang `directional_force` / `min_directional_force` / `max_adverse_force`, giữ `#[serde(alias = "...")]` cho JSON cũ.
+- **A3 (MTF Domain & Macro Phase Alignment):** `adx.timeframe` giữ tập `["5m", "15m", "1h", "4h"]`; `TrendPB::is_continuation_flag` giữ đồng pha `close >= kama_mid` / `close <= kama_mid`. Nới DNA `Momentum.max_adverse_force` lên `0.00..0.30` (default `0.15`).

@@ -248,7 +248,7 @@ impl DefenseLedger {
         current_ts: i64,
         current_price: f64,
         gate_eval: &GateEvaluation,
-        kama_slope: f64,
+        dir_force: f64,
         squeeze: f64,
     ) -> Option<String> {
         let is_due = if self.last_heartbeat_ts > 0 && current_ts > 0 {
@@ -285,8 +285,8 @@ impl DefenseLedger {
             };
 
             Some(format!(
-                "💓 [MARKET HEARTBEAT {}] Bar: {} | Price: {:.2} | Regime: {} | KAMA_Slope: {:+.2} | Squeeze: {:.2} | Chaos: {:.3} (Max: {:.2}) | NATR: {:.2}% (Req: {:.2}%) | Gate: {} | Eligible: {}",
-                time_str, current_bar, current_price, regime_str, kama_slope, squeeze, gate_eval.current_chaos, gate_eval.chaos_threshold, gate_eval.market_natr_pct, gate_eval.required_min_natr_pct, gate_status, eligible_str
+                "💓 [MARKET HEARTBEAT {}] Bar: {} | Price: {:.2} | Regime: {} | Dir_Force: {:+.2} | Squeeze: {:.2} | Chaos: {:.3} (Max: {:.2}) | NATR: {:.2}% (Req: {:.2}%) | Gate: {} | Eligible: {}",
+                time_str, current_bar, current_price, regime_str, dir_force, squeeze, gate_eval.current_chaos, gate_eval.chaos_threshold, gate_eval.market_natr_pct, gate_eval.required_min_natr_pct, gate_status, eligible_str
             ))
         } else {
             None
@@ -307,17 +307,17 @@ impl DefenseLedger {
         &mut self,
         squeeze: f64,
         max_squeeze: f64,
-        kama_slope: f64,
-        slope_thresh: f64,
+        dir_force: f64,
+        min_force: f64,
         z_score: f64,
         max_boundary_z: f64,
     ) {
         if squeeze > max_squeeze {
             self.trend_pb_chop_zone_vetos += 1;
         }
-        if kama_slope > slope_thresh && z_score > max_boundary_z {
+        if dir_force > min_force && z_score > max_boundary_z {
             self.trend_pb_boundary_long_vetos += 1;
-        } else if kama_slope < -slope_thresh && z_score < -max_boundary_z {
+        } else if dir_force < -min_force && z_score < -max_boundary_z {
             self.trend_pb_boundary_short_vetos += 1;
         }
     }
@@ -516,7 +516,7 @@ mod tests {
         let msg = hb_60m.unwrap();
         assert!(msg.contains("[MARKET HEARTBEAT"));
         assert!(msg.contains("Regime: TRENDING"));
-        assert!(msg.contains("KAMA_Slope: +0.18"));
+        assert!(msg.contains("Dir_Force: +0.18"));
         assert!(msg.contains("Gate: PASS"));
         assert!(msg.contains("Eligible: [TrendPB, MomIGN, AbsScout]"));
     }

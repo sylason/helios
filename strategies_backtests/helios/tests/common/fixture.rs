@@ -16,8 +16,9 @@ pub fn mock_sensors_default(len: usize, base_price: f64) -> HeliosSensors {
     s.vol_z_score = Arc::new(vec![0.0; len]);
     s.mfi = Arc::new(vec![50.0; len]);
     s.adx = Arc::new(vec![20.0; len]);
+    s.pdi = Arc::new(vec![20.0; len]);
+    s.mdi = Arc::new(vec![20.0; len]);
     s.kama_mid = Arc::new(vec![base_price; len]);
-    s.kama_slope_adj = Arc::new(vec![0.0; len]);
     s.bb_upper = Arc::new(vec![base_price * 1.01; len]);
     s.bb_middle = Arc::new(vec![base_price; len]);
     s.bb_lower = Arc::new(vec![base_price * 0.99; len]);

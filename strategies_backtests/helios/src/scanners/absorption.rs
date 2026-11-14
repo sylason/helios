@@ -10,12 +10,12 @@
 //!   + `squeeze_intensity`: Cường độ nén của biến động thị trường.
 //!   + `vol_z_score`: Khối lượng giao dịch gia tăng bất thường (Z-Score).
 //!   + `bb_middle`, `bb_lower`, `bb_upper`: Dải Bollinger Bands bao bọc vùng nén.
-//!   + `kama_slope_atr`: Độ dốc xu hướng KAMA chuẩn hóa theo ATR để tránh bẫy cản tàu hoặc bắt dao rơi.
+//!   + `directional_force`: Lực định hướng ròng `(DI+ - DI-) / 100.0` để tránh bẫy cản tàu hoặc bắt dao rơi.
 //! - **Hệ Thống Phòng Ngự 2 Tầng:**
 //!   + Tầng 1 (Price Action & Wick Clearance): Quét râu (%B_low / %B_high) kết hợp lực nến rút chân/đè đầu CLV.
 //!     - Long: Râu nến quét sâu vào vùng đáy tích lũy (%B_low <= max_bound) và CLV >= min_clv, close <= bb_middle.
 //!     - Short: Râu nến quét cao vào vùng đỉnh phân phối (%B_high >= 1 - max_bound) và CLV <= -min_clv, close >= bb_middle.
-//!   + Tầng 2 (Macro Trend Alignment): VETO chặn bắt dao rơi khi `kama_slope_atr` dốc ngược chiều vượt ngưỡng `max_adverse_slope`.
+//!   + Tầng 2 (Macro Trend Alignment): VETO chặn bắt dao rơi khi `directional_force` ngược chiều vượt ngưỡng `max_adverse_force`.
 //! - **Thiết lập Vị thế:**
 //!   + Long: SL neo dưới đáy nến Spring vi mô: `low - buffer`.
 //!   + Short: SL neo trên đỉnh nến Upthrust vi mô: `high + buffer`.
@@ -110,10 +110,10 @@ impl TacticalScanner for AbsorptionScanner {
             let max_bound = if abs_cfg.max_boundary_pct_b <= 0.0 { 0.40 } else { abs_cfg.max_boundary_pct_b.clamp(0.05, 0.50) };
 
             // 🛡️ TODO-AUDIT-NEW-49 (ABS-SEQUENCE -> QUANT KINETIC & FLOW DYNAMICS):
-            // 1. Gia tốc hãm phanh (Kinetic Deceleration): Vận tốc xu hướng KAMA phải giảm tốc (a > 0 khi Long, a < 0 khi Short)
-            let curr_kama_slope = matrix.kama_slope_atr.get(i).copied().unwrap_or(0.0);
-            let prev_kama_slope = matrix.kama_slope_atr.get(i - 1).copied().unwrap_or(0.0);
-            let kama_deceleration = curr_kama_slope - prev_kama_slope;
+            // 1. Gia tốc hãm phanh (Kinetic Deceleration): Lực định hướng phải giảm tốc (a > 0 khi Long, a < 0 khi Short)
+            let curr_dir_force = matrix.directional_force_or(i, sensors);
+            let prev_dir_force = matrix.directional_force_or(i - 1, sensors);
+            let force_deceleration = curr_dir_force - prev_dir_force;
 
             // 2. Dòng tiền đảo chiều (Money Flow Vector Flip): MFI phải ở vùng kiệt sức và bắt đầu quay đầu
             let curr_mfi = sensors.mfi.get(i).copied().unwrap_or(50.0);
@@ -126,14 +126,14 @@ impl TacticalScanner for AbsorptionScanner {
             //   + 🛡️ TODO-AUDIT-NEW-50 (Wall Defense Reclaim Gate): Đóng cửa phải giữ vững bên trong hoặc trên dải đáy (pct_b_close >= 0.0)
             //   + Chặn trần mua đu đỉnh: pct_b_close <= (max_bound + spring_tol) && close <= bb_middle
             //   + Động lực học: Dòng tiền MFI kiệt sức và bắt đầu tăng (curr_mfi <= mfi_thresh && curr_mfi > prev_mfi)
-            //   + Cơ học hãm phanh: Gia tốc KAMA dương (kama_deceleration > 0.0)
+            //   + Cơ học hãm phanh: Gia tốc lực định hướng dương (force_deceleration > 0.0)
             // - Short (Distribution Upthrust / Liquidity Sweep):
             //   + Quét râu: Râu nến (high) nhô cao vào vùng đỉnh phân phối: pct_b_high >= (1.0 - max_bound)
             //   + Lực nến: CLV <= -min_clv (đè đầu giảm chứng minh cá mập xả hàng)
             //   + 🛡️ TODO-AUDIT-NEW-50 (Wall Defense Reclaim Gate): Đóng cửa phải giữ vững bên trong hoặc dưới dải đỉnh (pct_b_close <= 1.0)
             //   + Chặn sàn bán đu đáy: pct_b_close >= (1.0 - max_bound - spring_tol) && close >= bb_middle
             //   + Động lực học: Dòng tiền MFI quá tải và bắt đầu giảm (curr_mfi >= 100 - mfi_thresh && curr_mfi < prev_mfi)
-            //   + Cơ học hãm phanh: Gia tốc KAMA âm (kama_deceleration < 0.0)
+            //   + Cơ học hãm phanh: Gia tốc lực định hướng âm (force_deceleration < 0.0)
             let signal_type = if pct_b_low <= max_bound 
                 && clv >= min_clv 
                 && pct_b_close >= 0.0 
@@ -141,7 +141,7 @@ impl TacticalScanner for AbsorptionScanner {
                 && close <= bb_middle 
                 && curr_mfi <= mfi_thresh 
                 && curr_mfi > prev_mfi 
-                && kama_deceleration > 0.0
+                && force_deceleration > 0.0
             {
                 SignalType::Long
             } else if pct_b_high >= (1.0 - max_bound) 
@@ -151,7 +151,7 @@ impl TacticalScanner for AbsorptionScanner {
                 && close >= bb_middle 
                 && curr_mfi >= (100.0 - mfi_thresh) 
                 && curr_mfi < prev_mfi 
-                && kama_deceleration < 0.0
+                && force_deceleration < 0.0
             {
                 SignalType::Short
             } else {
@@ -160,18 +160,18 @@ impl TacticalScanner for AbsorptionScanner {
 
             // 🛡️ FLAW-REG.9 TẦNG 2: Macro Trend Direction Alignment (100% Dynamic qua DNA)
             // Ngăn chặn triệt để bẫy bắt dao rơi khi xả lũ hoặc cản tàu khi bơm dốc:
-            // - Long: Nếu kama_slope < -max_adverse_slope -> VETO cấm bắt dao rơi!
-            // - Short: Nếu kama_slope > max_adverse_slope -> VETO cấm cản tàu!
-            let kama_slope = matrix.kama_slope_atr.get(i).copied().unwrap_or(0.0);
-            let max_adverse = abs_cfg.max_adverse_slope.max(0.01);
+            // - Long: Nếu dir_force < -max_adverse_force -> VETO cấm bắt dao rơi!
+            // - Short: Nếu dir_force > max_adverse_force -> VETO cấm cản tàu!
+            let dir_force = matrix.directional_force_or(i, sensors);
+            let max_adverse = abs_cfg.max_adverse_force.max(0.01);
             match signal_type {
                 SignalType::Long => {
-                    if kama_slope < -max_adverse {
+                    if dir_force < -max_adverse {
                         return None;
                     }
                 }
                 SignalType::Short => {
-                    if kama_slope > max_adverse {
+                    if dir_force > max_adverse {
                         return None;
                     }
                 }

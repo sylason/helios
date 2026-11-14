@@ -12,7 +12,7 @@ use helios::matrix::MarketMatrixV3;
 fn test_orthogonal_matrix_nan_resilience() {
     let mut sensors = HeliosSensors::default();
     let len = 10;
-    // Giả lập dữ liệu có chứa NaN trong chaos_ratio và kama_slope_adj
+    // Giả lập dữ liệu có chứa NaN trong chaos_ratio và pdi/mdi
     sensors.closes = Arc::new(vec![100.0; len]);
     sensors.highs = Arc::new(vec![105.0; len]);
     sensors.lows = Arc::new(vec![95.0; len]);
@@ -24,7 +24,8 @@ fn test_orthogonal_matrix_nan_resilience() {
     sensors.kc_upper = Arc::new(vec![106.0; len]);
     sensors.kc_lower = Arc::new(vec![94.0; len]);
     sensors.adx = Arc::new(vec![f64::NAN; len]);
-    sensors.kama_slope_adj = Arc::new(vec![f64::NAN; len]);
+    sensors.pdi = Arc::new(vec![f64::NAN; len]);
+    sensors.mdi = Arc::new(vec![f64::NAN; len]);
     sensors.mfi = Arc::new(vec![f64::NAN; len]);
     sensors.chaos_ratio = Arc::new(vec![f64::NAN; len]);
     sensors.efficiency_ratio = Arc::new(vec![f64::NAN; len]);
@@ -35,17 +36,18 @@ fn test_orthogonal_matrix_nan_resilience() {
     let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
     for i in 0..len {
-        let slope = matrix.kama_slope_atr[i];
+        let force = matrix.directional_force[i];
         let trend = matrix.trend_strength[i];
         let sqz = matrix.squeeze_intensity[i];
         let chaos = matrix.chaos_index[i];
 
-        assert!(!slope.is_nan(), "kama_slope_atr không được là NaN tại index {}", i);
+        assert!(!force.is_nan(), "directional_force không được là NaN tại index {}", i);
+        assert_eq!(force, 0.0, "NaN DI phải trả về 0.0 tại index {}", i);
         assert!(!trend.is_nan(), "trend_strength không được là NaN tại index {}", i);
         assert!(!sqz.is_nan(), "squeeze_intensity không được là NaN tại index {}", i);
         assert!(!chaos.is_nan(), "chaos_index không được là NaN tại index {}", i);
 
-        assert!(slope >= -1.0 && slope <= 1.0, "slope phải trong [-1.0, 1.0]");
+        assert!(force >= -1.0 && force <= 1.0, "directional_force phải trong [-1.0, 1.0]");
         assert!(trend >= 0.0 && trend <= 1.0, "trend phải trong [0.0, 1.0]");
         assert!(sqz >= 0.0 && sqz <= 1.0, "sqz phải trong [0.0, 1.0]");
         assert!(chaos >= 0.0 && chaos <= 1.0, "chaos phải trong [0.0, 1.0]");
@@ -67,7 +69,8 @@ fn test_whipsaw_discrimination_chaos_index() {
     sensors.kc_upper = Arc::new(vec![104.0; len]);
     sensors.kc_lower = Arc::new(vec![96.0; len]);
     sensors.adx = Arc::new(vec![12.0; len]);
-    sensors.kama_slope_adj = Arc::new(vec![0.0; len]);
+    sensors.pdi = Arc::new(vec![20.0; len]);
+    sensors.mdi = Arc::new(vec![20.0; len]);
     sensors.mfi = Arc::new(vec![50.0; len]);
     
     // Giả lập bối cảnh: 15 nến cuối bão Whipsaw bùng nổ (chaos_ratio = 3.5, z_score = 2.0, ER sụt giảm mạnh về 0.05)
@@ -102,29 +105,29 @@ fn test_whipsaw_discrimination_chaos_index() {
 #[test]
 fn test_kama_slope_atr_scale_asset_agnostic() {
     // Kiểm chứng tính phi thứ nguyên:
-    // Cùng tỷ lệ delta_kama / atr thì dù coin giá to hay nhỏ, kết quả kama_slope_atr phải như nhau!
+    // Cùng tỷ lệ (DI+ - DI-) / 100.0 thì dù coin giá to hay nhỏ, kết quả directional_force phải như nhau!
     let mut sensors_eth = HeliosSensors::default();
     let mut sensors_doge = HeliosSensors::default();
     let len = 10;
     
     sensors_eth.closes = Arc::new(vec![2500.0; len]);
-    sensors_eth.kama_slope_adj = Arc::new(vec![0.10; len]);
+    sensors_eth.pdi = Arc::new(vec![35.0; len]);
+    sensors_eth.mdi = Arc::new(vec![15.0; len]);
     
     sensors_doge.closes = Arc::new(vec![0.10; len]);
-    sensors_doge.kama_slope_adj = Arc::new(vec![0.10; len]);
+    sensors_doge.pdi = Arc::new(vec![35.0; len]);
+    sensors_doge.mdi = Arc::new(vec![15.0; len]);
 
-    let mut config = HeliosConfigV3::default();
-    config.matrix.kama_slope_scale_atr = 0.20;
+    let config = HeliosConfigV3::default();
 
     let matrix_eth = MarketMatrixV3::from_sensors(&config, &sensors_eth);
     let matrix_doge = MarketMatrixV3::from_sensors(&config, &sensors_doge);
 
     for i in 0..len {
-        let slope_eth = matrix_eth.kama_slope_atr[i];
-        let slope_doge = matrix_doge.kama_slope_atr[i];
-        assert_eq!(slope_eth, slope_doge, "kama_slope_atr phải giống nhau bất kể thị giá");
-        let expected_tanh = (0.50_f64).tanh();
-        assert!((slope_eth - expected_tanh).abs() < 1e-6, "kama_slope_atr phải là tanh(0.50) ≈ {:.6}", expected_tanh);
+        let force_eth = matrix_eth.directional_force[i];
+        let force_doge = matrix_doge.directional_force[i];
+        assert_eq!(force_eth, force_doge, "directional_force phải giống nhau bất kể thị giá");
+        assert!((force_eth - 0.20).abs() < 1e-6, "directional_force phải là (35 - 15) / 100 = 0.20, actual={}", force_eth);
     }
 }
 
@@ -139,7 +142,8 @@ fn test_matrix_independence_no_zero_sum() {
     sensors.lows = Arc::new(vec![95.0; len]);
     sensors.volumes = Arc::new(vec![1000.0; len]);
     sensors.adx = Arc::new(vec![50.0; len]); // ADX siêu mạnh
-    sensors.kama_slope_adj = Arc::new(vec![0.30; len]); // Trend tăng dốc
+    sensors.pdi = Arc::new(vec![45.0; len]); // DI+ > DI- (+0.30)
+    sensors.mdi = Arc::new(vec![15.0; len]);
     sensors.vol_z_score = Arc::new(vec![2.5; len]); // Volume cũng bùng nổ cực mạnh!
     sensors.mfi = Arc::new(vec![80.0; len]);
     sensors.kc_upper = Arc::new(vec![106.0; len]);
@@ -168,7 +172,8 @@ fn test_super_trend_low_chaos() {
     sensors.lows = Arc::new(vec![95.0; len]);
     sensors.volumes = Arc::new(vec![1000.0; len]);
     sensors.adx = Arc::new(vec![40.0; len]);
-    sensors.kama_slope_adj = Arc::new(vec![0.20; len]);
+    sensors.pdi = Arc::new(vec![35.0; len]);
+    sensors.mdi = Arc::new(vec![15.0; len]);
     sensors.vol_z_score = Arc::new(vec![1.0; len]);
     sensors.mfi = Arc::new(vec![50.0; len]);
     sensors.kc_upper = Arc::new(vec![106.0; len]);
@@ -209,7 +214,8 @@ fn test_squeeze_continuous_no_half_stuck() {
     sensors.volumes = Arc::new(vec![1000.0; len]);
     sensors.natr = Arc::new(vec![2.0; len]);
     sensors.adx = Arc::new(vec![25.0; len]);
-    sensors.kama_slope_adj = Arc::new(vec![0.0; len]);
+    sensors.pdi = Arc::new(vec![20.0; len]);
+    sensors.mdi = Arc::new(vec![20.0; len]);
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
     sensors.mfi = Arc::new(vec![50.0; len]);
     sensors.chaos_ratio = Arc::new(vec![1.0; len]);
@@ -302,7 +308,8 @@ fn test_matrix_safe_math_nan_resilience() {
     sensors.kc_upper = Arc::new(vec![f64::NAN, 108.0, 104.0, f64::INFINITY].into_iter().cycle().take(len).collect());
     sensors.kc_lower = Arc::new(vec![92.0, f64::NAN, 96.0, f64::NEG_INFINITY].into_iter().cycle().take(len).collect());
     sensors.adx = Arc::new(vec![f64::NAN, f64::INFINITY, -10.0, 35.0].into_iter().cycle().take(len).collect());
-    sensors.kama_slope_adj = Arc::new(vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.5].into_iter().cycle().take(len).collect());
+    sensors.pdi = Arc::new(vec![f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 35.0].into_iter().cycle().take(len).collect());
+    sensors.mdi = Arc::new(vec![20.0, f64::NAN, 10.0, f64::NEG_INFINITY].into_iter().cycle().take(len).collect());
     sensors.chaos_ratio = Arc::new(vec![f64::NAN, f64::INFINITY, 1.2, 0.8].into_iter().cycle().take(len).collect());
     sensors.efficiency_ratio = Arc::new(vec![f64::NAN, 0.5, f64::INFINITY, 0.9].into_iter().cycle().take(len).collect());
 
@@ -319,8 +326,8 @@ fn test_matrix_safe_math_nan_resilience() {
         assert!(matrix.trend_strength[i].is_finite(), "trend_strength[{}] phải là số hữu hạn", i);
         assert!(matrix.trend_strength[i] >= 0.0 && matrix.trend_strength[i] <= 1.0, "trend_strength[{}] phải trong [0.0, 1.0]", i);
 
-        assert!(matrix.kama_slope_atr[i].is_finite(), "kama_slope_atr[{}] phải là số hữu hạn", i);
-        assert!(matrix.kama_slope_atr[i] >= -1.0 && matrix.kama_slope_atr[i] <= 1.0, "kama_slope_atr[{}] phải trong [-1.0, 1.0]", i);
+        assert!(matrix.directional_force[i].is_finite(), "directional_force[{}] phải là số hữu hạn", i);
+        assert!(matrix.directional_force[i] >= -1.0 && matrix.directional_force[i] <= 1.0, "directional_force[{}] phải trong [-1.0, 1.0]", i);
 
         assert!(matrix.chaos_index[i].is_finite(), "chaos_index[{}] phải là số hữu hạn", i);
         assert!(matrix.chaos_index[i] >= 0.0 && matrix.chaos_index[i] <= 1.0, "chaos_index[{}] phải trong [0.0, 1.0]", i);
@@ -419,7 +426,8 @@ fn test_matrix_chaos_index_smooth_no_staircase_artifacts() {
     sensors.lows = Arc::new(vec![95.0; len]);
     sensors.volumes = Arc::new(vec![1000.0; len]);
     sensors.adx = Arc::new(vec![25.0; len]);
-    sensors.kama_slope_adj = Arc::new(vec![0.0; len]);
+    sensors.pdi = Arc::new(vec![20.0; len]);
+    sensors.mdi = Arc::new(vec![20.0; len]);
     sensors.bb_middle_slope_adj = Arc::new(vec![0.0; len]);
     sensors.bb_upper = Arc::new(vec![105.0; len]);
     sensors.bb_lower = Arc::new(vec![95.0; len]);
@@ -466,7 +474,8 @@ fn test_chaos_index_zero_when_market_flat() {
     sensors.lows = Arc::new(vec![99.0; len]);
     sensors.volumes = Arc::new(vec![500.0; len]);
     sensors.adx = Arc::new(vec![10.0; len]);
-    sensors.kama_slope_adj = Arc::new(vec![0.0; len]);
+    sensors.pdi = Arc::new(vec![20.0; len]);
+    sensors.mdi = Arc::new(vec![20.0; len]);
     sensors.bb_middle_slope_adj = Arc::new(vec![0.0; len]);
     sensors.bb_upper = Arc::new(vec![101.0; len]);
     sensors.bb_lower = Arc::new(vec![99.0; len]);
@@ -493,47 +502,32 @@ fn test_chaos_index_zero_when_market_flat() {
 }
 
 #[test]
-fn test_kama_slope_atr_tanh_scaling_preserves_gradient_under_extreme_trend() {
-    // 🚀 [TODO-AUDIT-NEW-20 / TODO-MAT-02]: Kiểm chứng Tanh scaling bảo toàn gradient liên tục khi xu hướng tăng tốc
-    // Triệt tiêu hoàn toàn hiện tượng kẹt trần 1.0 và mù giảm tốc của hàm clamp(-1.0, 1.0)
+fn test_directional_force_linear_bounds_and_fallback() {
+    // 🚀 [TASK-FORENSIC-05]: Kiểm chứng Net Directional Force = (DI+ - DI-) / 100.0
+    // 1. Không phình to trong thị trường đi ngang biên hẹp (Inside-Bar: DI+=10, DI-=4 => +0.06, không phải +0.43)
+    // 2. Tuyến tính hoàn toàn (không nén tanh kép) và kẹp biên an toàn [-1.0, +1.0]
     let mut sensors = HeliosSensors::default();
-    let len = 4;
+    let len = 5;
     sensors.closes = Arc::new(vec![100.0; len]);
     sensors.highs = Arc::new(vec![105.0; len]);
     sensors.lows = Arc::new(vec![95.0; len]);
     sensors.volumes = Arc::new(vec![1000.0; len]);
-    sensors.adx = Arc::new(vec![30.0; len]);
+    sensors.adx = Arc::new(vec![15.0, 25.0, 45.0, 80.0, 20.0]);
+    sensors.pdi = Arc::new(vec![10.0, 38.0, 12.0, 100.0, f64::NAN]);
+    sensors.mdi = Arc::new(vec![4.0, 16.0, 52.0, 0.0, 20.0]);
 
-    // Giả lập 4 mức độ dốc KAMA chuẩn hóa theo ATR khác nhau:
-    // scale_atr = 0.20
-    // s = [0.20, 0.40, 0.80, 0.40] => ratio = [1.0, 2.0, 4.0, 2.0]
-    // Với clamp(-1, 1): ratio >= 1.0 đều bị kẹp cứng thành 1.0 (mất sạch gradient và mù khi sóng giảm từ 4.0 về 2.0)
-    // Với tanh():
-    // tanh(1.0) ≈ 0.761594
-    // tanh(2.0) ≈ 0.964028
-    // tanh(4.0) ≈ 0.999329
-    // tanh(2.0) ≈ 0.964028
-    sensors.kama_slope_adj = Arc::new(vec![0.20, 0.40, 0.80, 0.40]);
-
-    let mut config = HeliosConfigV3::default();
-    config.matrix.kama_slope_scale_atr = 0.20;
-
+    let config = HeliosConfigV3::default();
     let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
-    let s0 = matrix.kama_slope_atr[0];
-    let s1 = matrix.kama_slope_atr[1];
-    let s2 = matrix.kama_slope_atr[2];
-    let s3 = matrix.kama_slope_atr[3];
+    assert!((matrix.directional_force[0] - 0.06).abs() < 1e-6, "Inside-bar DI+=10, DI-=4 phải cho +0.06, actual={}", matrix.directional_force[0]);
+    assert!((matrix.directional_force[1] - 0.22).abs() < 1e-6, "Sóng chuẩn DI+=38, DI-=16 phải cho +0.22");
+    assert!((matrix.directional_force[2] - (-0.40)).abs() < 1e-6, "Bão xả DI+=12, DI-=52 phải cho -0.40");
+    assert!((matrix.directional_force[3] - 1.0).abs() < 1e-6, "Biên cực đại phải kẹp đúng tại +1.0");
+    assert_eq!(matrix.directional_force[4], 0.0, "Warmup NaN DI phải trả về 0.0");
 
-    // 1. Kiểm chứng giá trị không bị kẹp trần 1.0 và luôn nằm nghiêm ngặt trong (-1.0, 1.0)
-    assert!(s0 < 1.0 && s1 < 1.0 && s2 < 1.0 && s3 < 1.0, "Tanh scaling không bao giờ bị bão hòa cứng tại 1.0!");
-    assert!(s0 > -1.0 && s1 > -1.0 && s2 > -1.0 && s3 > -1.0, "Tanh scaling luôn nằm trong (-1.0, 1.0)!");
-
-    // 2. Kiểm chứng bảo toàn gradient dương: Khi dốc tăng từ 0.20 -> 0.40 -> 0.80, slope_atr phải tăng đơn điệu
-    assert!(s1 > s0, "s1 ({:.6}) phải lớn hơn s0 ({:.6}) khi độ dốc tăng từ 1.0x lên 2.0x ATR", s1, s0);
-    assert!(s2 > s1, "s2 ({:.6}) phải lớn hơn s1 ({:.6}) khi độ dốc tăng từ 2.0x lên 4.0x ATR (clamp cũ sẽ bị kẹt bằng nhau!)", s2, s1);
-
-    // 3. Kiểm chứng triệt tiêu mù giảm tốc: Khi độ dốc giảm từ 0.80 về 0.40 (4.0x -> 2.0x ATR), slope_atr phải giảm ngay lập tức
-    assert!(s3 < s2, "s3 ({:.6}) phải nhỏ hơn s2 ({:.6}) khi độ dốc hạ nhiệt (clamp cũ vẫn kẹt tại 1.0 khiến hệ thống mù giảm tốc!)", s3, s2);
-    assert!((s3 - s1).abs() < 1e-6, "s3 và s1 có cùng độ dốc 0.40 nên giá trị phải khớp tuyệt đối");
+    // 3. Kiểm chứng helper DRY directional_force_or khi MarketMatrixV3 rỗng fallback chuẩn về Sensors
+    let empty_matrix = MarketMatrixV3::default();
+    assert!((empty_matrix.directional_force_or(0, &sensors) - 0.06).abs() < 1e-6);
+    assert!((empty_matrix.directional_force_or(2, &sensors) - (-0.40)).abs() < 1e-6);
+    assert_eq!(empty_matrix.directional_force_or(4, &sensors), 0.0);
 }

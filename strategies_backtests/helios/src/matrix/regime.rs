@@ -58,13 +58,27 @@ pub fn compute_trend_strength(sensors: &HeliosSensors) -> Vec<f64> {
     trend_strength
 }
 
-/// 🚀 1. DỐC KAMA CHUẨN HÓA THEO ATR QUA TANH SCALING (TODO-AUDIT-NEW-20 / TODO-MAT-02)
-/// Khôi phục gradient trơn mượt phi tuyến tính, triệt tiêu hiện tượng kẹt trần và mù giảm tốc của clamp(-1, 1).
-pub fn compute_kama_slope_atr(sensors: &HeliosSensors, scale_atr: f64) -> Vec<f64> {
-    let scale = if scale_atr <= 0.0 { 0.20 } else { scale_atr };
-    sensors.kama_slope_adj.iter().map(|&s| {
-        if s.is_finite() { (s / scale).tanh() } else { 0.0 }
-    }).collect()
+/// 🚀 1. LỰC ĐỊNH HƯỚNG RÒNG CHUẨN HÓA THEO ATR = (DI+ - DI-) / 100.0 ∈ [-1.0, +1.0] (TASK-FORENSIC-05)
+/// Chuẩn hóa đơn vị điểm từ Wilder DI ([0, 100]): phi thứ nguyên tự nhiên, miễn nhiễm Double Lag và bẫy chia mẫu số nhỏ khi đi ngang.
+#[inline]
+pub fn compute_directional_force_point(pdi: f64, mdi: f64) -> f64 {
+    if pdi.is_finite() && mdi.is_finite() {
+        ((pdi - mdi) / 100.0).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Tính mảng lực định hướng ròng `directional_force ∈ [-1.0, +1.0]` từ cặp `(DI+, DI-)`.
+pub fn compute_directional_force(sensors: &HeliosSensors) -> Vec<f64> {
+    let len = sensors.closes.len().max(sensors.pdi.len().min(sensors.mdi.len()));
+    (0..len)
+        .map(|i| {
+            let pdi = sensors.pdi.get(i).copied().unwrap_or(f64::NAN);
+            let mdi = sensors.mdi.get(i).copied().unwrap_or(f64::NAN);
+            compute_directional_force_point(pdi, mdi)
+        })
+        .collect()
 }
 
 /// 🚀 2. CHỈ SỐ BÃO HỖN LOẠN WHIPSAW O(1) LIÊN TỤC (TODO-AUDIT-NEW-157 & TODO-AUDIT-NEW-158)

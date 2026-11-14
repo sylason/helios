@@ -81,7 +81,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]); // box_height 100.0 >= 2 * 10.0
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]); // Phẳng
+        matrix.directional_force = Arc::new(vec![0.0; len]); // Phẳng
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt Proposal Long tại sàn VAL khi có lực nảy CLV");
@@ -125,7 +125,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt Proposal Short tại trần VAH khi có lực đè CLV");
@@ -238,7 +238,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt cú quét thanh khoản rút chân mạnh vào vùng [-0.70, -0.50]!");
@@ -312,7 +312,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt cú quét thanh khoản trần VAH rút chân vào vùng [0.50, 0.70]!");
@@ -353,7 +353,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         // KỊCH BẢN 1 (LONG): Chạm biên dưới VAL nảy lên -> TP phải là VAH (2100.0) và R:R >= 1.50
         // Close = 2017 -> delta_norm = -0.66, CLV = +0.60
@@ -447,7 +447,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         // KỊCH BẢN A: Nến hiện tại i chạm đáy lần thứ 5 -> PHẢI BỊ KHÓA (VETO)!
         lows[i] = 2002.0;
@@ -500,7 +500,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         // KỊCH BẢN A: Cây nến ngay trước đó (i - 1) nổ Volume xả thủng đáy (Breakdown)
         // Nến i hồi nhẹ lờ đờ tại sàn VAL -> PHẢI BỊ VETO (chống bẫy Retest sau Breakout)!
@@ -591,7 +591,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![1.5; len]); // 2.0 * ATR = 3.0 < box_height = 4.0
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut actions, trades) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
         let tick = TickContext {
@@ -662,7 +662,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let (dv1, im1, mut act1, tr1) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
         let tick1 = TickContext {
@@ -734,7 +734,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]); // ATR = 10.0, struct_sl_buffer_atr = 0.50 -> buffer = 5.0
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -799,7 +799,7 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = Arc::new(vec![0.0; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -874,7 +874,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.range.max_adverse_slope = 0.15;
+        config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
 
         let mut sensors = HeliosSensors::default();
@@ -890,7 +890,7 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.20; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![-0.05; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![-0.05; len]);
         matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -945,7 +945,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.range.max_adverse_slope = 0.15;
+        config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
         config.tactical_sniper.range.struct_sl_buffer_atr = 0.30;
 
@@ -962,7 +962,7 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.0; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
         matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1015,7 +1015,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.range.max_adverse_slope = 0.15;
+        config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
 
         let mut sensors = HeliosSensors::default();
@@ -1031,7 +1031,7 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.0; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
         matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1136,7 +1136,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.range.max_adverse_slope = 0.15;
+        config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
         config.tactical_sniper.range.struct_sl_buffer_atr = 1.0;
 
@@ -1153,7 +1153,7 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.0; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
         matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1216,7 +1216,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.range.max_adverse_slope = 0.15;
+        config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
         config.tactical_sniper.range.struct_sl_buffer_atr = 1.0;
 
@@ -1233,7 +1233,7 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.0; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
         matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);

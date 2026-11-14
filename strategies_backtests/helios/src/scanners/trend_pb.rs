@@ -1,19 +1,19 @@
 //! # TREND PULLBACK SCANNER (TREND_PB)
 //!
 //! ## 1. Mục đích:
-//! Bắt các nhịp hồi quy có kiểm soát (Pullback / Retracement) thuận theo trục xu hướng vĩ mô
-//! được dẫn dắt bởi KAMA (Kaufman Adaptive Moving Average). Mục tiêu là "Mua khi giá giảm trong Trend tăng,
+//! Bắt các nhịp hồi quy có kiểm soát (Pullback / Retracement) thuận theo trục lực định hướng
+//! `(DI+ - DI-) / 100.0` kết hợp đường trung vị cấu trúc KAMA (Kaufman Adaptive Moving Average). Mục tiêu là "Mua khi giá giảm trong Trend tăng,
 //! Bán khi giá tăng trong Trend giảm" tại các vùng hỗ trợ/kháng cự động.
 //!
 //! ## 2. Logic Hoạt Động & Bộ Lọc 3 Tầng An Toàn:
 //! - **Chỉ báo sử dụng:**
-//!   + `kama_slope_atr`: Độ dốc chuẩn hóa của KAMA làm la bàn xu hướng.
+//!   + `directional_force`: Lực định hướng ròng `(DI+ - DI-) / 100.0` làm la bàn xu hướng.
 //!   + `kama_mid`: Đường trung vị KAMA đóng vai trò hỗ trợ/kháng cự động.
 //!   + `stoch_trend_k`: Stochastic nhận diện nhịp hạ nhiệt tạm thời của giá.
 //!   + `rsi_trend`: Trần/Sàn RSI bảo vệ chống mua đu đỉnh hoặc bán đu đáy.
 //!   + `clv` (Close Location Value): Đạo hàm vị trí nến xác nhận nến phản ứng thuận chiều.
 //! - **Quy trình Chấm Điểm & Phê Duyệt:**
-//!   + Bước 1: Kiểm tra độ dốc KAMA đủ mạnh (`|kama_slope| >= slope_thresh`).
+//!   + Bước 1: Kiểm tra lực định hướng đủ mạnh (`|dir_force| >= min_force`).
 //!   + Bước 2: Kiểm tra khoảng cách `delta_kama` nằm trong hộp an toàn `[-inval_floor, max_dist]`.
 //!   + Bước 3: Stochastic đã hạ nhiệt + RSI chưa chạm trần cực đại.
 //!   + Bước 4: CLV xác nhận đóng nến thuận chiều (Long cấm nến đỏ, Short cấm nến xanh).
@@ -45,25 +45,20 @@ impl TacticalScanner for TrendPBScanner {
         let i = tick.i;
         let pb_cfg = &config.tactical_sniper.pullback;
         
-        let kama_slope = matrix.kama_slope_atr.get(i).copied()
-            .unwrap_or_else(|| {
-                sensors.kama_slope_adj.get(i).copied()
-                    .map(|s| (s / 0.20).clamp(-1.0, 1.0))
-                    .unwrap_or(0.0)
-            });
+        let dir_force = matrix.directional_force_or(i, sensors);
         let kama_mid = sensors.kama_mid.get(i).copied().unwrap_or(f64::NAN);
         let stoch_k = sensors.stoch_trend_k.get(i).copied().unwrap_or(f64::NAN);
         let rsi = sensors.rsi_trend.get(i).copied().unwrap_or(f64::NAN);
         let z_score = sensors.z_score.get(i).copied().unwrap_or(0.0);
         let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
 
-        if kama_slope.is_nan() || kama_mid.is_nan() || stoch_k.is_nan() || rsi.is_nan() || z_score.is_nan() || squeeze.is_nan() {
+        if dir_force.is_nan() || kama_mid.is_nan() || stoch_k.is_nan() || rsi.is_nan() || z_score.is_nan() || squeeze.is_nan() {
             return None;
         }
 
-        let slope_thresh = pb_cfg.kama_slope_threshold.max(1e-4);
-        if kama_slope.abs() < slope_thresh {
-            return None; // Độ dốc KAMA chưa đủ mạnh để hình thành xu hướng
+        let min_force = pb_cfg.min_directional_force.max(1e-4);
+        if dir_force.abs() < min_force {
+            return None; // Lực định hướng chưa đủ mạnh để hình thành xu hướng
         }
 
         let close = tick.closes()[i];
@@ -71,10 +66,10 @@ impl TacticalScanner for TrendPBScanner {
         let high = tick.highs()[i];
 
         // 🧱 PHÒNG THỦ CHOP ZONE & NGOẠI LỆ CỜ TIẾP DIỄN (HIGH TIGHT / CONTINUATION FLAG):
-        // Chop Zone là đất diễn của range_osc; TrendPB chỉ vượt trần Squeeze khi xung lực dốc KAMA
-        // vượt trội (>= 2x threshold) và giá nến giữ vững phía trên trục KAMA_mid (Long) hoặc dưới KAMA_mid (Short).
-        let is_continuation_flag = kama_slope.abs() >= 2.0 * slope_thresh
-            && ((kama_slope > 0.0 && close >= kama_mid) || (kama_slope < 0.0 && close <= kama_mid));
+        // Chop Zone là đất diễn của range_osc; TrendPB chỉ vượt trần Squeeze khi lực định hướng vượt trội (>= 2x min_force)
+        // VÀ giá nến giữ vững đồng pha phía trên trục KAMA_mid (Long) hoặc dưới KAMA_mid (Short) (khóa nhiễu vi mô 5m).
+        let is_continuation_flag = dir_force.abs() >= 2.0 * min_force
+            && ((dir_force > 0.0 && close >= kama_mid) || (dir_force < 0.0 && close <= kama_mid));
 
         if squeeze > pb_cfg.max_squeeze_intensity && !is_continuation_flag {
             return None;
@@ -103,12 +98,12 @@ impl TacticalScanner for TrendPBScanner {
         let tr_span = (high - low).max(1e-6);
         let clv = (2.0 * close - (high + low)) / tr_span;
 
-        let f_slope = sat_unbounded(kama_slope.abs(), slope_thresh);
+        let f_slope = sat_unbounded(dir_force.abs(), min_force);
 
         // -------------------------------------------------------------------------
-        // 1. CHIẾN ĐỘI PULLBACK LONG (KAMA Dốc Lên + Hồi Quy Vi Mô + Lực Cầu Rút Chân)
+        // 1. CHIẾN ĐỘI PULLBACK LONG (Lực Định Hướng Dương + Hồi Quy Vi Mô + Lực Cầu Rút Chân)
         // -------------------------------------------------------------------------
-        if kama_slope > slope_thresh {
+        if dir_force > min_force {
             // 🛡️ CHỐT CHẶN VETO CẤU TRÚC BẬC THANG DOW (TODO-AUDIT-NEW-52):
             // Bảo vệ đáy sóng xoay chiều Higher Low (Swing Low cũ). Nếu giá đâm thủng đáy này -> VETO!
             let dow_floor = sensors.dow_floor.get(i).copied().unwrap_or(f64::NAN);
@@ -188,9 +183,9 @@ impl TacticalScanner for TrendPBScanner {
             }
         }
         // -------------------------------------------------------------------------
-        // 2. CHIẾN ĐỘI PULLBACK SHORT (KAMA Dốc Xuống + Hồi Quy Vi Mô + Lực Cung Đè Đỉnh)
+        // 2. CHIẾN ĐỘI PULLBACK SHORT (Lực Định Hướng Âm + Hồi Quy Vi Mô + Lực Cung Đè Đỉnh)
         // -------------------------------------------------------------------------
-        else if kama_slope < -slope_thresh {
+        else if dir_force < -min_force {
             // 🛡️ CHỐT CHẶN VETO CẤU TRÚC BẬC THANG DOW (TODO-AUDIT-NEW-52):
             // Bảo vệ đỉnh sóng xoay chiều Lower High (Swing High cũ). Nếu giá đâm thủng đỉnh này -> VETO!
             let dow_ceiling = sensors.dow_ceiling.get(i).copied().unwrap_or(f64::NAN);

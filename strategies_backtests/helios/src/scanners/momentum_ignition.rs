@@ -116,23 +116,21 @@ impl TacticalScanner for MomentumIgnitionScanner {
             return None; // Nến rút chân / râu ngược (Shooting Star / Hammer) -> Loại bỏ bẫy fakeout
         };
 
-        // 🛡️ VẤN ĐỀ 3 (TODO-P0-05 / TODO-STAB-04): Macro Trend Veto (Chống bắt dao rơi & cản đầu xe tăng)
-        let kama_slope = matrix.kama_slope_atr.get(i).copied()
-            .or_else(|| sensors.kama_slope_adj.get(i).copied())
-            .unwrap_or(0.0);
-        if !kama_slope.is_finite() {
+        // 🛡️ VẤN ĐỀ 3 (TODO-P0-05 / TODO-STAB-04 / TASK-FORENSIC-05): Macro Trend Veto (Chống bắt dao rơi & cản đầu xe tăng)
+        let dir_force = matrix.directional_force_or(i, sensors);
+        if !dir_force.is_finite() {
             return None;
         }
-        let max_adverse = mom_cfg.max_adverse_slope.clamp(0.0, 0.05);
+        let max_adverse = mom_cfg.max_adverse_force.clamp(0.0, 0.35);
         match signal_type {
             SignalType::Long => {
-                if kama_slope < -max_adverse {
-                    return None; // KAMA dốc xuống -> Cấm Long bùng nổ ngược thác lũ
+                if dir_force < -max_adverse {
+                    return None; // Lực định hướng ngược xuống mạnh -> Cấm Long bùng nổ ngược thác lũ
                 }
             }
             SignalType::Short => {
-                if kama_slope > max_adverse {
-                    return None; // KAMA dốc lên -> Cấm Short bùng nổ cản đầu xe tăng
+                if dir_force > max_adverse {
+                    return None; // Lực định hướng ngược lên mạnh -> Cấm Short bùng nổ cản đầu xe tăng
                 }
             }
         }

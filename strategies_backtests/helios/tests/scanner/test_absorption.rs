@@ -159,7 +159,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.60; len]);
         let mut slope = vec![-0.05; len];
         slope[i] = -0.02; // kama_deceleration = -0.02 - (-0.05) = +0.03 > 0.0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope);
+        matrix.directional_force = std::sync::Arc::new(slope);
         let mut mfi = vec![28.0; len];
         mfi[i] = 30.0; // curr_mfi <= 35.0 && curr_mfi > prev_mfi
         sensors.mfi = std::sync::Arc::new(mfi);
@@ -232,7 +232,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.80; len]);
         let mut slope_frict = vec![-0.05; len];
         slope_frict[i] = -0.02; // kama_deceleration = +0.03 > 0.0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_frict);
+        matrix.directional_force = std::sync::Arc::new(slope_frict);
         let mut mfi_frict = vec![28.0; len];
         mfi_frict[i] = 30.0; // curr_mfi <= 35.0 && curr_mfi > prev_mfi
         sensors.mfi = std::sync::Arc::new(mfi_frict);
@@ -375,7 +375,7 @@ mod tests {
         let mut slope_vec = vec![-0.08; len];
         slope_vec[i - 1] = -0.08;
         slope_vec[i] = -0.04;
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -446,7 +446,7 @@ mod tests {
         let mut slope_vec = vec![-0.04; len];
         slope_vec[i - 1] = -0.04;
         slope_vec[i] = -0.12;
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -514,7 +514,7 @@ mod tests {
         let mut slope_vec = vec![-0.08; len];
         slope_vec[i - 1] = -0.08;
         slope_vec[i] = -0.04;
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -584,7 +584,7 @@ mod tests {
         let mut slope_vec = vec![-0.08; len];
         slope_vec[i - 1] = -0.08;
         slope_vec[i] = -0.04; // kama_deceleration = +0.04 > 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -654,7 +654,7 @@ mod tests {
         let mut slope_vec = vec![-0.08; len];
         slope_vec[i - 1] = -0.08;
         slope_vec[i] = -0.04;
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -726,7 +726,7 @@ mod tests {
         let mut slope_vec = vec![0.08; len];
         slope_vec[i - 1] = 0.08;
         slope_vec[i] = 0.04; // kama_deceleration = -0.04 < 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -778,7 +778,7 @@ mod tests {
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
-        config.tactical_sniper.absorption.max_adverse_slope = 0.15;
+        config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
 
@@ -794,14 +794,14 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
 
         // KỊCH BẢN 1: Bẫy bắt dao rơi (kama_slope_atr = -0.25 < -0.15) -> VETO Long
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![-0.25; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![-0.25; len]);
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "AbsorptionScanner PHẢI VETO chặn lệnh Long bắt dao rơi khi kama_slope_atr = -0.25!");
 
         // KỊCH BẢN 2: Bẫy cản tàu Short (kama_slope_atr = +0.25 > +0.15) -> VETO Short
         let mut sensors_short = sensors.clone();
         sensors_short.vwma = std::sync::Arc::new(vec![2008.0; len]); // vwma > bb_middle -> Short
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.25; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]);
         let raw_cache_short = RawDataCache {
             datetime: std::sync::Arc::new(vec![0i64; len]),
             open: std::sync::Arc::new(vec![2012.0; len]),
@@ -826,7 +826,7 @@ mod tests {
         assert!(prop_short.is_none(), "AbsorptionScanner PHẢI VETO chặn lệnh Short cản tàu khi kama_slope_atr = +0.25!");
 
         // KỊCH BẢN 3: Nến cắm đầu rơi tự do (CLV âm, Marubozu đỏ tại nửa dưới) -> PHẢI LỌC BỎ
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.0; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
         let raw_cache_knife = RawDataCache {
             datetime: std::sync::Arc::new(vec![0i64; len]),
             open: std::sync::Arc::new(vec![1995.0; len]),
@@ -895,7 +895,7 @@ mod tests {
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
-        config.tactical_sniper.absorption.max_adverse_slope = 0.15;
+        config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
 
@@ -914,7 +914,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![-0.05; len];
         slope_vec[i] = 0.02; // a = +0.07 > 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "AbsorptionScanner PHẢI sinh Proposal Long khi thị trường tích lũy chuẩn trong vùng phẳng!");
@@ -969,7 +969,7 @@ mod tests {
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
-        config.tactical_sniper.absorption.max_adverse_slope = 0.15;
+        config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -991,7 +991,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![-0.05; len];
         slope_vec[i] = 0.02; // a = +0.07 > 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "AbsorptionScanner PHẢI phê duyệt nến Spring khi râu quét sâu và rút chân mạnh, bất chấp VWMA!");
@@ -1057,7 +1057,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![-0.05; len];
         slope_vec[i] = 0.02; // a = +0.07 > 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi giá đóng cửa vượt quá BB Middle (chống mua đu đỉnh)!");
@@ -1121,7 +1121,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![-0.05; len];
         slope_vec[i] = 0.02; // a = +0.07 > 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG nến đỏ Marubozu xả đặc ruột (chống bắt dao rơi)!");
@@ -1172,7 +1172,7 @@ mod tests {
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
-        config.tactical_sniper.absorption.max_adverse_slope = 0.15;
+        config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -1193,7 +1193,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![0.05; len];
         slope_vec[i] = -0.02; // kama_deceleration = -0.02 - 0.05 = -0.07 < 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "AbsorptionScanner PHẢI phê duyệt Short Upthrust đối xứng!");
@@ -1249,7 +1249,7 @@ mod tests {
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
-        config.tactical_sniper.absorption.max_adverse_slope = 0.15;
+        config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -1268,7 +1268,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![-0.05; len];
         slope_vec[i] = 0.02; // a = +0.07 > 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi nến đóng sâu dưới sàn hỗ trợ (True Breakdown pct_b_close < -spring_tol)!");
@@ -1321,7 +1321,7 @@ mod tests {
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
-        config.tactical_sniper.absorption.max_adverse_slope = 0.15;
+        config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -1340,7 +1340,7 @@ mod tests {
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
         let mut slope_vec = vec![0.05; len];
         slope_vec[i] = -0.02; // kama_deceleration = -0.02 - 0.05 = -0.07 < 0
-        matrix.kama_slope_atr = std::sync::Arc::new(slope_vec);
+        matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi nến bứt phá đóng vượt trần kháng cự (Runaway Breakout pct_b_close > 1.0 + spring_tol)!");

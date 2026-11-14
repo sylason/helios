@@ -100,7 +100,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.rsi_max_cap = 70.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
@@ -117,7 +117,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
+        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "Trend_PB phải kích hoạt Long!");
@@ -159,7 +159,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.rsi_max_cap = 70.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
@@ -173,7 +173,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "Nến Hammer thân đỏ rút chân mạnh CLV=0.50 PHẢI được phê duyệt mở Long!");
@@ -206,7 +206,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.50; // buffer = 4.0 * 0.5 = 2.0
@@ -220,7 +220,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some());
@@ -258,7 +258,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.min_clv = 0.20;
@@ -272,7 +272,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "Nến đỏ Marubozu CLV=-1.0 PHẢI bị chặn đứng, không cho phép mở Long!");
@@ -304,13 +304,13 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.min_clv = 0.20;
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         // Kịch bản A: Động năng vi mô CMO đang cắm đầu rơi (cmo < prev_cmo) -> VETO!
         let mut cmo_falling = vec![0.10; len];
@@ -371,7 +371,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.min_clv = 0.20;
@@ -385,7 +385,7 @@ mod tests {
         sensors_zero.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
 
         let mut matrix_long = MarketMatrixV3::default();
-        matrix_long.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix_long.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop_zero = TrendPBScanner.scan(&tick, &sensors_zero, &matrix_long, &config);
         assert!(prop_zero.is_none(), "Hook Guard PHẢI chặn đứng sàn bão hòa xả lũ K=D=0.0!");
@@ -399,7 +399,7 @@ mod tests {
         sensors_hundred.rsi_trend = std::sync::Arc::new(vec![65.0; len]);
 
         let mut matrix_short = MarketMatrixV3::default();
-        matrix_short.kama_slope_atr = std::sync::Arc::new(vec![-0.20; len]);
+        matrix_short.directional_force = std::sync::Arc::new(vec![-0.20; len]);
 
         // Tạo nến CLV âm cho Short
         let mut closes_short = vec![1998.0; len];
@@ -444,13 +444,13 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 35.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.min_clv = 0.20;
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         // Kịch bản A: Giá đâm thủng DowFloor (close 1998.0 < dow_floor 2002.0) -> VETO!
         let mut sensors_deadzone = mock_pb_sensors_long(len);
@@ -499,13 +499,13 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 35.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.min_clv = 0.20;
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         // Kịch bản A: Nến chưa rút chân đạt chuẩn (min_clv = 0.60 > CLV = 0.50) -> VETO!
         let mut config_high_clv = config.clone();
@@ -550,7 +550,7 @@ mod tests {
         let mut config = HeliosConfigV3::default();
         config.indicators.kama.timeframe = Timeframe::T15m;
         config.indicators.atr.timeframe = Timeframe::T5m;
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
@@ -558,7 +558,7 @@ mod tests {
         config.tactical_sniper.pullback.min_clv = 0.05;
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
+        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
 
         let mut sensors = mock_pb_sensors_long(len);
         sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
@@ -737,7 +737,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
+        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
 
         // 1. Khẳng định: TrendPB PHẢI cho phép mở Long trong sóng tăng mạnh khi Z = 1.20 <= 1.60
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
@@ -798,7 +798,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![-0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![-0.25; len]); // Downtrend mạnh
+        matrix.directional_force = std::sync::Arc::new(vec![-0.25; len]); // Downtrend mạnh
 
         // 1. Khẳng định: TrendPB PHẢI cho phép mở Short trong sóng giảm mạnh khi Z = -1.20 >= -1.60
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
@@ -859,7 +859,7 @@ mod tests {
         // Squeeze nén cực chặt 0.85 > max_squeeze_intensity (0.75)
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.85; len]);
         // Độ dốc KAMA slope_atr = 0.15 >= 2 * 0.05 (thoả mãn ngoại lệ Cờ Tiếp Diễn)
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Long cho mô hình Cờ Tiếp Diễn dù Squeeze = 0.85 > 0.75!");
@@ -909,7 +909,7 @@ mod tests {
         // Squeeze nén cực chặt 0.85 > 0.75
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.85; len]);
         // Độ dốc KAMA slope_atr = 0.07 < 2 * 0.05 (chưa đủ gấp đôi để xem là cờ tiếp diễn)
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.07; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.07; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "TrendPB PHẢI chặn đứng vị thế khi Squeeze = 0.85 > 0.75 mà độ dốc KAMA chưa đủ mạnh (Chop Zone)!");
@@ -938,7 +938,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.struct_sl_buffer_atr = 2.00; // Đệm 2.0 ATR
@@ -952,7 +952,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some());
@@ -998,7 +998,7 @@ mod tests {
         sensors.cmf_trend = std::sync::Arc::new(vec![-0.35; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "Trend_PB PHẢI chặn nhịp hồi xả hàng volume lớn (CMF < min_cmf_trend)!");
@@ -1040,7 +1040,7 @@ mod tests {
         sensors.cmf_trend = std::sync::Arc::new(vec![0.15; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "Trend_PB PHẢI chấp thuận nhịp hồi cạn cung lành mạnh (CMF >= min_cmf_trend)!");
@@ -1087,7 +1087,7 @@ mod tests {
         sensors.impulse_ceiling = std::sync::Arc::new(vec![2060.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "Trend_PB PHẢI chặn nhịp hồi quá sâu (retrace_ratio = 81.25% > 75%)!");
@@ -1129,7 +1129,7 @@ mod tests {
         sensors.cmo_trend_wave = std::sync::Arc::new(vec![-0.45; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "Trend_PB PHẢI chặn cú sập thác gia tốc giảm cực mạnh (wave_cmo < min_wave_cmo)!");
@@ -1183,7 +1183,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.rsi_max_cap = 70.0;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
@@ -1193,7 +1193,8 @@ mod tests {
 
         let mut sensors = HeliosSensors::default();
         sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]); // delta = (2006-2000)/10 = 0.6
-        sensors.kama_slope_adj = std::sync::Arc::new(vec![0.15; len]); // Dốc lên
+        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]); // Dốc lên
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]); // <= 40.0
         sensors.rsi_trend = std::sync::Arc::new(vec![55.0; len]); // <= 70.0
@@ -1206,7 +1207,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Long khi nhịp hồi KAMA lành mạnh và có lực cầu CLV!");
@@ -1266,20 +1267,21 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
         config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5; // Sàn: 2000 - 5 = 1995.0
 
         let mut sensors = HeliosSensors::default();
         sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.kama_slope_adj = std::sync::Arc::new(vec![0.15; len]);
+        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.stoch_trend_k = std::sync::Arc::new(vec![20.0; len]);
         sensors.rsi_trend = std::sync::Arc::new(vec![40.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "TrendPB PHẢI VETO triệt để khi giá sập gãy KAMA (delta < -invalidation_buffer)!");
@@ -1333,20 +1335,21 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0; // Trần: 2000 + 20 = 2020.0
         config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
 
         let mut sensors = HeliosSensors::default();
         sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.kama_slope_adj = std::sync::Arc::new(vec![0.15; len]);
+        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.stoch_trend_k = std::sync::Arc::new(vec![35.0; len]);
         sensors.rsi_trend = std::sync::Arc::new(vec![55.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "TrendPB PHẢI VETO triệt để khi giá bay quá xa KAMA (delta > max_pullback_dist) chống mua đu đỉnh!");
@@ -1400,7 +1403,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.rsi_max_cap = 70.0;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
@@ -1408,14 +1411,15 @@ mod tests {
 
         let mut sensors = HeliosSensors::default();
         sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.kama_slope_adj = std::sync::Arc::new(vec![0.15; len]);
+        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
         sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "TrendPB PHẢI VETO khi nến cắm đầu rơi tự do (CLV < 0.15)!");
@@ -1469,7 +1473,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.rsi_max_cap = 70.0;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
@@ -1479,7 +1483,8 @@ mod tests {
 
         let mut sensors = HeliosSensors::default();
         sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]); // delta = (2000-1994)/10 = 0.6
-        sensors.kama_slope_adj = std::sync::Arc::new(vec![-0.15; len]); // Dốc xuống -> Short
+        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![35.0; len]); // Dốc xuống -> Short
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.stoch_trend_k = std::sync::Arc::new(vec![70.0; len]); // >= 100 - 40 = 60
         sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]); // >= 100 - 70 = 30
@@ -1492,7 +1497,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![-0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![-0.15; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Short đối xứng khi trend giảm hồi phục!");
@@ -1550,7 +1555,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.max_boundary_z = 0.50; // Ngưỡng chặn Z Long
 
         let mut sensors = HeliosSensors::default();
@@ -1561,7 +1566,7 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![1.20; len]); // 🛡️ Z-Score vượt trần +0.50 (đu đỉnh phân phối)
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.30; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1614,7 +1619,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.max_boundary_z = 0.50; // Ngưỡng chặn Z Short (-0.50)
 
         let mut sensors = HeliosSensors::default();
@@ -1625,7 +1630,7 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![-1.20; len]); // 🛡️ Z-Score sập sâu dưới -0.50 (bán đuổi đáy)
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![-0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![-0.15; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.30; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1669,7 +1674,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.max_squeeze_intensity = 0.75; // Ngưỡng chặn Chop Zone
 
         let mut sensors = HeliosSensors::default();
@@ -1680,7 +1685,7 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![0.20; len]); // Z nằm trong biên an toàn
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.15; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.88; len]); // 🧱 Thị trường bị bóp nghẽn trong Chop Zone
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1723,7 +1728,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
 
@@ -1737,7 +1742,7 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![0.15; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "TrendPB PHẢI VETO khi giá đóng cửa phá thủng Dow Floor!");
@@ -1787,7 +1792,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.struct_sl_buffer_atr = 1.00; // Đệm 1.0 ATR
@@ -1810,7 +1815,7 @@ mod tests {
         sensors.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "TrendPB PHẢI kích hoạt khi cấu trúc Dow vững và CMO nảy lên!");
@@ -1856,7 +1861,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.kama_slope_threshold = 0.05;
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
         config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
         config.tactical_sniper.pullback.min_activation_score = 0.10;
 
@@ -1870,11 +1875,60 @@ mod tests {
         sensors.cmo_micro = std::sync::Arc::new(vec![-0.15; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.kama_slope_atr = std::sync::Arc::new(vec![-0.20; len]); // Downtrend
+        matrix.directional_force = std::sync::Arc::new(vec![-0.20; len]); // Downtrend
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "TrendPB Short PHẢI VETO khi giá đóng cửa phá thủng Dow Ceiling!");
     }
 
+    #[test]
+    fn test_trend_pb_micro_5m_force_against_macro_kama_mid_does_not_bypass_squeeze() {
+        // 🧭 [TASK-FORENSIC-05 / A3]: Ngay cả khi DI (có thể ở 5m) vọt +0.30 >= 2x threshold,
+        // nếu giá đóng cửa vẫn nằm dưới KAMA Midline vĩ mô (15m..4h) thì KHÔNG được bật is_continuation_flag để xuyên Squeeze!
+        let len = 50;
+        let i = len - 1;
+        let raw_cache = RawDataCache {
+            datetime: std::sync::Arc::new(vec![0i64; len]),
+            open: std::sync::Arc::new(vec![2000.0; len]),
+            high: std::sync::Arc::new(vec![2010.0; len]),
+            low: std::sync::Arc::new(vec![1998.0; len]),
+            close: std::sync::Arc::new(vec![2008.0; len]),
+            volume: std::sync::Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(),
+        };
+        let data_view = DataView::new(raw_cache);
+        let indicator_manager = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+        let tick = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &data_view, indicator_manager: &indicator_manager,
+            trades: &trades, last_closed_trade: None, actions: &mut actions, position: Position::default(),
+        };
 
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.pullback.min_directional_force = 0.05;
+        config.tactical_sniper.pullback.max_squeeze_intensity = 0.75;
+        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
+        config.tactical_sniper.pullback.min_activation_score = 0.10;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.kama_mid = std::sync::Arc::new(vec![2050.0; len]); // Macro KAMA nằm trên Close (2008 < 2050)!
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
+        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
+        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]);
+        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
+        sensors.impulse_floor = std::sync::Arc::new(vec![1990.0; len]);
+        sensors.impulse_ceiling = std::sync::Arc::new(vec![2030.0; len]);
+        sensors.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
+        sensors.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
+        sensors.pdi = std::sync::Arc::new(vec![40.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![10.0; len]); // +0.30 >= 2 * 0.05
+
+        let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.90; len]); // Squeeze > 0.75
+
+        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(prop.is_none(), "Nhiễu DI dương +0.30 ngược phía macro KAMA Midline KHÔNG được bật continuation flag xuyên Squeeze!");
+    }
 }

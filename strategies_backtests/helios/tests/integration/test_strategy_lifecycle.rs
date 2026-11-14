@@ -47,8 +47,9 @@ fn test_volume_zscore_differentiation_from_price() {
     sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![25.0; len]);
+    sensors.pdi = std::sync::Arc::new(vec![22.5; len]);
+    sensors.mdi = std::sync::Arc::new(vec![17.5; len]);
     sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-    sensors.kama_slope_adj = std::sync::Arc::new(vec![0.05; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
@@ -146,13 +147,13 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_matrix_vol_z = defs.iter().any(|(name, _)| name.contains("vol_z_sensitivity"));
     let has_phantom_comp = defs.iter().any(|(name, _)| name.contains("min_confidence_compression"));
     let has_phantom_veto = defs.iter().any(|(name, _)| name.contains("min_multiplier_veto"));
-    let has_abs_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_adverse_slope"));
+    let has_abs_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_adverse_force"));
     let has_spring_tol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.spring_tolerance"));
     let has_min_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.min_clv"));
     let has_max_boundary = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_boundary_pct_b"));
     let has_squeeze_weight = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.squeeze_weight"));
     let has_mom_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.min_clv"));
-    let has_mom_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.max_adverse_slope"));
+    let has_mom_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.max_adverse_force"));
     let has_mom_w_break = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_breakout"));
     let has_mom_w_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_volume"));
     let has_rev_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_reversal_clv"));
@@ -189,7 +190,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_max_boundary, "defs phải chứa tactical_sniper.absorption.max_boundary_pct_b!");
     assert!(has_squeeze_weight, "defs phải chứa tactical_sniper.absorption.squeeze_weight!");
     assert!(has_mom_clv, "defs phải chứa tactical_sniper.momentum.min_clv!");
-    assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_slope!");
+    assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
     assert!(has_mom_w_vol, "defs phải chứa tactical_sniper.momentum.w_volume!");
     assert!(has_rev_clv, "defs phải chứa tactical_sniper.reversal.min_reversal_clv!");
@@ -198,18 +199,18 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_rev_w_disp, "defs phải chứa tactical_sniper.reversal.w_displacement!");
     assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_threshold theo TODO-AUDIT-H-01!");
     assert!(!has_rev_exhaust_vol, "defs KHÔNG được chứa exhaustion_vol_drop theo TODO-AUDIT-H-01!");
-    assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_slope!");
+    assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_vol_lb, "defs KHÔNG được chứa matrix.volume_lookback (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_mom_lb, "defs KHÔNG được chứa matrix.momentum_lookback (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_z_sens, "defs KHÔNG được chứa matrix.z_score_sensitivity (đã loại bỏ theo TODO-CFG-05)!");
-    assert!(has_matrix_kama_scale, "defs phải chứa matrix.kama_slope_scale_atr!");
+    assert!(!has_matrix_kama_scale, "defs KHÔNG được chứa matrix.kama_slope_scale_atr (đã loại bỏ theo TASK-FORENSIC-05)!");
     assert!(!has_matrix_vol_z, "defs KHÔNG được chứa matrix.vol_z_sensitivity (đã loại bỏ theo TASK-MAT-01)!");
     assert!(!has_phantom_comp, "defs KHÔNG được chứa gen ma min_confidence_compression!");
     assert!(!has_phantom_veto, "defs KHÔNG được chứa gen ma min_multiplier_veto!");
     assert!(!has_breakout, "defs KHÔNG được chứa cooldown_breakout_atr_mult (Cooldown thuộc quyền sở hữu của Bot Engine)!");
-    assert!(has_abs_adverse, "defs phải chứa tactical_sniper.absorption.max_adverse_slope!");
+    assert!(has_abs_adverse, "defs phải chứa tactical_sniper.absorption.max_adverse_force!");
     assert!(has_pb_max_dist, "defs phải chứa tactical_sniper.pullback.max_pullback_dist_atr!");
     assert!(has_pb_inval, "defs phải chứa tactical_sniper.pullback.invalidation_buffer_atr!");
 
@@ -224,16 +225,16 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_cb_freeze, "defs phải chứa circuit_breaker.freeze_bars!");
 
     // 🌪️ TODO-AUDIT-NEW-191 (REV-MACRO-GATE): 2 gen Cổng Chặn Sức Mạnh Xu Hướng Vĩ Mô Cho Reversal
-    let rev_slope_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_kama_slope"));
-    assert!(rev_slope_def.is_some(), "defs phải chứa tactical_sniper.reversal.max_adverse_kama_slope!");
-    let (_, rev_slope_attr) = rev_slope_def.unwrap();
-    match rev_slope_attr {
+    let rev_force_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_force"));
+    assert!(rev_force_def.is_some(), "defs phải chứa tactical_sniper.reversal.max_adverse_force!");
+    let (_, rev_force_attr) = rev_force_def.unwrap();
+    match rev_force_attr {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.02).abs() < 1e-12, "max_adverse_kama_slope min phải là 0.02");
-            assert!((max - 0.80).abs() < 1e-12, "max_adverse_kama_slope max phải là 0.80");
-            assert_eq!(*step, Some(0.02), "max_adverse_kama_slope step phải là Some(0.02)");
+            assert!((min - 0.02).abs() < 1e-12, "max_adverse_force min phải là 0.02");
+            assert!((max - 0.60).abs() < 1e-12, "max_adverse_force max phải là 0.60");
+            assert_eq!(*step, Some(0.02), "max_adverse_force step phải là Some(0.02)");
         }
-        _ => panic!("max_adverse_kama_slope phải là ParamDefinition::Range"),
+        _ => panic!("max_adverse_force phải là ParamDefinition::Range"),
     }
 
     let rev_adx_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_adx"));
@@ -248,7 +249,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
     }
 
-    assert_eq!(width, 138, "DNA_WIDTH phải là 138 chiều sau khi gỡ 2 gen DissipationShock thừa (TASK-FORENSIC-04)!");
+    assert_eq!(width, 137, "DNA_WIDTH phải là 137 chiều sau khi gỡ gen dư matrix.kama_slope_scale_atr (TASK-FORENSIC-05)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -415,13 +416,13 @@ fn test_update_from_dna_safe_on_empty_sensors() {
 
     let mut strategy = HeliosStrategyV3::new(&std::collections::HashMap::new());
     assert!(strategy.sensors.closes.is_empty(), "Strategy mới tạo phải có sensors rỗng");
-    assert!(strategy.matrix.kama_slope_atr.is_empty(), "Strategy mới tạo phải có matrix rỗng");
+    assert!(strategy.matrix.directional_force.is_empty(), "Strategy mới tạo phải có matrix rỗng");
 
     let dummy_dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
     strategy.update_from_dna(&dummy_dna);
 
     // Đảm bảo không gọi from_sensors sinh ma trận rác và matrix vẫn giữ nguyên trạng thái an toàn
-    assert!(strategy.matrix.kama_slope_atr.is_empty(), "Matrix phải giữ nguyên rỗng khi sensors rỗng");
+    assert!(strategy.matrix.directional_force.is_empty(), "Matrix phải giữ nguyên rỗng khi sensors rỗng");
     assert_eq!(
         strategy.config.indicators.keltner.timeframe,
         strategy.config.indicators.bbands.timeframe,
@@ -442,25 +443,20 @@ fn test_update_from_dna_updates_matrix_when_sensors_present() {
     sensors.highs = std::sync::Arc::new(vec![2010.0; len]);
     sensors.lows = std::sync::Arc::new(vec![1990.0; len]);
     sensors.volumes = std::sync::Arc::new(vec![100.0; len]);
-    sensors.kama_slope_adj = std::sync::Arc::new(vec![0.40; len]); // raw slope
+    sensors.pdi = std::sync::Arc::new(vec![42.0; len]);
+    sensors.mdi = std::sync::Arc::new(vec![12.0; len]); // Force = (42 - 12)/100 = +0.30
     strategy.sensors = sensors;
 
     // Ban đầu chưa chạy from_sensors
-    assert!(strategy.matrix.kama_slope_atr.is_empty());
+    assert!(strategy.matrix.directional_force.is_empty());
 
-    let mut dummy_dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
-    let defs = HeliosConfigV3::parameter_defs();
-    let scale_idx = defs.iter().position(|(name, _)| name.contains("kama_slope_scale_atr")).unwrap();
-
-    // Nạp kama_slope_scale_atr = 0.40
-    // Khi slope = 0.40 và scale_atr = 0.40 => tanh(0.40 / 0.40) = tanh(1.0) ~ 0.76159
-    dummy_dna[scale_idx] = 0.40;
+    let dummy_dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
     strategy.update_from_dna(&dummy_dna);
 
-    assert!(!strategy.matrix.kama_slope_atr.is_empty(), "Matrix phải được recompute khi sensors có dữ liệu");
-    let actual_val = strategy.matrix.kama_slope_atr[0];
-    let expected_val = (0.40 / 0.40_f64).tanh();
-    assert!((actual_val - expected_val).abs() < 1e-4, "kama_slope_atr phải được re-scale chính xác: expected {}, actual {}", expected_val, actual_val);
+    assert!(!strategy.matrix.directional_force.is_empty(), "Matrix phải được recompute khi sensors có dữ liệu");
+    let actual_val = strategy.matrix.directional_force[0];
+    let expected_val = 0.30_f64;
+    assert!((actual_val - expected_val).abs() < 1e-6, "directional_force phải được tính chính xác: expected {}, actual {}", expected_val, actual_val);
 }
 
 #[test]
@@ -489,4 +485,115 @@ fn test_mod_init_panics_on_zero_indicator_period() {
     let mut strategy = HeliosStrategyV3::new(&HashMap::new());
     strategy.config.indicators.natr.period = 0; // Kích hoạt lỗi period = 0
     strategy.init(&mut init_ctx);
+}
+
+#[test]
+fn test_directional_force_invariant_across_asset_price_scales() {
+    // Chứng minh toàn tuyến InitContext -> HeliosSensors -> MarketMatrixV3
+    // cho kết quả directional_force bất biến tuyệt đối với mọi thang giá tài sản (BTC ~100k vs Meme ~0.001)
+    let len = 15_000;
+    let build_and_eval = |scale: f64| -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+        let start_ns: i64 = 1_767_225_600_000_000_000;
+        let mut datetime = Vec::with_capacity(len);
+        let mut open = Vec::with_capacity(len);
+        let mut high = Vec::with_capacity(len);
+        let mut low = Vec::with_capacity(len);
+        let mut close = Vec::with_capacity(len);
+        let mut volume = Vec::with_capacity(len);
+
+        let mut price = 100.0 * scale;
+        for idx in 0..len {
+            datetime.push(start_ns + (idx as i64) * 60_000_000_000);
+            let wave = ((idx as f64) * 0.035).sin() * 0.9 + ((idx as f64) * 0.008).cos() * 0.5;
+            let o = price;
+            let c = (o + wave * scale).max(1e-6 * scale);
+            let h = o.max(c) + 0.6 * scale;
+            let l = (o.min(c) - 0.5 * scale).max(1e-7 * scale);
+            price = c;
+
+            open.push(o);
+            high.push(h);
+            low.push(l);
+            close.push(c);
+            volume.push(1000.0 + (idx % 40) as f64 * 15.0);
+        }
+
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(datetime),
+            open: Arc::new(open),
+            high: Arc::new(high),
+            low: Arc::new(low),
+            close: Arc::new(close),
+            volume: Arc::new(volume),
+            custom_columns: HashMap::new(),
+        };
+        let data_view = DataView::new(raw_cache.clone());
+        let mut indicator_manager = IndicatorManager::new();
+        let cache = ferro_trade::data::global_cache::GlobalCache::new(Default::default());
+        for tf in [Timeframe::T5m, Timeframe::T15m, Timeframe::T1h, Timeframe::T4h] {
+            let resampled = Arc::new(ferro_trade::utils::resample::fast_resample_ohlcv(
+                &raw_cache.datetime,
+                &raw_cache.open,
+                &raw_cache.high,
+                &raw_cache.low,
+                &raw_cache.close,
+                &raw_cache.volume,
+                tf,
+            ));
+            let table = Arc::new(ferro_trade::utils::resample::create_lookup_table(
+                &raw_cache.datetime,
+                &resampled.datetime,
+            ));
+            cache.put_resampled_ohlcv(tf, resampled);
+            cache.put_lookup(tf, table);
+        }
+        let mut init_ctx = InitContext {
+            raw_data: &raw_cache,
+            data_view: &data_view,
+            cache: &cache,
+            indicator_manager: &mut indicator_manager,
+        };
+
+        let mut strategy = HeliosStrategyV3::new(&HashMap::new());
+        strategy.init(&mut init_ctx);
+
+        let slice_start = len - 300;
+        (
+            strategy.sensors.pdi[slice_start..].to_vec(),
+            strategy.sensors.mdi[slice_start..].to_vec(),
+            strategy.matrix.directional_force[slice_start..].to_vec(),
+        )
+    };
+
+    let (pdi_base, mdi_base, force_base) = build_and_eval(1.0);
+    let (pdi_btc, mdi_btc, force_btc) = build_and_eval(1000.0);
+    let (pdi_meme, mdi_meme, force_meme) = build_and_eval(0.001);
+
+    let mut has_non_zero_force = false;
+    for k in 0..force_base.len() {
+        assert!(
+            (0.0..=100.0).contains(&pdi_btc[k]) && (0.0..=100.0).contains(&mdi_btc[k]),
+            "pdi/mdi tại offset {} phải nằm trong [0, 100]: pdi={}, mdi={}",
+            k, pdi_btc[k], mdi_btc[k]
+        );
+        assert!(
+            (pdi_base[k] - pdi_btc[k]).abs() < 1e-10 && (pdi_base[k] - pdi_meme[k]).abs() < 1e-10,
+            "sensors.pdi bị lệch theo giá tại {}: base={}, btc={}, meme={}",
+            k, pdi_base[k], pdi_btc[k], pdi_meme[k]
+        );
+        assert!(
+            (mdi_base[k] - mdi_btc[k]).abs() < 1e-10 && (mdi_base[k] - mdi_meme[k]).abs() < 1e-10,
+            "sensors.mdi bị lệch theo giá tại {}: base={}, btc={}, meme={}",
+            k, mdi_base[k], mdi_btc[k], mdi_meme[k]
+        );
+        assert!(
+            (force_base[k] - force_btc[k]).abs() < 1e-12 && (force_base[k] - force_meme[k]).abs() < 1e-12,
+            "directional_force bị lệch theo quy mô giá tại {}: base={}, btc={}, meme={}",
+            k, force_base[k], force_btc[k], force_meme[k]
+        );
+        if force_base[k].abs() > 1e-3 {
+            has_non_zero_force = true;
+        }
+    }
+    assert!(has_non_zero_force, "Sóng test phải sinh ra directional_force khác 0 để kiểm chứng thực chất");
 }

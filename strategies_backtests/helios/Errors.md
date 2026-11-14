@@ -218,3 +218,14 @@
 - **Quyết định kiến trúc:**
   - Chính thức đóng `TODO-AUDIT-NEW-183` và `TODO-AUDIT-NEW-185` trong `TODO.md` và `ROADMAP.md`.
   - Giữ nguyên triết lý không đếm nến và quản trị vị thế động theo biến động ATR trong `RiskManager`.
+
+---
+
+### ❌ Lỗi #014: `ctx.adx` của `ferro_trade` Trả Nhầm `Smoothed +DM/-DM` Thay Vì `+DI/-DI` Cho `HeliosSensors` (`TASK-FORENSIC-05`)
+- **Hiện tượng & Phát hiện:**
+  - Khi chuyển trục đo lực định hướng sang `(DI+ - DI-) / 100.0` từ `ctx.adx(...)` tại `src/sensors/mod.rs:61-64`, kiểm tra chéo mã nguồn gốc `kand-0.2.2` và `ferro_trade/src/indicators/factory/bulk.rs:203-216` phát hiện `InitContext::adx` dán nhãn `{label}_Plus_DI` / `{label}_Minus_DI` nhưng thực tế truyền ra `output_smoothed_plus_dm` và `output_smoothed_minus_dm` (đơn vị giá USD, chưa chia `smoothed_tr`).
+- **Hệ quả nếu không phát hiện:**
+  - Tài sản giá lớn (BTC) khiến `directional_force` bão hòa cứng ở `±1.0`, còn tài sản giá nhỏ (DOGE/PEPE) bị co về gần `0.0` và bị khóa tín hiệu.
+- **Giải pháp khắc phục:**
+  - Vá tận gốc tại `ferro_trade/src/indicators/calculate/bulk.rs::adx` (quy đổi in-place `100.0 * dm / smoothed_tr` từ 1 lần gọi `kand_adx::adx`, khớp $1:1$ với `calculate::bulk::plus_di` & `minus_di` trên `[0, 100]`) và trả tuple 3 phần tử `(ADX, Plus_DI, Minus_DI)` qua `InitContext::adx`.
+  - Bổ sung test `test_directional_force_invariant_across_asset_price_scales` trong `tests/integration/test_strategy_lifecycle.rs` kiểm chứng bất biến tuyệt đối (`< 1e-12`) trên các hệ số giá `×1.0`, `×1000.0`, `×0.001`.

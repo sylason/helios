@@ -41,9 +41,10 @@ pub struct TacticalPullbackParams {
     #[dna(min = 10.0, max = 50.0, step = 2.0)]
     pub stoch_pullback_thresh: f64,
 
-    /// Độ dốc tối thiểu của KAMA (0.01 -> 0.40, Step 0.02 -> 20 nấc)
-    #[dna(min = 0.01, max = 0.40, step = 0.02)]
-    pub kama_slope_threshold: f64,
+    /// Lực định hướng ròng tối thiểu |(DI+ - DI-)/100| (0.02 -> 0.30, Step 0.02 -> 15 nấc)
+    #[dna(min = 0.02, max = 0.30, step = 0.02)]
+    #[serde(default = "default_pullback_min_directional_force", alias = "kama_slope_threshold")]
+    pub min_directional_force: f64,
 
     /// Khoảng cách tối đa cho phép từ giá đến KAMA qua ATR (0.50 -> 3.50 ATR, Step 0.20 -> 16 nấc)
     #[dna(min = 0.50, max = 3.50, step = 0.20)]
@@ -104,7 +105,7 @@ impl Default for TacticalPullbackParams {
             max_initial_sl_pct: 0.15,
             rsi_max_cap: default_pullback_rsi_max_cap(),
             stoch_pullback_thresh: 30.0,
-            kama_slope_threshold: 0.05,
+            min_directional_force: default_pullback_min_directional_force(),
             max_pullback_dist_atr: default_pullback_max_dist_atr(),
             invalidation_buffer_atr: default_pullback_invalidation_buffer_atr(),
             min_activation_score: default_min_activation_score(),
@@ -148,10 +149,10 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_min_clv")]
     pub min_clv: f64,
 
-    /// 🛡️ Ngưỡng dốc xu hướng KAMA tối đa cấm bùng nổ ngược sóng (0.00 -> 0.05, Step 0.01 -> 6 nấc)
-    #[dna(min = 0.00, max = 0.05, step = 0.01)]
-    #[serde(default = "default_momentum_max_adverse_slope")]
-    pub max_adverse_slope: f64,
+    /// 🛡️ Ngưỡng lực định hướng ngược chiều tối đa cấm bùng nổ ngược sóng (0.00 -> 0.30, Step 0.02 -> 16 nấc)
+    #[dna(min = 0.00, max = 0.30, step = 0.02)]
+    #[serde(default = "default_momentum_max_adverse_force", alias = "max_adverse_slope")]
+    pub max_adverse_force: f64,
 
     /// 🚀 Trọng số xung lực giá bứt phá vượt biên (0.20 -> 0.60, Step 0.05 -> 9 nấc)
     #[dna(min = 0.20, max = 0.60, step = 0.05)]
@@ -201,7 +202,7 @@ impl Default for TacticalMomentumParams {
             min_activation_score: default_min_activation_score(),
             struct_sl_buffer_atr: default_momentum_sl_buffer_atr(),
             min_clv: default_momentum_min_clv(),
-            max_adverse_slope: default_momentum_max_adverse_slope(),
+            max_adverse_force: default_momentum_max_adverse_force(),
             w_breakout: default_momentum_w_breakout(),
             w_volume: default_momentum_w_volume(),
             stagnation_exit_bars: default_momentum_stagnation_bars(),
@@ -226,10 +227,10 @@ pub struct TacticalRangeParams {
     #[serde(default = "default_range_sl_buffer_atr")]
     pub struct_sl_buffer_atr: f64,
 
-    /// 3. Ngưỡng dốc xu hướng KAMA tối đa cấm bắt dao rơi / cản tàu (0.02 -> 0.50, Step 0.02 -> 25 nấc)
+    /// 3. Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi / cản tàu (0.02 -> 0.50, Step 0.02 -> 25 nấc)
     #[dna(min = 0.02, max = 0.50, step = 0.02)]
-    #[serde(default = "default_range_max_adverse_slope")]
-    pub max_adverse_slope: f64,
+    #[serde(default = "default_range_max_adverse_force", alias = "max_adverse_slope")]
+    pub max_adverse_force: f64,
 
     /// 4. Chu kỳ nến xác lập Hộp Cấu Trúc VAH/VAL/POC (20 -> 240 nến, Step 10 -> 23 nấc)
     #[dna(min = 20.0, max = 240.0, step = 10.0)]
@@ -280,7 +281,7 @@ impl Default for TacticalRangeParams {
         Self {
             max_initial_sl_pct: 0.15,
             struct_sl_buffer_atr: default_range_sl_buffer_atr(),
-            max_adverse_slope: default_range_max_adverse_slope(),
+            max_adverse_force: default_range_max_adverse_force(),
             box_lookback: default_range_box_lookback(),
             min_box_atr: default_range_min_box_atr(),
             dead_zone_ratio: default_range_dead_zone_ratio(),
@@ -351,10 +352,10 @@ pub struct TacticalReversalParams {
     #[serde(default = "default_reversal_min_rr_ratio")]
     pub min_rr_ratio: f64,
 
-    /// 🌪️ REV-MACRO-GATE: Độ dốc KAMA nghịch đảo tối đa cấm bắt dao rơi (0.02 -> 0.80, Step 0.02 -> 40 nấc, mặc định 0.20)
-    #[dna(min = 0.02, max = 0.80, step = 0.02)]
-    #[serde(default = "default_reversal_max_adverse_kama_slope")]
-    pub max_adverse_kama_slope: f64,
+    /// 🌪️ REV-MACRO-GATE: Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi (0.02 -> 0.60, Step 0.02 -> 30 nấc, mặc định 0.40)
+    #[dna(min = 0.02, max = 0.60, step = 0.02)]
+    #[serde(default = "default_reversal_max_adverse_force", alias = "max_adverse_kama_slope")]
+    pub max_adverse_force: f64,
 
     /// 🌪️ REV-MACRO-GATE: Cường độ xu hướng ADX nghịch chiều tối đa cấm cản đầu tàu (15.0 -> 75.0, Step 5.0 -> 13 nấc, mặc định 35.0)
     #[dna(min = 15.0, max = 75.0, step = 5.0)]
@@ -381,7 +382,7 @@ impl Default for TacticalReversalParams {
             w_z_score: default_reversal_w_z_score(),
             w_displacement: default_reversal_w_displacement(),
             min_rr_ratio: default_reversal_min_rr_ratio(),
-            max_adverse_kama_slope: default_reversal_max_adverse_kama_slope(),
+            max_adverse_force: default_reversal_max_adverse_force(),
             max_adverse_adx: default_reversal_max_adverse_adx(),
             max_chaos_index: default_reversal_max_chaos_index(),
         }
@@ -448,11 +449,11 @@ pub struct TacticalAbsorptionParams {
     #[serde(default = "default_absorption_sl_buffer_atr")]
     pub struct_sl_buffer_atr: f64,
 
-    /// 🛡️ FLAW-REG.9: Ngưỡng dốc xu hướng KAMA tối đa cấm bắt dao rơi (0.02 -> 0.25, Step 0.01 -> 24 nấc)
-    /// Ngăn chặn bắt dao rơi: Nếu Trend dốc xuống vượt ngưỡng này -> Cấm Long!
+    /// 🛡️ FLAW-REG.9: Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi (0.02 -> 0.25, Step 0.01 -> 24 nấc)
+    /// Ngăn chặn bắt dao rơi: Nếu lực định hướng ngược chiều vượt ngưỡng này -> Cấm Long/Short!
     #[dna(min = 0.02, max = 0.25, step = 0.01)]
-    #[serde(default = "default_absorption_max_adverse_slope")]
-    pub max_adverse_slope: f64,
+    #[serde(default = "default_absorption_max_adverse_force", alias = "max_adverse_slope")]
+    pub max_adverse_force: f64,
 
     /// 🌊 Dung sai quét râu nến ngoài biên dải nén (0.00 -> 0.25, Step 0.05 -> 6 nấc)
     #[dna(min = 0.00, max = 0.25, step = 0.05)]
@@ -488,7 +489,7 @@ impl Default for TacticalAbsorptionParams {
             vol_z_threshold: 2.0,
             min_activation_score: default_min_activation_score(),
             struct_sl_buffer_atr: default_absorption_sl_buffer_atr(),
-            max_adverse_slope: default_absorption_max_adverse_slope(),
+            max_adverse_force: default_absorption_max_adverse_force(),
             spring_tolerance: default_absorption_spring_tolerance(),
             min_clv: default_absorption_min_clv(),
             max_boundary_pct_b: default_absorption_max_boundary_pct_b(),
@@ -515,8 +516,8 @@ fn default_momentum_min_clv() -> f64 {
     0.20
 }
 
-fn default_momentum_max_adverse_slope() -> f64 {
-    0.02
+fn default_momentum_max_adverse_force() -> f64 {
+    0.15
 }
 
 fn default_momentum_w_breakout() -> f64 {
@@ -564,7 +565,7 @@ fn default_absorption_sl_buffer_atr() -> f64 {
     0.50
 }
 
-fn default_absorption_max_adverse_slope() -> f64 {
+fn default_absorption_max_adverse_force() -> f64 {
     0.15
 }
 
@@ -588,7 +589,7 @@ fn default_absorption_mfi_thresh() -> f64 {
     35.0
 }
 
-fn default_range_max_adverse_slope() -> f64 {
+fn default_range_max_adverse_force() -> f64 {
     0.15
 }
 
@@ -618,6 +619,10 @@ fn default_range_max_boundary_touches() -> usize {
 
 fn default_range_min_rr_ratio() -> f64 {
     1.50
+}
+
+fn default_pullback_min_directional_force() -> f64 {
+    0.05
 }
 
 fn default_pullback_rsi_max_cap() -> f64 {
@@ -684,7 +689,7 @@ fn default_reversal_min_rr_ratio() -> f64 {
     1.20
 }
 
-fn default_reversal_max_adverse_kama_slope() -> f64 {
+fn default_reversal_max_adverse_force() -> f64 {
     0.40
 }
 

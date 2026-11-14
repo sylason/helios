@@ -521,4 +521,4 @@ impl Default for CmfTrendParams {
 }
 
 // Re-export MatrixConfig từ Tầng 2 (matrix/config.rs)
-pub use crate::matrix::config::{MatrixConfig, default_kama_slope_scale_atr};
+pub use crate::matrix::config::MatrixConfig;

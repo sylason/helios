@@ -92,7 +92,7 @@ impl DecisionCardFormatter {
         let micro_natr_pct = if price > 0.0 { (atr_sl / price) * 100.0 } else { 0.0 };
 
         // Matrix snapshot
-        let kama_slope_atr = matrix.kama_slope_atr.get(i).copied().unwrap_or(0.0);
+        let dir_force_atr = matrix.directional_force_or(i, sensors);
         let squeeze_intensity = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
         let trend_strength = matrix.trend_strength.get(i).copied().unwrap_or(0.0);
         let chaos_index = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
@@ -160,8 +160,8 @@ impl DecisionCardFormatter {
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🧭 MATRIX STATE:                                                                                      ║".to_string());
         lines.push(format!(
-            "║   KAMA_Slope_ATR: {:+.2} | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2} | BB_Slope: {:+.2}    ║",
-            kama_slope_atr, squeeze_intensity, trend_strength, chaos_index, bb_slope
+            "║   Dir_Force_ATR: {:+.2}  | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2} | BB_Slope: {:+.2}    ║",
+            dir_force_atr, squeeze_intensity, trend_strength, chaos_index, bb_slope
         ));
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🛡️ RISK PARAMETERS:                                                                                   ║".to_string());
@@ -232,7 +232,7 @@ impl DecisionCardFormatter {
         let micro_natr_pct = if price > 0.0 { (atr_sl / price) * 100.0 } else { 0.0 };
 
         // Matrix snapshot
-        let kama_slope_atr = matrix.kama_slope_atr.get(i).copied().unwrap_or(0.0);
+        let dir_force_atr = matrix.directional_force_or(i, sensors);
         let squeeze_intensity = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
         let trend_strength = matrix.trend_strength.get(i).copied().unwrap_or(0.0);
         let chaos_index = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
@@ -309,8 +309,8 @@ impl DecisionCardFormatter {
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🧭 MATRIX STATE:                                                                                      ║".to_string());
         lines.push(format!(
-            "║   KAMA_Slope_ATR: {:+.2} | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2}                         ║",
-            kama_slope_atr, squeeze_intensity, trend_strength, chaos_index
+            "║   Dir_Force_ATR: {:+.2}  | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2}                         ║",
+            dir_force_atr, squeeze_intensity, trend_strength, chaos_index
         ));
         lines.push("╚═══════════════════════════════════════════════════════════════════════════════════════════════════════╝".to_string());
 

@@ -102,8 +102,8 @@ impl TacticalScanner for RangeOscScanner {
         let effective_min_score = range_cfg
             .min_activation_score
             .max(0.5 * (dead_zone + min_clv));
-        let kama_slope = matrix.kama_slope_atr.get(i).copied().unwrap_or(0.0);
-        let max_adverse = range_cfg.max_adverse_slope.max(0.01);
+        let dir_force = matrix.directional_force_or(i, sensors);
+        let max_adverse = range_cfg.max_adverse_force.max(0.01);
         let max_touches = range_cfg.max_boundary_touches.max(2);
         let breakout_vol_z = range_cfg.breakout_vol_z.max(1.0);
         let min_rr = range_cfg.min_rr_ratio.max(1.0);
@@ -168,8 +168,8 @@ impl TacticalScanner for RangeOscScanner {
                 }
             }
 
-            // 🛡️ CHỐNG BẮT DAO RƠI: Cấm Long khi KAMA slope dốc xuống mạnh
-            if kama_slope < -max_adverse {
+            // 🛡️ CHỐNG BẮT DAO RƠI: Cấm Long khi lực định hướng ngược xuống mạnh
+            if dir_force < -max_adverse {
                 return None;
             }
 
@@ -238,8 +238,8 @@ impl TacticalScanner for RangeOscScanner {
                 }
             }
 
-            // 🛡️ CHỐNG CẢN TÀU: Cấm Short khi KAMA slope dốc lên mạnh
-            if kama_slope > max_adverse {
+            // 🛡️ CHỐNG CẢN TÀU: Cấm Short khi lực định hướng ngược lên mạnh
+            if dir_force > max_adverse {
                 return None;
             }
 
