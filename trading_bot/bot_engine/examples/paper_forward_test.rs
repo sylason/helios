@@ -22,7 +22,7 @@ use bot_engine::models::config::EngineConfig;
 use bot_engine::controller::asset_actor::AssetActor;
 use bot_engine::execution::engine::ExecutionEngineFactory;
 use bot_engine::optimizer::prospector_runner::ProspectorRunner;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 use ferro_trade::strategy::Strategy;
 
 #[path = "common/mod.rs"]

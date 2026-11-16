@@ -10,7 +10,7 @@ use bot_engine::execution::engine::ExecutionEngineFactory;
 use bot_engine::optimizer::prospector_runner::ProspectorRunner;
 use bot_engine::data_engine::binance_rest::InitialSync;
 use bot_engine::execution::ws_manager::WsManager;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 use ferro_trade::strategy::Strategy;
 use tracing::{info, warn};
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};

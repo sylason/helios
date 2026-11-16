@@ -2,7 +2,30 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-/// Cấu trúc nến 1 phút cơ bản
+/// Dữ liệu vi cấu trúc & mở rộng tùy chọn theo năng lực của từng sàn / thị trường.
+/// `None` biểu thị sàn hoặc nguồn dữ liệu không cung cấp trường này (phân biệt hoàn toàn với `Some(0.0)`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CandleExtras {
+    #[serde(default)]
+    pub quote_volume: Option<f64>,
+    #[serde(default)]
+    pub taker_buy_volume: Option<f64>,
+    #[serde(default)]
+    pub trade_count: Option<u64>,
+}
+
+/// Chuẩn hóa và kẹp dữ liệu Taker Buy Volume theo định luật bảo toàn khối lượng: `0.0 <= tbv <= volume`.
+/// Trả về `None` nếu giá trị đầu vào thiếu, `NaN`, hoặc âm.
+#[inline]
+pub fn sanitize_taker_buy_volume(volume: f64, raw_tbv: Option<f64>) -> Option<f64> {
+    let tbv = raw_tbv?;
+    if !volume.is_finite() || !tbv.is_finite() || tbv < 0.0 {
+        return None;
+    }
+    Some(tbv.min(volume.max(0.0)))
+}
+
+/// Cấu trúc nến 1 phút cơ bản (Core OHLCV phổ quát + trường mở rộng đa sàn)
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Candle {
     pub symbol: String,
@@ -13,20 +36,35 @@ pub struct Candle {
     pub close: f64,
     pub volume: f64,
     #[serde(default)]
-    pub quote_volume: f64,
+    pub extras: CandleExtras,
 }
 
 impl Candle {
     /// Tính toán giá trị thanh khoản danh nghĩa hiệu dụng (Quote Asset Volume - USDT).
-    /// Nếu sàn Binance đã cấp quote_volume gốc (> 0.0) thì dùng trực tiếp 1:1.
-    /// Nếu nến lịch sử từ CSV cũ hoặc test mock có quote_volume == 0.0, tự động fallback về close * volume.
+    /// Nếu sàn đã cấp `extras.quote_volume` (`Some(v)` với `v > 0.0`) thì dùng trực tiếp 1:1.
+    /// Nếu nến lịch sử từ CSV cũ / Forex / mock có `None` (hoặc `<= 0.0`), tự động fallback về `close * volume`.
     #[inline]
     pub fn effective_quote_volume(&self) -> f64 {
-        if self.quote_volume > 0.0 {
-            self.quote_volume
-        } else {
-            self.close * self.volume
-        }
+        self.extras
+            .quote_volume
+            .filter(|&v| v.is_finite() && v > 0.0)
+            .unwrap_or_else(|| self.close * self.volume)
+    }
+
+    /// Khối lượng bán chủ động (Taker Sell Base Volume = `volume - taker_buy_volume`).
+    #[inline]
+    pub fn taker_sell_volume(&self) -> Option<f64> {
+        self.extras
+            .taker_buy_volume
+            .map(|tbv| (self.volume - tbv).max(0.0))
+    }
+
+    /// Chênh lệch dòng tiền chủ động (`taker_buy_volume - taker_sell_volume = 2 * taker_buy_volume - volume`).
+    #[inline]
+    pub fn volume_delta(&self) -> Option<f64> {
+        self.extras
+            .taker_buy_volume
+            .map(|tbv| 2.0 * tbv - self.volume)
     }
 }
 
@@ -151,7 +189,10 @@ mod tests {
             low: 100.0,
             close: 100.0,
             volume: 10.0,
-            quote_volume: 1000.0,
+            extras: CandleExtras {
+                quote_volume: Some(1000.0),
+                ..Default::default()
+            },
         };
 
         // 1. Khởi tạo mảng nến có khoảng trống (Gap) ở giữa (Mất mạng phút 2, 3)
@@ -219,13 +260,54 @@ mod tests {
                 low: 95.0,
                 close: 102.0,
                 volume: 50.0,
-                quote_volume: 5100.0,
+                extras: CandleExtras {
+                    quote_volume: Some(5100.0),
+                    ..Default::default()
+                },
             });
         }
 
         assert_eq!(asset.ohlcv.len(), 1000);
         assert_eq!(asset.ohlcv.front().unwrap().timestamp, 6 * 60_000); // 5 nến đầu (1..5) đã bị pop
         assert_eq!(asset.ohlcv.back().unwrap().timestamp, 1005 * 60_000);
+    }
+
+    #[test]
+    fn test_candle_extras_sanitize_and_helpers() {
+        // 1. Clamp taker_buy_volume không vượt quá volume, loại bỏ NaN/âm
+        assert_eq!(sanitize_taker_buy_volume(100.0, Some(65.0)), Some(65.0));
+        assert_eq!(sanitize_taker_buy_volume(100.0, Some(100.0001)), Some(100.0));
+        assert_eq!(sanitize_taker_buy_volume(0.0, Some(0.0)), Some(0.0));
+        assert_eq!(sanitize_taker_buy_volume(100.0, Some(-1.0)), None);
+        assert_eq!(sanitize_taker_buy_volume(100.0, Some(f64::NAN)), None);
+        assert_eq!(sanitize_taker_buy_volume(f64::NAN, Some(10.0)), None);
+        assert_eq!(sanitize_taker_buy_volume(100.0, None), None);
+
+        // 2. Helpers taker_sell_volume, volume_delta, effective_quote_volume
+        let c = Candle {
+            symbol: "BTCUSDT".to_string(),
+            timestamp: 1000,
+            open: 100.0,
+            high: 110.0,
+            low: 95.0,
+            close: 105.0,
+            volume: 10.0,
+            extras: CandleExtras {
+                quote_volume: None,
+                taker_buy_volume: Some(7.5),
+                trade_count: Some(42),
+            },
+        };
+        assert_eq!(c.effective_quote_volume(), 1050.0);
+        assert_eq!(c.taker_sell_volume(), Some(2.5));
+        assert_eq!(c.volume_delta(), Some(5.0));
+
+        // 3. Deserialization JSON cũ thiếu `extras` vẫn hoạt động nhờ #[serde(default)]
+        let legacy_json = r#"{"symbol":"BTCUSDT","timestamp":1000,"open":100.0,"high":105.0,"low":95.0,"close":102.0,"volume":10.0}"#;
+        let parsed: Candle = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.extras, CandleExtras::default());
+        assert_eq!(parsed.taker_sell_volume(), None);
+        assert_eq!(parsed.volume_delta(), None);
     }
 }
 

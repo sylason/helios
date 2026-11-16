@@ -17,7 +17,7 @@ use execution::engine::ExecutionEngineFactory;
 use models::config::EngineConfig;
 use data_engine::binance_rest::InitialSync;
 use execution::ws_manager::WsManager;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 use ferro_trade::strategy::Strategy;
 use tracing::{info, warn};
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};

@@ -8,7 +8,7 @@ use crate::optimizer::helios_bridge::HeliosBridge;
 use ferro_trade::strategy::Strategy;
 use ferro_trade::broker::actions::Action;
 use ferro_trade::optimizer::DnaMappable;
-use helios::strategy::core_v3::config::HeliosConfigV3;
+use helios::config::HeliosConfigV3;
 use crate::models::account_state::AccountEvent;
 use crate::models::config::EngineConfig;
 use crate::execution::engine::ExecutionEngine;

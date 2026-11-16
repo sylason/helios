@@ -7,12 +7,63 @@ use binance_sdk::derivatives_trading_usds_futures::{
         KlineCandlestickDataItemInner
     },
 };
-use crate::models::models::Candle;
+use crate::models::models::{sanitize_taker_buy_volume, Candle, CandleExtras};
 use crate::models::repository::CandleRepository;
 use crate::models::weight_monitor::WeightMonitor;
 use binance_sdk::common::models::{RateLimitType, Interval as BinanceInterval};
 use tracing::{info, error, debug};
 use std::sync::Arc;
+
+/// Giải mã 1 hàng dữ liệu Kline từ Binance Futures REST API (`/fapi/v1/klines`).
+/// Indices chuẩn Binance: 0=open_time, 1=open, 2=high, 3=low, 4=close, 5=volume,
+/// 7=quote_volume, 8=trade_count (`n`), 9=taker_buy_base_volume (`V`).
+pub(crate) fn parse_rest_kline_row(symbol_upper: &str, row: &[KlineCandlestickDataItemInner]) -> Option<Candle> {
+    let to_i64 = |item: &KlineCandlestickDataItemInner| -> Option<i64> {
+        match item {
+            KlineCandlestickDataItemInner::Integer(v) => Some(*v),
+            KlineCandlestickDataItemInner::String(s) => s.parse().ok(),
+            _ => None,
+        }
+    };
+
+    let to_f64 = |item: &KlineCandlestickDataItemInner| -> Option<f64> {
+        match item {
+            KlineCandlestickDataItemInner::String(s) => s.parse::<f64>().ok().filter(|v| v.is_finite()),
+            KlineCandlestickDataItemInner::Integer(v) => Some(*v as f64),
+            _ => None,
+        }
+    };
+
+    let t = row.first().and_then(to_i64)?;
+    let o = row.get(1).and_then(to_f64)?;
+    let h = row.get(2).and_then(to_f64)?;
+    let l = row.get(3).and_then(to_f64)?;
+    let c = row.get(4).and_then(to_f64)?;
+    let v = row.get(5).and_then(to_f64)?;
+
+    let quote_volume = row.get(7).and_then(to_f64).filter(|&val| val >= 0.0);
+    let trade_count = row
+        .get(8)
+        .and_then(to_i64)
+        .filter(|&n| n >= 0)
+        .map(|n| n as u64);
+    let taker_buy_volume = sanitize_taker_buy_volume(v, row.get(9).and_then(to_f64));
+
+    Some(Candle {
+        symbol: symbol_upper.to_string(),
+        timestamp: t,
+        open: o,
+        high: h,
+        low: l,
+        close: c,
+        volume: v,
+        extras: CandleExtras {
+            quote_volume,
+            taker_buy_volume,
+            trade_count,
+        },
+    })
+}
 
 pub struct InitialSync {
     rest_client: RestApi,
@@ -87,43 +138,10 @@ impl InitialSync {
             let mut candles = Vec::new();
             let mut last_timestamp = 0;
 
-            let to_i64 = |item: &KlineCandlestickDataItemInner| -> Option<i64> {
-                match item {
-                    KlineCandlestickDataItemInner::Integer(v) => Some(*v),
-                    KlineCandlestickDataItemInner::String(s) => s.parse().ok(),
-                    _ => None,
-                }
-            };
-
-            let to_f64 = |item: &KlineCandlestickDataItemInner| -> Option<f64> {
-                match item {
-                    KlineCandlestickDataItemInner::String(s) => s.parse().ok(),
-                    KlineCandlestickDataItemInner::Integer(v) => Some(*v as f64),
-                    _ => None,
-                }
-            };
-
             for item_array in data {
-                if let (Some(t), Some(o), Some(h), Some(l), Some(c), Some(v)) = (
-                    item_array.get(0).and_then(to_i64),
-                    item_array.get(1).and_then(to_f64),
-                    item_array.get(2).and_then(to_f64),
-                    item_array.get(3).and_then(to_f64),
-                    item_array.get(4).and_then(to_f64),
-                    item_array.get(5).and_then(to_f64),
-                ) {
-                    let qv = item_array.get(7).and_then(to_f64).unwrap_or(c * v);
-                    candles.push(Candle {
-                        symbol: symbol_upper.clone(),
-                        timestamp: t,
-                        open: o,
-                        high: h,
-                        low: l,
-                        close: c,
-                        volume: v,
-                        quote_volume: qv,
-                    });
-                    last_timestamp = t;
+                if let Some(candle) = parse_rest_kline_row(&symbol_upper, &item_array) {
+                    last_timestamp = candle.timestamp;
+                    candles.push(candle);
                 }
             }
 
@@ -216,44 +234,12 @@ impl InitialSync {
             let mut candles = Vec::new();
             let mut first_timestamp = current_end_time;
 
-            let to_i64 = |item: &KlineCandlestickDataItemInner| -> Option<i64> {
-                match item {
-                    KlineCandlestickDataItemInner::Integer(v) => Some(*v),
-                    KlineCandlestickDataItemInner::String(s) => s.parse().ok(),
-                    _ => None,
-                }
-            };
-            let to_f64 = |item: &KlineCandlestickDataItemInner| -> Option<f64> {
-                match item {
-                    KlineCandlestickDataItemInner::String(s) => s.parse().ok(),
-                    KlineCandlestickDataItemInner::Integer(v) => Some(*v as f64),
-                    _ => None,
-                }
-            };
-
             for item_array in data {
-                if let (Some(t), Some(o), Some(h), Some(l), Some(c), Some(v)) = (
-                    item_array.get(0).and_then(to_i64),
-                    item_array.get(1).and_then(to_f64),
-                    item_array.get(2).and_then(to_f64),
-                    item_array.get(3).and_then(to_f64),
-                    item_array.get(4).and_then(to_f64),
-                    item_array.get(5).and_then(to_f64),
-                ) {
-                    let qv = item_array.get(7).and_then(to_f64).unwrap_or(c * v);
-                    candles.push(Candle {
-                        symbol: symbol_upper.clone(),
-                        timestamp: t,
-                        open: o,
-                        high: h,
-                        low: l,
-                        close: c,
-                        volume: v,
-                        quote_volume: qv,
-                    });
-                    if t < first_timestamp {
-                        first_timestamp = t;
+                if let Some(candle) = parse_rest_kline_row(&symbol_upper, &item_array) {
+                    if candle.timestamp < first_timestamp {
+                        first_timestamp = candle.timestamp;
                     }
+                    candles.push(candle);
                 }
             }
 
@@ -362,5 +348,62 @@ mod tests {
         // Nếu DB rỗng, nó lấy 1 ngày trước đó
         let start = calculate_sync_start(None, days, now);
         assert_eq!(start, now - (1 * 24 * 60 * 60 * 1000));
+    }
+
+    #[test]
+    fn test_parse_rest_kline_row_full_and_edge_cases() {
+        use KlineCandlestickDataItemInner::{Integer as I, String as S};
+
+        // 1. Payload đầy đủ 12 phần tử chuẩn Binance Futures
+        let row_full = vec![
+            I(1700000000000),
+            S("50000.0".into()),
+            S("50200.0".into()),
+            S("49800.0".into()),
+            S("50100.0".into()),
+            S("20.0".into()),
+            I(1700000059999),
+            S("1001500.0".into()),
+            I(512),
+            S("12.5".into()),
+            S("625937.5".into()),
+            S("0".into()),
+        ];
+        let c1 = parse_rest_kline_row("BTCUSDT", &row_full).unwrap();
+        assert_eq!(c1.timestamp, 1700000000000);
+        assert_eq!(c1.volume, 20.0);
+        assert_eq!(c1.extras.quote_volume, Some(1001500.0));
+        assert_eq!(c1.extras.trade_count, Some(512));
+        assert_eq!(c1.extras.taker_buy_volume, Some(12.5));
+
+        // 2. Thiếu trường 7/8/9 -> None, không điền nhầm 0.0
+        let row_short = vec![
+            I(1700000060000),
+            S("100.0".into()),
+            S("102.0".into()),
+            S("99.0".into()),
+            S("101.0".into()),
+            S("10.0".into()),
+        ];
+        let c2 = parse_rest_kline_row("ETHUSDT", &row_short).unwrap();
+        assert_eq!(c2.extras, CandleExtras::default());
+        assert_eq!(c2.effective_quote_volume(), 1010.0);
+
+        // 3. Taker buy volume vượt nhẹ volume do sai số float -> được kẹp về volume
+        let row_overflow = vec![
+            I(1700000120000),
+            S("100.0".into()),
+            S("102.0".into()),
+            S("99.0".into()),
+            S("101.0".into()),
+            S("10.0".into()),
+            I(1700000179999),
+            S("1010.0".into()),
+            I(40),
+            S("10.0005".into()),
+        ];
+        let c3 = parse_rest_kline_row("ETHUSDT", &row_overflow).unwrap();
+        assert_eq!(c3.extras.taker_buy_volume, Some(10.0));
+        assert_eq!(c3.extras.trade_count, Some(40));
     }
 }

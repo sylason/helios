@@ -24,7 +24,7 @@ use bot_engine::execution::engine::ExecutionEngineFactory;
 use bot_engine::optimizer::prospector_runner::ProspectorRunner;
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
 use bot_engine::telemetry::visual_report::VisualReportGenerator;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 use ferro_trade::strategy::Strategy;
 
 #[path = "common/mod.rs"]

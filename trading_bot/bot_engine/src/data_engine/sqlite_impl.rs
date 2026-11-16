@@ -1,10 +1,36 @@
-use crate::models::models::{Candle, OptimizedDna};
+use crate::models::models::{Candle, CandleExtras, OptimizedDna};
 use crate::models::error::BotError;
 use crate::models::repository::{CandleRepository, StrategyRepository};
 use async_trait::async_trait;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, Row};
 use std::sync::{Arc, Mutex};
 use tracing::{info, debug}; 
+
+const CANDLES_SELECT_COLS: &str = "symbol, open_time, open, high, low, close, volume, quote_volume, taker_buy_volume, trade_count";
+const CANDLES_UPSERT_SQL: &str = "INSERT OR REPLACE INTO candles_1m (symbol, open_time, open, high, low, close, volume, quote_volume, taker_buy_volume, trade_count) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
+
+/// Ánh xạ 1 dòng kết quả SQLite sang `Candle` (giữ nguyên `NULL` -> `None` cho các trường mở rộng).
+fn row_to_candle(row: &Row<'_>) -> rusqlite::Result<Candle> {
+    let trade_count = row
+        .get::<_, Option<i64>>(9)?
+        .filter(|&n| n >= 0)
+        .map(|n| n as u64);
+
+    Ok(Candle {
+        symbol: row.get(0)?,
+        timestamp: row.get(1)?,
+        open: row.get(2)?,
+        high: row.get(3)?,
+        low: row.get(4)?,
+        close: row.get(5)?,
+        volume: row.get(6)?,
+        extras: CandleExtras {
+            quote_volume: row.get(7)?,
+            taker_buy_volume: row.get(8)?,
+            trade_count,
+        },
+    })
+}
 
 /// Lớp lưu trữ dữ liệu nến vào SQLite
 pub struct SqliteStore {
@@ -37,7 +63,9 @@ impl SqliteStore {
                 low DOUBLE,
                 close DOUBLE,
                 volume DOUBLE,
-                quote_volume DOUBLE DEFAULT 0.0,
+                quote_volume DOUBLE,
+                taker_buy_volume DOUBLE,
+                trade_count BIGINT,
                 PRIMARY KEY (symbol, open_time)
             )",
             [],
@@ -171,10 +199,21 @@ impl CandleRepository for SqliteStore {
     /// Lưu nến đơn lẻ
     async fn save_candle(&self, c: Candle) -> Result<(), BotError> {
         let conn = self.conn.lock().unwrap();
+        let trade_count_i64 = c.extras.trade_count.and_then(|n| i64::try_from(n).ok());
         conn.execute(
-            "INSERT OR REPLACE INTO candles_1m (symbol, open_time, open, high, low, close, volume, quote_volume) 
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![c.symbol, c.timestamp, c.open, c.high, c.low, c.close, c.volume, c.effective_quote_volume()],
+            CANDLES_UPSERT_SQL,
+            params![
+                c.symbol,
+                c.timestamp,
+                c.open,
+                c.high,
+                c.low,
+                c.close,
+                c.volume,
+                c.extras.quote_volume,
+                c.extras.taker_buy_volume,
+                trade_count_i64
+            ],
         ).map_err(|e| BotError::DatabaseError(e.to_string()))?;
         
         debug!("💾 [{}] Candle {} saved to DB.", c.symbol, c.timestamp);
@@ -186,12 +225,23 @@ impl CandleRepository for SqliteStore {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(|e| BotError::DatabaseError(e.to_string()))?;
         
-        for c in candles {
-            tx.execute(
-                "INSERT OR REPLACE INTO candles_1m (symbol, open_time, open, high, low, close, volume, quote_volume) 
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![c.symbol, c.timestamp, c.open, c.high, c.low, c.close, c.volume, c.effective_quote_volume()],
-            ).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+        {
+            let mut stmt = tx.prepare(CANDLES_UPSERT_SQL).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+            for c in candles {
+                let trade_count_i64 = c.extras.trade_count.and_then(|n| i64::try_from(n).ok());
+                stmt.execute(params![
+                    c.symbol,
+                    c.timestamp,
+                    c.open,
+                    c.high,
+                    c.low,
+                    c.close,
+                    c.volume,
+                    c.extras.quote_volume,
+                    c.extras.taker_buy_volume,
+                    trade_count_i64
+                ]).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+            }
         }
         
         tx.commit().map_err(|e| BotError::DatabaseError(e.to_string()))?;
@@ -201,25 +251,14 @@ impl CandleRepository for SqliteStore {
     /// Truy vấn nến theo khoảng thời gian
     async fn get_candles_by_range(&self, symbol: &str, start: i64, end: i64) -> Result<Vec<Candle>, BotError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT symbol, open_time, open, high, low, close, volume, quote_volume 
-             FROM candles_1m 
-             WHERE symbol = ?1 AND open_time >= ?2 AND open_time <= ?3
-             ORDER BY open_time ASC"
-        ).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+        let sql = format!(
+            "SELECT {} FROM candles_1m WHERE symbol = ?1 AND open_time >= ?2 AND open_time <= ?3 ORDER BY open_time ASC",
+            CANDLES_SELECT_COLS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| BotError::DatabaseError(e.to_string()))?;
 
-        let candle_iter = stmt.query_map(params![symbol, start, end], |row| {
-            Ok(Candle {
-                symbol: row.get(0)?,
-                timestamp: row.get(1)?,
-                open: row.get(2)?,
-                high: row.get(3)?,
-                low: row.get(4)?,
-                close: row.get(5)?,
-                volume: row.get(6)?,
-                quote_volume: row.get(7)?,
-            })
-        }).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+        let candle_iter = stmt.query_map(params![symbol, start, end], row_to_candle)
+            .map_err(|e| BotError::DatabaseError(e.to_string()))?;
 
         let mut results = Vec::new();
         for candle in candle_iter {
@@ -231,27 +270,17 @@ impl CandleRepository for SqliteStore {
     /// Lấy nến mới nhất
     async fn get_latest_candle(&self, symbol: &str) -> Result<Option<Candle>, BotError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT symbol, open_time, open, high, low, close, volume, quote_volume 
-             FROM candles_1m 
-             WHERE symbol = ?1 
-             ORDER BY open_time DESC LIMIT 1"
-        ).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+        let sql = format!(
+            "SELECT {} FROM candles_1m WHERE symbol = ?1 ORDER BY open_time DESC LIMIT 1",
+            CANDLES_SELECT_COLS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| BotError::DatabaseError(e.to_string()))?;
 
         let mut rows = stmt.query(params![symbol])
             .map_err(|e| BotError::DatabaseError(e.to_string()))?;
 
         if let Some(row) = rows.next().map_err(|e| BotError::DatabaseError(e.to_string()))? {
-            Ok(Some(Candle {
-                symbol: row.get(0)?,
-                timestamp: row.get(1)?,
-                open: row.get(2)?,
-                high: row.get(3)?,
-                low: row.get(4)?,
-                close: row.get(5)?,
-                volume: row.get(6)?,
-                quote_volume: row.get(7)?,
-            }))
+            Ok(Some(row_to_candle(row).map_err(|e| BotError::DatabaseError(e.to_string()))?))
         } else {
             Ok(None)
         }
@@ -260,27 +289,17 @@ impl CandleRepository for SqliteStore {
     /// Lấy nến cũ nhất
     async fn get_oldest_candle(&self, symbol: &str) -> Result<Option<Candle>, BotError> {
         let conn = self.conn.lock().unwrap();
-        let mut stmt = conn.prepare(
-            "SELECT symbol, open_time, open, high, low, close, volume, quote_volume 
-             FROM candles_1m 
-             WHERE symbol = ?1 
-             ORDER BY open_time ASC LIMIT 1"
-        ).map_err(|e| BotError::DatabaseError(e.to_string()))?;
+        let sql = format!(
+            "SELECT {} FROM candles_1m WHERE symbol = ?1 ORDER BY open_time ASC LIMIT 1",
+            CANDLES_SELECT_COLS
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| BotError::DatabaseError(e.to_string()))?;
 
         let mut rows = stmt.query(params![symbol])
             .map_err(|e| BotError::DatabaseError(e.to_string()))?;
 
         if let Some(row) = rows.next().map_err(|e| BotError::DatabaseError(e.to_string()))? {
-            Ok(Some(Candle {
-                symbol: row.get(0)?,
-                timestamp: row.get(1)?,
-                open: row.get(2)?,
-                high: row.get(3)?,
-                low: row.get(4)?,
-                close: row.get(5)?,
-                volume: row.get(6)?,
-                quote_volume: row.get(7)?,
-            }))
+            Ok(Some(row_to_candle(row).map_err(|e| BotError::DatabaseError(e.to_string()))?))
         } else {
             Ok(None)
         }
@@ -385,7 +404,11 @@ mod tests {
             low: 0.5,
             close: 1.5,
             volume: 100.0,
-            quote_volume: 150.0,
+            extras: CandleExtras {
+                quote_volume: Some(150.0),
+                taker_buy_volume: Some(60.0),
+                trade_count: Some(12),
+            },
         };
 
         let c2 = Candle {
@@ -396,17 +419,23 @@ mod tests {
             low: 1.0,
             close: 2.0,
             volume: 200.0,
-            quote_volume: 400.0,
+            extras: CandleExtras {
+                quote_volume: Some(400.0),
+                taker_buy_volume: None,
+                trade_count: None,
+            },
         };
 
         // 2. Test Insert
         db.save_candle(c1.clone()).await.unwrap();
         db.save_candle(c2.clone()).await.unwrap();
 
-        // 3. Test Get Latest
+        // 3. Test Get Latest (giữ nguyên NULL -> None thay vì ép 0.0)
         let latest = db.get_latest_candle("BTCUSDT").await.unwrap().unwrap();
         assert_eq!(latest.timestamp, 2000);
-        assert_eq!(latest.quote_volume, 400.0);
+        assert_eq!(latest.extras.quote_volume, Some(400.0));
+        assert_eq!(latest.extras.taker_buy_volume, None);
+        assert_eq!(latest.extras.trade_count, None);
 
         // 4. Test Get Range
         let range = db.get_candles_by_range("BTCUSDT", 1000, 2000).await.unwrap();
@@ -446,7 +475,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_sqlite_candle_storage_with_quote_volume() {
+    async fn test_sqlite_candle_storage_with_extras() {
         let db = SqliteStore::new(":memory:").expect("Failed to create in-memory db");
 
         let c1 = Candle {
@@ -457,7 +486,11 @@ mod tests {
             low: 1990.0,
             close: 2005.0,
             volume: 5.0,
-            quote_volume: 10025.5,
+            extras: CandleExtras {
+                quote_volume: Some(10025.5),
+                taker_buy_volume: Some(3.25),
+                trade_count: Some(18),
+            },
         };
 
         // 1. Test single save & get
@@ -465,9 +498,11 @@ mod tests {
         let latest = db.get_latest_candle("ETHUSDT").await.unwrap().unwrap();
         assert_eq!(latest.symbol, "ETHUSDT");
         assert_eq!(latest.timestamp, 1000);
-        assert_eq!(latest.quote_volume, 10025.5);
+        assert_eq!(latest.extras.quote_volume, Some(10025.5));
+        assert_eq!(latest.extras.taker_buy_volume, Some(3.25));
+        assert_eq!(latest.extras.trade_count, Some(18));
 
-        // 2. Test batch save & range query
+        // 2. Test batch save & range query (kết hợp có đầy đủ extras vs None)
         let c2 = Candle {
             symbol: "ETHUSDT".to_string(),
             timestamp: 2000,
@@ -476,7 +511,11 @@ mod tests {
             low: 2000.0,
             close: 2015.0,
             volume: 8.0,
-            quote_volume: 16120.0,
+            extras: CandleExtras {
+                quote_volume: Some(16120.0),
+                taker_buy_volume: Some(0.0), // 100% lệnh bán chủ động -> phân biệt với None!
+                trade_count: Some(25),
+            },
         };
         let c3 = Candle {
             symbol: "ETHUSDT".to_string(),
@@ -486,18 +525,19 @@ mod tests {
             low: 2010.0,
             close: 2025.0,
             volume: 10.0,
-            quote_volume: 20250.0,
+            extras: CandleExtras::default(), // Toàn bộ extras là None -> lưu NULL
         };
         db.save_candles(vec![c2, c3]).await.unwrap();
 
         let range = db.get_candles_by_range("ETHUSDT", 1000, 3000).await.unwrap();
         assert_eq!(range.len(), 3);
-        assert_eq!(range[0].quote_volume, 10025.5);
-        assert_eq!(range[1].quote_volume, 16120.0);
-        assert_eq!(range[2].quote_volume, 20250.0);
+        assert_eq!(range[0].extras.taker_buy_volume, Some(3.25));
+        assert_eq!(range[1].extras.taker_buy_volume, Some(0.0));
+        assert_eq!(range[2].extras, CandleExtras::default());
 
         let oldest = db.get_oldest_candle("ETHUSDT").await.unwrap().unwrap();
         assert_eq!(oldest.timestamp, 1000);
-        assert_eq!(oldest.quote_volume, 10025.5);
+        assert_eq!(oldest.extras.quote_volume, Some(10025.5));
+        assert_eq!(oldest.extras.trade_count, Some(18));
     }
 }

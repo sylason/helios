@@ -331,6 +331,8 @@ impl HeliosBridge {
         let mut close_vec = Vec::with_capacity(n);
         let mut vol_vec = Vec::with_capacity(n);
         let mut quote_vol_vec = Vec::with_capacity(n);
+        let mut taker_buy_vol_vec = Vec::with_capacity(n);
+        let mut trade_count_vec = Vec::with_capacity(n);
 
         for c in candles {
             dt_vec.push(c.timestamp * 1_000_000);
@@ -340,6 +342,8 @@ impl HeliosBridge {
             close_vec.push(c.close);
             vol_vec.push(c.volume);
             quote_vol_vec.push(c.effective_quote_volume());
+            taker_buy_vol_vec.push(c.extras.taker_buy_volume.unwrap_or(f64::NAN));
+            trade_count_vec.push(c.extras.trade_count.map(|cnt| cnt as f64).unwrap_or(f64::NAN));
         }
 
         let s_dt = Series::new("Datetime".into(), dt_vec)
@@ -350,6 +354,8 @@ impl HeliosBridge {
         let s_close = Series::new("Close".into(), close_vec);
         let s_vol = Series::new("Volume".into(), vol_vec);
         let s_quote_vol = Series::new("QuoteVolume".into(), quote_vol_vec);
+        let s_taker_buy_vol = Series::new("TakerBuyVolume".into(), taker_buy_vol_vec);
+        let s_trade_count = Series::new("TradeCount".into(), trade_count_vec);
 
         DataFrame::new(vec![
             Column::from(s_dt),
@@ -359,6 +365,8 @@ impl HeliosBridge {
             Column::from(s_close),
             Column::from(s_vol),
             Column::from(s_quote_vol),
+            Column::from(s_taker_buy_vol),
+            Column::from(s_trade_count),
         ])
     }
 
@@ -444,7 +452,7 @@ impl HeliosBridge {
         prospector.precompute_mtf_data(&backtest);
 
         // 4. Run với DNA
-        let result = backtest.run_with_dna::<helios::strategy::core_v3::HeliosStrategyV3>(dna)
+        let result = backtest.run_with_dna::<helios::strategy::HeliosStrategyV3>(dna)
             .map_err(|e| e.to_string())?;
 
         Ok(result)
@@ -455,6 +463,7 @@ impl HeliosBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::models::CandleExtras;
 
     #[test]
     fn test_helios_bridge_quote_volume_dataframe_mapping() {
@@ -467,7 +476,11 @@ mod tests {
                 low: 49900.0,
                 close: 50050.0,
                 volume: 2.5,
-                quote_volume: 125125.0, // 1:1 quote volume from Binance
+                extras: CandleExtras {
+                    quote_volume: Some(125125.0), // 1:1 quote volume from Binance
+                    taker_buy_volume: Some(1.75),
+                    trade_count: Some(88),
+                },
             },
             Candle {
                 symbol: "BTCUSDT".to_string(),
@@ -477,13 +490,13 @@ mod tests {
                 low: 50000.0,
                 close: 50100.0,
                 volume: 1.0,
-                quote_volume: 0.0, // Historical candle without quote volume -> triggers fallback
+                extras: CandleExtras::default(), // Historical/legacy candle without extras -> QuoteVolume fallback, TBV/TradeCount -> NaN
             },
         ];
 
         let df = HeliosBridge::candles_to_df(&candles).expect("Conversion to DataFrame failed");
         assert_eq!(df.height(), 2);
-        assert_eq!(df.width(), 7);
+        assert_eq!(df.width(), 9);
 
         // Check columns
         let quote_vol_col = df.column("QuoteVolume").expect("QuoteVolume column must exist");
@@ -491,12 +504,30 @@ mod tests {
         assert_eq!(qv_ca.get(0).unwrap(), 125125.0);
         assert_eq!(qv_ca.get(1).unwrap(), 50100.0 * 1.0); // Fallback to close * volume
 
+        let tbv_col = df.column("TakerBuyVolume").expect("TakerBuyVolume column must exist");
+        let tbv_ca = tbv_col.f64().expect("TakerBuyVolume must be f64");
+        assert_eq!(tbv_ca.get(0).unwrap(), 1.75);
+        assert!(tbv_ca.get(1).unwrap().is_nan());
+
+        let tc_col = df.column("TradeCount").expect("TradeCount column must exist");
+        let tc_ca = tc_col.f64().expect("TradeCount must be f64");
+        assert_eq!(tc_ca.get(0).unwrap(), 88.0);
+        assert!(tc_ca.get(1).unwrap().is_nan());
+
         // Check RawDataCache integration
         let raw_cache = ferro_trade::data::RawDataCache::new(&df).expect("RawDataCache::new failed");
         assert!(raw_cache.custom_columns.contains_key("QuoteVolume"));
+        assert!(raw_cache.custom_columns.contains_key("TakerBuyVolume"));
+        assert!(raw_cache.custom_columns.contains_key("TradeCount"));
         let custom_qv = raw_cache.custom_columns.get("QuoteVolume").unwrap();
         assert_eq!(custom_qv[0], 125125.0);
         assert_eq!(custom_qv[1], 50100.0);
+        let custom_tbv = raw_cache.custom_columns.get("TakerBuyVolume").unwrap();
+        assert_eq!(custom_tbv[0], 1.75);
+        assert!(custom_tbv[1].is_nan());
+        let custom_tc = raw_cache.custom_columns.get("TradeCount").unwrap();
+        assert_eq!(custom_tc[0], 88.0);
+        assert!(custom_tc[1].is_nan());
 
         // Check DataView integration
         let data_view = ferro_trade::data::DataView::new(raw_cache);
@@ -505,20 +536,25 @@ mod tests {
         assert_eq!(slice.len(), 2);
         assert_eq!(slice[0], 125125.0);
         assert_eq!(slice[1], 50100.0);
+        let tbv_slice = data_view.get_column_slice("TakerBuyVolume").expect("get_column_slice TBV failed");
+        assert_eq!(tbv_slice[0], 1.75);
+        assert!(tbv_slice[1].is_nan());
     }
 
     #[test]
     fn test_candle_quote_volume_parsing_rest_and_ws() {
-        // 1. Test deserialization of Candle with quote_volume
-        let json_with_qv = r#"{"symbol":"BTCUSDT","timestamp":1000,"open":100.0,"high":105.0,"low":95.0,"close":102.0,"volume":10.0,"quote_volume":1020.0}"#;
-        let c1: Candle = serde_json::from_str(json_with_qv).unwrap();
-        assert_eq!(c1.quote_volume, 1020.0);
+        // 1. Test deserialization of Candle with CandleExtras
+        let json_with_extras = r#"{"symbol":"BTCUSDT","timestamp":1000,"open":100.0,"high":105.0,"low":95.0,"close":102.0,"volume":10.0,"extras":{"quote_volume":1020.0,"taker_buy_volume":6.0,"trade_count":55}}"#;
+        let c1: Candle = serde_json::from_str(json_with_extras).unwrap();
+        assert_eq!(c1.extras.quote_volume, Some(1020.0));
+        assert_eq!(c1.extras.taker_buy_volume, Some(6.0));
+        assert_eq!(c1.extras.trade_count, Some(55));
         assert_eq!(c1.effective_quote_volume(), 1020.0);
 
-        // 2. Test backward compatibility: deserialization without quote_volume defaults to 0.0
-        let json_without_qv = r#"{"symbol":"BTCUSDT","timestamp":1000,"open":100.0,"high":105.0,"low":95.0,"close":102.0,"volume":10.0}"#;
-        let c2: Candle = serde_json::from_str(json_without_qv).unwrap();
-        assert_eq!(c2.quote_volume, 0.0);
+        // 2. Test backward compatibility: deserialization without extras defaults to None fields
+        let json_without_extras = r#"{"symbol":"BTCUSDT","timestamp":1000,"open":100.0,"high":105.0,"low":95.0,"close":102.0,"volume":10.0}"#;
+        let c2: Candle = serde_json::from_str(json_without_extras).unwrap();
+        assert_eq!(c2.extras.quote_volume, None);
         assert_eq!(c2.effective_quote_volume(), 1020.0); // Fallback to 102.0 * 10.0
 
         // 3. Test Binance WS Kline event JSON extraction

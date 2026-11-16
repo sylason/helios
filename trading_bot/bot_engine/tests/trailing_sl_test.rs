@@ -1,13 +1,13 @@
 use bot_engine::models::models::Candle;
 use bot_engine::controller::asset_actor::LivePositionState;
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 use ferro_trade::broker::actions::Action;
 use ferro_trade::strategy::Strategy;
 
 fn get_mock_dna() -> Vec<f64> {
     use ferro_trade::optimizer::{DnaMappable, ParamDefinition};
-    use helios::strategy::core_v3::config::HeliosConfigV3;
+    use helios::config::HeliosConfigV3;
     let defs = HeliosConfigV3::parameter_defs();
     defs.into_iter().map(|(name, def)| {
         if name.contains("time_countdown_bars") {
@@ -35,7 +35,7 @@ fn create_mock_candles(start_price: f64, prices: &[f64]) -> Vec<Candle> {
             low: p - 0.5,
             close: p,
             volume: 1000.0,
-            quote_volume: p * 1000.0,
+            extras: Default::default(),
         });
         timestamp += 60000;
     }
@@ -51,7 +51,7 @@ fn create_mock_candles(start_price: f64, prices: &[f64]) -> Vec<Candle> {
             low: p.min(last_p) - 0.5,
             close: p,
             volume: 1200.0,
-            quote_volume: p * 1200.0,
+            extras: Default::default(),
         });
         last_p = p;
         timestamp += 60000;

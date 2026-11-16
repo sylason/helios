@@ -11,7 +11,7 @@ use ferro_trade::optimizer::prospector::{Prospector, ProspectorConfig};
 use ferro_trade::optimizer::{Candidate, DnaKey};
 use ferro_trade::optimizer::params::DnaMappable;
 use ferro_trade::stats::StatItem;
-use helios::strategy::core_v3::HeliosStrategyV3;
+use helios::strategy::HeliosStrategyV3;
 use polars::prelude::*;
 
 
@@ -385,7 +385,7 @@ impl ProspectorRunner {
 
             // [TODO-AUDIT-NEW-11]: Khởi tạo Job mới vô điều kiện mỗi chu kỳ Walk-Forward Rolling
             // Loại bỏ hoàn toàn bẫy Resume trên đĩa gây tê liệt GA từ chu kỳ 2 trở đi
-            let flat_search_space = helios::strategy::core_v3::config::HeliosConfigV3::parameter_defs();
+            let flat_search_space = helios::config::HeliosConfigV3::parameter_defs();
             prospector.add_initial_job(flat_search_space);
 
             let fitness_cfg_blocking = fitness_cfg;
@@ -654,14 +654,20 @@ mod tests {
                 low: 0.5,
                 close: 1.5,
                 volume: 100.0,
-                quote_volume: 150.0,
+                extras: crate::models::models::CandleExtras {
+                    quote_volume: Some(150.0),
+                    taker_buy_volume: Some(60.0),
+                    trade_count: Some(25),
+                },
             }
         ];
         
         let df = ProspectorRunner::candles_to_df(&candles).unwrap();
         assert_eq!(df.height(), 1);
-        assert_eq!(df.width(), 7);
+        assert_eq!(df.width(), 9);
         assert!(df.column("QuoteVolume").is_ok());
+        assert!(df.column("TakerBuyVolume").is_ok());
+        assert!(df.column("TradeCount").is_ok());
         let qv_val = df.column("QuoteVolume").unwrap().f64().unwrap().get(0).unwrap();
         assert_eq!(qv_val, 150.0);
     }
@@ -833,7 +839,7 @@ mod tests {
         let mut prospector = Prospector::new(prospector_config).expect("Failed to create prospector");
 
         // Gọi add_initial_job vô điều kiện
-        let flat_search_space = helios::strategy::core_v3::config::HeliosConfigV3::parameter_defs();
+        let flat_search_space = helios::config::HeliosConfigV3::parameter_defs();
         prospector.add_initial_job(flat_search_space);
 
         // Kiểm chứng hàng đợi hotspot_queue luôn nhận Job, không bao giờ bị rỗng
