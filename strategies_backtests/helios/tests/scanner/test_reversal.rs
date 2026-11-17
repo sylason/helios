@@ -17,12 +17,10 @@ mod tests {
     use helios::config::HeliosConfigV3;
     use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
     use helios::scanners::reversal::ReversalScanner;
-    use helios::scanners::anomaly::AnomalyScanner;
     use helios::risk::RiskManager;
     #[test]
     fn test_reversal_and_anomaly_use_raw_z_score_not_double_tanh() {
         use helios::scanners::reversal::ReversalScanner;
-        use helios::scanners::anomaly::AnomalyScanner;
         use helios::arbiter::TacticalScanner;
         use ferro_trade::data::{RawDataCache, DataView};
         use ferro_trade::backtest::manager::IndicatorManager;
@@ -92,8 +90,6 @@ mod tests {
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.reversal.z_score_threshold = 2.5;
         config.tactical_sniper.reversal.min_activation_score = 0.65;
-        config.tactical_sniper.anomaly.z_score_threshold = 2.5;
-        config.tactical_sniper.anomaly.min_activation_score = 0.65;
 
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
@@ -101,16 +97,11 @@ mod tests {
         // Với Z_raw = -3.0 và z_thresh = 2.5:
         // f_z = tanh(3.0 / 2.5) = tanh(1.2) ≈ 0.8337!
         // Nếu bị Double Tanh cũ: f_z ≈ 0.347 -> score < 0.65 và bị loại bỏ!
-        // Với Single Tanh mới: Reversal và Anomaly sinh Proposal thành công với raw_score >= 0.65!
+        // Với Single Tanh mới: Reversal sinh Proposal thành công với raw_score >= 0.65!
         let rev_proposal = ReversalScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(rev_proposal.is_some(), "ReversalScanner phải kích hoạt thành công khi Z-Score = -3.0 sigma!");
         let rev_p = rev_proposal.unwrap();
         assert!(rev_p.raw_score >= 0.65, "Reversal raw_score ({}) phải >= 0.65", rev_p.raw_score);
-
-        let ano_proposal = AnomalyScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(ano_proposal.is_some(), "AnomalyScanner phải kích hoạt thành công khi râu nến dài và Z-Score = -3.0 sigma!");
-        let ano_p = ano_proposal.unwrap();
-        assert!(ano_p.raw_score >= 0.65, "Anomaly raw_score ({}) phải >= 0.65", ano_p.raw_score);
     }
 
     #[test]

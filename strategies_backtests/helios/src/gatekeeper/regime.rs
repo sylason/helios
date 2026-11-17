@@ -38,22 +38,14 @@ pub fn classify_macro_regime(
 
     let er = opt_er.unwrap_or(0.0);
     let adx = opt_adx.unwrap_or(0.0);
-    let squeeze = opt_sq.unwrap_or(0.5);
 
-    // 🧭 ĐỒNG THUẬN KÉP XU HƯỚNG & NÉN CHẶT BIÊN ĐỘ (TODO-AUDIT-NEW-07):
-    // Khi thị trường chưa bị nén (squeeze < threshold): Chỉ cần 1 trong 2 chỉ số ER hoặc ADX đạt chuẩn.
-    // Khi thị trường nén chặt (squeeze >= threshold): Đòi hỏi ĐỒNG THUẬN KÉP cả ER và ADX để phân biệt
-    // mô hình Cờ Tiếp Diễn dốc mạnh (Continuation Flag) với Cối xay thịt vô hướng (Chop Zone).
-    let is_mature_trend = if squeeze < cfg.range_squeeze_threshold {
-        er >= cfg.min_trending_er || adx >= cfg.min_trending_adx
-    } else {
-        er >= cfg.min_trending_er && adx >= cfg.min_trending_adx
-    };
-
-    if is_mature_trend {
+    // 🧭 PHÂN LOẠI 2 PHA NỀN ĐỒNG THUẬN KÉP (CHẶNG 1):
+    // Chỉ khi CẢ độ mượt định hướng (ER >= min_trending_er) VÀ cường độ xu hướng (ADX >= min_trending_adx)
+    // cùng xác nhận mới phân loại là Trending (mở TrendPullback + MomentumIgnition, khóa nhóm Đánh biên/Fakeout).
+    // Mọi trạng thái đang nén hoặc chớm chuyển tiếp giữ ở RangeBound để cả Breakout (MomentumIgnition)
+    // lẫn Fakeout (RangeOscillator, AbsorptionScout, ClimaxReversal) đều được phép cạnh tranh công bằng.
+    if er >= cfg.min_trending_er && adx >= cfg.min_trending_adx {
         MarketRegime::Trending
-    } else if squeeze <= cfg.breakout_squeeze_threshold && adx >= cfg.min_breakout_adx {
-        MarketRegime::Breakout
     } else {
         MarketRegime::RangeBound
     }

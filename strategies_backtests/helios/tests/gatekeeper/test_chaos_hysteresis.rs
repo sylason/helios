@@ -374,19 +374,28 @@ impl MockTickEnv {
     }
 
     #[test]
-    fn test_regime_classification_breakout() {
+    fn test_regime_classification_transition_zone_stays_range_bound() {
         let config = HeliosConfigV3::default();
         let mut env = MockTickEnv::new(10);
         let tick = env.tick(5);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        sensors.efficiency_ratio = Arc::new(vec![0.20; 10]); // ER thấp 0.20 < 0.35 (chưa thành trend)
-        sensors.adx = Arc::new(vec![22.0; 10]);              // ADX 22 >= 20 (xung lực nổ)
-        matrix.squeeze_intensity = Arc::new(vec![0.30; 10]); // Squeeze nổ dải <= 0.35
+        // Kịch bản 1: ADX chớm nhích (22.0) nhưng ER thấp (0.20 < 0.35) -> Giữ ở RangeBound để cả Breakout (MomIGN) lẫn Fakeout cùng cạnh tranh
+        sensors.efficiency_ratio = Arc::new(vec![0.20; 10]);
+        sensors.adx = Arc::new(vec![22.0; 10]);
+        matrix.squeeze_intensity = Arc::new(vec![0.30; 10]);
 
-        let regime = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
-        assert_eq!(regime, MarketRegime::Breakout);
+        let regime1 = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
+        assert_eq!(regime1, MarketRegime::RangeBound);
+
+        // Kịch bản 2: ER vọt lên trong hộp sideways (0.45 >= 0.35) nhưng ADX thấp (14.0 < 25.0) -> Vẫn phải giữ ở RangeBound!
+        sensors.efficiency_ratio = Arc::new(vec![0.45; 10]);
+        sensors.adx = Arc::new(vec![14.0; 10]);
+        matrix.squeeze_intensity = Arc::new(vec![0.30; 10]);
+
+        let regime2 = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
+        assert_eq!(regime2, MarketRegime::RangeBound, "Thiếu ADX >= 25.0 không được nhảy nhầm sang Trending khóa phe Fakeout!");
     }
 
     #[test]

@@ -35,62 +35,78 @@ fn test_pure_confidence_score() {
 }
 
 #[test]
-fn test_calibrated_confidence_dual_pillar_math() {
+fn test_calibrated_confidence_direct_threshold_math() {
     // 1. Kiểm tra an toàn NaN và giá trị <= 0.0
     assert_eq!(HeliosArbiter::compute_calibrated_confidence(0.0, 0.40), 0.0);
     assert_eq!(HeliosArbiter::compute_calibrated_confidence(-0.5, 0.40), 0.0);
     assert_eq!(HeliosArbiter::compute_calibrated_confidence(f64::NAN, 0.40), 0.0);
     assert_eq!(HeliosArbiter::compute_calibrated_confidence(0.80, f64::NAN), 0.0);
 
-    // 2. Điểm raw_score nằm dưới hoặc bằng ngưỡng sàn min_activation
+    // 2. Điểm raw_score nằm dưới ngưỡng sàn min_activation -> 0.0; chạm ngưỡng sàn -> giữ nguyên không chặt đôi 50%!
+    let conf_sub_floor = HeliosArbiter::compute_calibrated_confidence(0.39, 0.40);
+    assert_eq!(conf_sub_floor, 0.0);
+
     let conf_at_floor = HeliosArbiter::compute_calibrated_confidence(0.50, 0.50);
-    assert!((conf_at_floor - 0.25).abs() < 1e-6);
+    assert!((conf_at_floor - 0.50).abs() < 1e-6, "Điểm chạm ngưỡng sàn phải được bảo toàn 0.50, không bị chặt đôi xuống 0.25!");
 
-    let conf_sub_floor = HeliosArbiter::compute_calibrated_confidence(0.60, 0.70);
-    assert!((conf_sub_floor - 0.30).abs() < 1e-6);
+    // 3. Bảo toàn thang điểm thực tế khi vượt ngưỡng
+    let conf_abs = HeliosArbiter::compute_calibrated_confidence(0.85, 0.05);
+    assert!((conf_abs - 0.85).abs() < 1e-6);
 
-    // 3. Absorption (S_min = 0.70) đạt raw = 0.85
-    let conf_abs = HeliosArbiter::compute_calibrated_confidence(0.85, 0.70);
-    assert!((conf_abs - 0.675).abs() < 1e-6);
-
-    // 4. TrendPB (S_min = 0.40) đạt raw = 0.90 (Setup đỉnh cao)
-    let conf_tpb = HeliosArbiter::compute_calibrated_confidence(0.90, 0.40);
-    assert!((conf_tpb - 0.866667).abs() < 1e-4);
-    assert!(conf_tpb > conf_abs, "TrendPB setup đỉnh cao phải thắng thầu Absorption trung bình!");
+    let conf_tpb = HeliosArbiter::compute_calibrated_confidence(0.90, 0.05);
+    assert!((conf_tpb - 0.90).abs() < 1e-6);
+    assert!(conf_tpb > conf_abs);
 }
 
 #[test]
-fn test_fair_auction_excess_quality_prevents_playbook_monopoly() {
-    let margin = 0.05;
-    // Đề xuất 1: Absorption đạt raw = 0.75 (ngưỡng sàn 0.70 -> chớm sàn)
-    let p_abs = Proposal {
-        signal_type: SignalType::Long,
-        raw_score: 0.75,
-        scanner_id: ScannerId::AbsorptionScout,
-        suggested_sl: Some(100.0),
-        suggested_tp: None,
-    };
-    let c_abs = HeliosArbiter::compute_calibrated_confidence(p_abs.raw_score, 0.70);
+fn test_breakout_vs_fakeout_duel_in_range_bound() {
+    let margin = 0.15;
 
-    // Đề xuất 2: TrendPullback đạt raw = 0.75 (ngưỡng sàn 0.40 -> vượt xa sàn)
-    let p_tpb = Proposal {
+    // Kịch bản 1: MomentumIgnition (Long Breakout, conf = 0.72) đụng AbsorptionScout (Short Fakeout, conf = 0.68)
+    // Chênh lệch |0.72 - 0.68| = 0.04 <= 0.15 -> Giằng co vùng xám -> Flat (None)
+    let p_breakout = Proposal {
         signal_type: SignalType::Long,
-        raw_score: 0.75,
-        scanner_id: ScannerId::TrendPullback,
+        raw_score: 0.72,
+        scanner_id: ScannerId::MomentumIgnition,
         suggested_sl: Some(98.0),
         suggested_tp: None,
     };
-    let c_tpb = HeliosArbiter::compute_calibrated_confidence(p_tpb.raw_score, 0.40);
+    let p_fakeout_close = Proposal {
+        signal_type: SignalType::Short,
+        raw_score: 0.68,
+        scanner_id: ScannerId::AbsorptionScout,
+        suggested_sl: Some(102.0),
+        suggested_tp: None,
+    };
+    let c_bo = HeliosArbiter::compute_calibrated_confidence(p_breakout.raw_score, 0.05);
+    let c_fo = HeliosArbiter::compute_calibrated_confidence(p_fakeout_close.raw_score, 0.05);
+    let tie_res = HeliosArbiter::resolve_conflicts(vec![(p_breakout.clone(), c_bo), (p_fakeout_close, c_fo)], margin);
+    assert!(tie_res.is_none(), "Breakout và Fakeout ngang sức (<= 0.15) bắt buộc phải Flat đứng ngoài!");
 
-    // Dưới Dual-Pillar Harmonized Confidence, TrendPB vượt trội (0.6667 so với 0.4583)
-    assert!(c_tpb > c_abs + margin, "TrendPB chất lượng thặng dư cao phải chiến thắng Absorption vừa chớm sàn!");
-
-    let proposals = vec![(p_abs, c_abs), (p_tpb.clone(), c_tpb)];
-    let winner = HeliosArbiter::resolve_conflicts(proposals, margin);
-    assert!(winner.is_some());
-    let (winning_prop, winning_conf) = winner.unwrap();
-    assert_eq!(winning_prop.scanner_id, ScannerId::TrendPullback);
-    assert!((winning_conf - c_tpb).abs() < 1e-6);
+    // Kịch bản 2: Breakout áp đảo (0.85 vs 0.60, diff = 0.25 > 0.15) -> MomentumIgnition thắng
+    let p_breakout_strong = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.85,
+        scanner_id: ScannerId::MomentumIgnition,
+        suggested_sl: Some(98.0),
+        suggested_tp: None,
+    };
+    let p_fakeout_weak = Proposal {
+        signal_type: SignalType::Short,
+        raw_score: 0.60,
+        scanner_id: ScannerId::AbsorptionScout,
+        suggested_sl: Some(102.0),
+        suggested_tp: None,
+    };
+    let win_res = HeliosArbiter::resolve_conflicts(
+        vec![(p_breakout_strong, 0.85), (p_fakeout_weak, 0.60)],
+        margin,
+    );
+    assert!(win_res.is_some());
+    let (winner, conf) = win_res.unwrap();
+    assert_eq!(winner.scanner_id, ScannerId::MomentumIgnition);
+    assert_eq!(winner.signal_type, SignalType::Long);
+    assert!((conf - 0.85).abs() < 1e-6);
 }
 
 #[test]

@@ -81,9 +81,11 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
     sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]); // 0.10% > 0.04% micro floor
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 -> Trending regime
+    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
+    sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
 
     // Mock proposal với SL = 1970.0 (cách 30 giá = 1.5% giá ở 20x = 30% ROE > 15% ROE)
     let deep_sl_prop = Proposal {
@@ -154,9 +156,11 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 -> Trending regime
+    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
+    sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
 
     // Mock proposal với SL = 1850.0 (cách 150 giá = 7.5% giá ở 20x, vượt xa khoảng cách thanh lý an toàn ~4.42%)
     let kamikaze_sl_prop = Proposal {
@@ -224,9 +228,11 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
     sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]); // 0.10% > 0.04% micro floor
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 -> Trending regime
+    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
+    sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
 
     // Mock proposal với SL = 1990.0 (cách 10 giá = 0.5% giá ở 20x = 10% ROE <= 15% ROE)
     let safe_sl_prop = Proposal {
@@ -251,43 +257,118 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
 
 #[test]
 fn test_selective_routing_matrix_contract() {
-    // 1. Trending: Cho phép TrendPullback, MomentumIgnition, AbsorptionScout. Cấm 3 scanner còn lại.
+    // 1. Trending: Cho phép TrendPullback, MomentumIgnition. Cấm RangeOscillator, ClimaxReversal, AbsorptionScout.
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::Trending).0);
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::Trending).0);
-    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::Trending).0);
+    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::Trending).0);
     assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::Trending).0);
     assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::Trending).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AnomalyFade, MarketRegime::Trending).0);
 
-    // 2. RangeBound: Cho phép RangeOscillator, AbsorptionScout, ClimaxReversal, AnomalyFade. Cấm TrendPullback, MomentumIgnition.
+    // 2. RangeBound: Cho phép RangeOscillator, AbsorptionScout, ClimaxReversal, VÀ MomentumIgnition (Breakout vs Fakeout). Cấm TrendPullback.
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::RangeBound).0);
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::RangeBound).0);
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::RangeBound).0);
-    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AnomalyFade, MarketRegime::RangeBound).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::RangeBound).0);
     assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::RangeBound).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::RangeBound).0);
 
-    // 3. Breakout: Cho phép MomentumIgnition, AbsorptionScout. Cấm 4 scanner còn lại.
-    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::Breakout).0);
-    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::Breakout).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::Breakout).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::Breakout).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::Breakout).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AnomalyFade, MarketRegime::Breakout).0);
-
-    // 4. Các chế độ rủi ro an toàn: Cấm tuyệt đối toàn bộ
+    // 3. Các chế độ rủi ro an toàn: Cấm tuyệt đối toàn bộ 5 scanners
     for id in &[
         ScannerId::TrendPullback,
         ScannerId::MomentumIgnition,
         ScannerId::RangeOscillator,
         ScannerId::ClimaxReversal,
-        ScannerId::AnomalyFade,
         ScannerId::AbsorptionScout,
     ] {
         assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::VolatilityFlatline).0);
         assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::TurbulentChaos).0);
         assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::DataAnomaly).0);
     }
+}
+
+#[test]
+fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Clone)]
+    struct CountingScanner {
+        id: ScannerId,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl TacticalScanner for CountingScanner {
+        fn id(&self) -> ScannerId {
+            self.id
+        }
+        fn scan(&self, _tick: &TickContext, _sensors: &HeliosSensors, _matrix: &MarketMatrixV3, _config: &HeliosConfigV3) -> Option<Proposal> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Some(Proposal {
+                signal_type: SignalType::Long,
+                raw_score: 0.90,
+                scanner_id: self.id,
+                suggested_sl: Some(1990.0),
+                suggested_tp: None,
+            })
+        }
+        fn clone_box(&self) -> Box<dyn TacticalScanner> {
+            Box::new(self.clone())
+        }
+    }
+
+    let len = 20;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: Arc::new(vec![0i64; len]),
+        open: Arc::new(vec![2000.0; len]),
+        high: Arc::new(vec![2001.0; len]),
+        low: Arc::new(vec![1999.0; len]),
+        close: Arc::new(vec![2000.0; len]),
+        volume: Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let config = HeliosConfigV3::default();
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = Arc::new(vec![0.30; len]);
+    sensors.micro_natr = Arc::new(vec![0.10; len]);
+    sensors.atr_sl = Arc::new(vec![10.0; len]);
+    sensors.adx = Arc::new(vec![12.0; len]); // RangeBound
+    sensors.efficiency_ratio = Arc::new(vec![0.15; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = Arc::new(vec![0.20; len]);
+    matrix.squeeze_intensity = Arc::new(vec![0.50; len]);
+
+    let trend_calls = Arc::new(AtomicUsize::new(0));
+    let mom_calls = Arc::new(AtomicUsize::new(0));
+
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(CountingScanner {
+        id: ScannerId::TrendPullback,
+        calls: trend_calls.clone(),
+    }));
+    arbiter.add_scanner(Box::new(CountingScanner {
+        id: ScannerId::MomentumIgnition,
+        calls: mom_calls.clone(),
+    }));
+
+    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    assert_eq!(trend_calls.load(Ordering::SeqCst), 0, "TrendPullback bị cấm trong RangeBound KHÔNG ĐƯỢC gọi scan()!");
+    assert_eq!(mom_calls.load(Ordering::SeqCst), 1, "MomentumIgnition hợp lệ trong RangeBound phải được gọi scan() đúng 1 lần!");
+    assert!(decision.is_approved);
+    assert_eq!(decision.winning_scanner, Some(ScannerId::MomentumIgnition));
 }
 
 #[test]

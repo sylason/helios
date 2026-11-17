@@ -132,32 +132,37 @@ impl HeliosArbiter {
         let mut scanned_info = Vec::with_capacity(self.scanners.len());
         let mut approved_proposals: Vec<(Proposal, f64)> = Vec::new();
 
-        // 1. THU THẬP & CHẤM ĐIỂM TỰ TIN PHI TUYẾN O(1) CHO CÁC PROPOSALS
+        // 1. LỌC ELIGIBILITY TRƯỚC KHI QUÉT & CHẤM ĐIỂM TỰ TIN O(1) CHO CÁC PROPOSALS (TASK-FORENSIC-08)
         for scanner in &self.scanners {
             let id = scanner.id();
+
+            // 🛑 CHỐT CHẶN PHÂN LUỒNG CHẾ ĐỘ THỊ TRƯỜNG TRƯỚC KHI GỌI SCAN()
+            // Triệt tiêu 100% tính toán thừa cho các Playbook không hợp lệ trong chế độ nền hiện tại.
+            let (is_eligible, ineligibility_reason) = Self::is_scanner_eligible_for_regime(id, gate_eval.regime);
+            if !is_eligible {
+                scanned_info.push((
+                    id,
+                    None,
+                    0.0,
+                    false,
+                    Some(AuctionStatus::RegimeIneligible(gate_eval.regime)),
+                    ineligibility_reason.to_string(),
+                ));
+                continue;
+            }
+
             let opt_prop = scanner.scan(tick, sensors, matrix, config);
             let (conf, passed, rej_status, rej_reason) = if let Some(ref proposal) = opt_prop {
                 let min_act = Self::get_scanner_min_activation(id, config);
                 let confidence = Self::compute_calibrated_confidence(proposal.raw_score, min_act);
 
-                // 🛑 CHỐT CHẶN PHÂN LUỒNG CHẾ ĐỘ THỊ TRƯỜNG (SELECTIVE PLAYBOOK ROUTING)
-                let (is_eligible, ineligibility_reason) = Self::is_scanner_eligible_for_regime(id, gate_eval.regime);
-                if !is_eligible {
-                    (
-                        confidence,
-                        false,
-                        Some(AuctionStatus::RegimeIneligible(gate_eval.regime)),
-                        ineligibility_reason.to_string(),
-                    )
-                } else {
-                    let playbook_max_sl_roe = match id {
-                        ScannerId::TrendPullback => config.tactical_sniper.pullback.max_initial_sl_pct,
-                        ScannerId::MomentumIgnition => config.tactical_sniper.momentum.max_initial_sl_pct,
-                        ScannerId::RangeOscillator => config.tactical_sniper.range.max_initial_sl_pct,
-                        ScannerId::ClimaxReversal => config.tactical_sniper.reversal.max_initial_sl_pct,
-                        ScannerId::AnomalyFade => config.tactical_sniper.anomaly.max_initial_sl_pct,
-                        ScannerId::AbsorptionScout => config.tactical_sniper.absorption.max_initial_sl_pct,
-                    };
+                let playbook_max_sl_roe = match id {
+                    ScannerId::TrendPullback => config.tactical_sniper.pullback.max_initial_sl_pct,
+                    ScannerId::MomentumIgnition => config.tactical_sniper.momentum.max_initial_sl_pct,
+                    ScannerId::RangeOscillator => config.tactical_sniper.range.max_initial_sl_pct,
+                    ScannerId::ClimaxReversal => config.tactical_sniper.reversal.max_initial_sl_pct,
+                    ScannerId::AbsorptionScout => config.tactical_sniper.absorption.max_initial_sl_pct,
+                };
 
                     // 🛑 CHỐT CHẶN VETO RỦI RO CẤU TRÚC & THANH LÝ SÀN (SNIPER & LIQUIDATION GUARD)
                     let risk_base = &config.risk_management.risk_base;
@@ -276,7 +281,6 @@ impl HeliosArbiter {
                             }
                         }
                     }
-                }
             } else {
                 (
                     0.0,

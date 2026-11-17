@@ -256,9 +256,8 @@ impl DecisionCardFormatter {
 
         let regime_str = decision.gate_eval.regime.as_str();
         let eligible_str = match decision.gate_eval.regime {
-            crate::gatekeeper::MarketRegime::Trending => "[TrendPB, MomIGN, AbsScout]",
-            crate::gatekeeper::MarketRegime::RangeBound => "[RangeOsc, ClimaxRev, AbsScout, AnomalyFade]",
-            crate::gatekeeper::MarketRegime::Breakout => "[MomIGN, AbsScout]",
+            crate::gatekeeper::MarketRegime::Trending => "[TrendPB, MomIGN]",
+            crate::gatekeeper::MarketRegime::RangeBound => "[RangeOsc, ClimaxRev, AbsScout, MomIGN]",
             _ => "[] (All Blocked)",
         };
         let regime_info = format!("Macro Regime: {:<17} | Eligible: {:<40}", regime_str, eligible_str);

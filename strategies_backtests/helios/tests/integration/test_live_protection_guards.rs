@@ -130,7 +130,7 @@ fn test_veto_card_formatting_and_suppression_logic() {
     assert!(card.contains("ORDER DEFENSE VETO"));
     assert!(card.contains("TIER 1.5 (STRUCTURAL ELIGIBILITY ROUTING)"));
     assert!(card.contains("Macro Regime: RANGE_BOUND"));
-    assert!(card.contains("Eligible: [RangeOsc, ClimaxRev, AbsScout, AnomalyFade]"));
+    assert!(card.contains("Eligible: [RangeOsc, ClimaxRev, AbsScout, MomIGN]"));
     assert!(card.contains("TREND_PB"));
     assert!(card.contains("[REGIME-VETO]"));
 

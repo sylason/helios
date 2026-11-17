@@ -278,9 +278,8 @@ impl DefenseLedger {
             };
 
             let eligible_str = match gate_eval.regime {
-                MarketRegime::Trending => "[TrendPB, MomIGN, AbsScout]",
-                MarketRegime::RangeBound => "[RangeOsc, ClimaxRev, AbsScout, AnomalyFade]",
-                MarketRegime::Breakout => "[MomIGN, AbsScout]",
+                MarketRegime::Trending => "[TrendPB, MomIGN]",
+                MarketRegime::RangeBound => "[RangeOsc, ClimaxRev, AbsScout, MomIGN]",
                 MarketRegime::VolatilityFlatline | MarketRegime::TurbulentChaos | MarketRegime::DataAnomaly => "[] (All Blocked)",
             };
 
@@ -518,7 +517,7 @@ mod tests {
         assert!(msg.contains("Regime: TRENDING"));
         assert!(msg.contains("Dir_Force: +0.18"));
         assert!(msg.contains("Gate: PASS"));
-        assert!(msg.contains("Eligible: [TrendPB, MomIGN, AbsScout]"));
+        assert!(msg.contains("Eligible: [TrendPB, MomIGN]"));
     }
 
     #[test]

@@ -15,14 +15,13 @@ pub enum SignalType {
 }
 
 /// [TYPE-SAFE SCANNER ID]
-/// Định danh duy nhất cho từng Tactical Scanner theo chuẩn Idiomatic Rust.
+/// Định danh duy nhất cho từng Tactical Scanner theo chuẩn Idiomatic Rust (5 Playbooks chủ lực).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ScannerId {
     TrendPullback,      // TREND_PB
     MomentumIgnition,   // MOMENTUM_IGN
     RangeOscillator,    // RANGE_OSC
     ClimaxReversal,     // REVERSAL
-    AnomalyFade,        // ANOMALY
     AbsorptionScout,    // ABSORPTION
 }
 
@@ -33,7 +32,6 @@ impl ScannerId {
             ScannerId::MomentumIgnition => "MOMENTUM_IGN",
             ScannerId::RangeOscillator => "RANGE_OSC",
             ScannerId::ClimaxReversal => "REVERSAL",
-            ScannerId::AnomalyFade => "ANOMALY",
             ScannerId::AbsorptionScout => "ABSORPTION",
         }
     }
@@ -67,16 +65,15 @@ impl GateVetoReason {
 }
 
 /// [MACRO MARKET REGIME]
-/// 6 trạng thái vật lý khép kín của thị trường theo chuẩn phân tích định lượng trực giao.
+/// 5 trạng thái vật lý khép kín của thị trường (3 Unsafe Veto + 2 Pha Nền Tradable).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MarketRegime {
     #[default]
     VolatilityFlatline, // 🛑 Tử địa thanh khoản (NATR vi mô/vĩ mô < Sàn chi phí)
     TurbulentChaos,     // 🌪️ Bão biến động hỗn loạn (Chaos Index >= 0.70 hoặc dính Hysteresis)
     DataAnomaly,        // ⚠️ Dữ liệu bất thường hoặc chứa NaN/Inf
-    Trending,           // 📈 Xu hướng bền vững có trớn (KER >= 0.35 hoặc ADX >= 25, không nén)
-    RangeBound,         // 📦 Vùng dao động đi ngang / nén tích lũy (Squeeze >= 0.65 hoặc KER thấp & ADX < 20)
-    Breakout,           // 🚀 Bứt phá nến đầu từ dải nén (Squeeze <= 0.35 và ADX >= 20, nhưng chưa đủ trớn Trend)
+    Trending,           // 📈 Xu hướng bền vững có trớn (đồng thuận kép ER >= 0.35 và ADX >= 25.0)
+    RangeBound,         // 📦 Vùng dao động đi ngang / nén tích lũy / mép chuyển tiếp (Breakout vs Fakeout)
 }
 
 impl MarketRegime {
@@ -87,7 +84,6 @@ impl MarketRegime {
             MarketRegime::DataAnomaly => "DATA_ANOMALY",
             MarketRegime::Trending => "TRENDING",
             MarketRegime::RangeBound => "RANGE_BOUND",
-            MarketRegime::Breakout => "BREAKOUT",
         }
     }
 }
