@@ -273,7 +273,6 @@ fn test_structural_sl_per_playbook_integrity() {
     config.tactical_sniper.pullback.min_activation_score = 0.1;
     config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.5;
 
-    config.tactical_sniper.momentum.rsi_threshold = 60.0;
     config.tactical_sniper.momentum.vol_z_threshold = 0.5;
     config.tactical_sniper.momentum.min_activation_score = 0.1;
     config.tactical_sniper.momentum.struct_sl_buffer_atr = 0.3;
@@ -329,7 +328,6 @@ fn test_structural_sl_per_playbook_integrity() {
     assert!(pb_sl < 2000.0, "Long SL {} phải < Close 2000.0", pb_sl);
 
     // 2. Kiểm tra MomentumIgnitionScanner
-    sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
     sensors.closes = std::sync::Arc::new(vec![2025.0; len]); // Phá vỡ BB Upper (2020.0)
     let mut matrix_mom = MarketMatrixV3::from_sensors(&config, &sensors);
     matrix_mom.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]); // Đạt điều kiện Prior Squeeze

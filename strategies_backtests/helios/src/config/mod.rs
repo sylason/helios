@@ -63,7 +63,6 @@ mod tests {
         assert!(config.indicators.adx.period > 0);
         assert!(config.indicators.rsi_trend.period > 0);
         assert!(config.indicators.rsi_reversal.period > 0);
-        assert!(config.indicators.rsi_momentum.period > 0);
         assert!(config.indicators.bbands.period > 0);
         assert!(config.indicators.keltner.period > 0);
         assert!(config.indicators.macd.fast > 0);

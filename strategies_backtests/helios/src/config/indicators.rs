@@ -16,8 +16,6 @@ pub struct IndicatorsConfig {
     pub rsi_trend: RsiParams,
     #[dna(nest)]
     pub rsi_reversal: RsiParams,
-    #[dna(nest)]
-    pub rsi_momentum: RsiParams,
     // [V3.3 TINH GIẢN DNA] Tắt gen cảm biến RSI riêng của Anomaly (giảm 2 gen)
     // #[dna(nest)]
     pub rsi_anomaly: RsiParams,

@@ -60,7 +60,6 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.rsi_threshold = 60.0;
         config.tactical_sniper.momentum.vol_z_threshold = 1.0;
         config.tactical_sniper.momentum.min_clv = 0.20;
 
@@ -70,7 +69,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -156,7 +154,6 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.rsi_threshold = 60.0;
         config.tactical_sniper.momentum.vol_z_threshold = 1.0;
         config.tactical_sniper.momentum.max_adverse_force = 0.02;
 
@@ -166,7 +163,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![10.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![35.0; len]); // Ngược trend mạnh
@@ -211,7 +207,6 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.rsi_threshold = 60.0;
         config.tactical_sniper.momentum.vol_z_threshold = 1.0;
         config.tactical_sniper.momentum.min_activation_score = 0.20;
         config.tactical_sniper.momentum.struct_sl_buffer_atr = 0.50;
@@ -222,7 +217,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![72.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]); // Thuận trend
@@ -241,78 +235,6 @@ mod tests {
         assert!(sl < 2014.0, "SL {} phải dưới Low 2014.0", sl);
     }
 
-    #[test]
-    fn test_momentum_rsi_sub_50_blocks_long() {
-        let len = 50;
-        let i = 49;
-
-        // Nến bứt phá nhẹ qua BB Upper: Close=2021 > bb_upper 2020.0, Low=2018, High=2022, Open=2019
-        // CLV = (2*2021 - 2022 - 2018) / 4 = 2/4 = 0.50 >= 0.20
-        // Breakout dist = 1.0, Target breakout = 10 * 0.25 = 2.5 => f_break = 1.0 / 2.5 = 0.40
-        let mut closes = vec![2018.0; len];
-        closes[i] = 2021.0; // Nến i bứt phá 2021 > 2020, nến i-1 tích lũy 2018 <= 2020 (Rising Edge)
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2019.0; len]),
-            high: std::sync::Arc::new(vec![2022.0; len]),
-            low: std::sync::Arc::new(vec![2018.0; len]),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        // Cố tình truyền cấu hình cũ dị rsi_threshold = 25.0 để kiểm tra chốt chặn clamp(50.0, 90.0)
-        config.tactical_sniper.momentum.rsi_threshold = 25.0;
-        config.tactical_sniper.momentum.vol_z_threshold = 1.5;
-        config.tactical_sniper.momentum.w_breakout = 0.35;
-        config.tactical_sniper.momentum.w_volume = 0.35;
-        // Điểm BOP + Vol + RSI vượt ngưỡng kích hoạt 0.50
-        config.tactical_sniper.momentum.min_activation_score = 0.50;
-        config.tactical_sniper.momentum.min_ignition_range_atr = 0.30;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
-        sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]); // Đạt điều kiện Prior Squeeze (0.70 >= 0.40)
-
-        // 1. Kịch bản RSI = 45.0 (< 50.0, xu hướng yếu/giảm):
-        // Nếu không có clamp >= 50.0, rsi_threshold=25.0 sẽ cho rsi_excess = 45 - 25 = 20, f_rsi = tanh(20/15) = 0.87,
-        // khiến raw_score = 0.406 + 0.30 * 0.87 = 0.667 > 0.50 (kích hoạt bùng nổ sai lầm trong bear market)!
-        // Nhờ clamp(50.0, 90.0), rsi_thresh = 50.0 => rsi_excess = 0 => f_rsi = 0 => raw_score = 0.406 < 0.50 => CHẶN ĐỨNG!
-        sensors.rsi_momentum = std::sync::Arc::new(vec![45.0; len]);
-        let prop_sub_50 = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop_sub_50.is_none(), "Khi RSI < 50.0, điểm RSI Long phải triệt tiêu về 0, không được kích hoạt bùng nổ Long!");
-
-        // 2. Kịch bản RSI = 70.0 (xung lực bùng nổ thực sự):
-        // rsi_thresh = 50.0 => rsi_excess = 70 - 50 = 20 => f_rsi = 0.87 => raw_score = 0.667 > 0.50 => DUYỆT!
-        sensors.rsi_momentum = std::sync::Arc::new(vec![70.0; len]);
-        let prop_strong = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop_strong.is_some(), "Khi RSI = 70.0 vượt ngưỡng xung lực, scanner phải kích hoạt bùng nổ Long hợp lệ!");
-    }
 
     #[test]
     fn test_mtf_phase_coherence_blocks_counter_trend_micro_noise() {
@@ -349,7 +271,6 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.rsi_threshold = 60.0;
         config.tactical_sniper.momentum.vol_z_threshold = 1.0;
         config.tactical_sniper.momentum.min_activation_score = 0.20;
         config.tactical_sniper.momentum.max_adverse_force = 0.02; // Ngưỡng dung sai vi sai 0.02 (0.4% ATR)
@@ -360,7 +281,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
@@ -410,7 +330,6 @@ mod tests {
             actions: &mut actions_short,
             position: Position::default(),
         };
-        sensors.rsi_momentum = std::sync::Arc::new(vec![25.0; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.10; len]);
         let prop_short_veto = MomentumIgnitionScanner.scan(&tick_short, &sensors, &matrix, &config);
         assert!(prop_short_veto.is_none(), "Bùng nổ Short khi macro KAMA dốc dương mạnh (+0.10 > 0.02) PHẢI bị VETO!");
@@ -452,7 +371,6 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.rsi_threshold = 60.0;
         config.tactical_sniper.momentum.vol_z_threshold = 1.0;
         config.tactical_sniper.momentum.min_activation_score = 0.20;
 
@@ -462,7 +380,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -541,7 +458,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -600,7 +516,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 => trần 25.0
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -646,7 +561,6 @@ mod tests {
 
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.momentum.w_breakout = 0.50;
-        config.tactical_sniper.momentum.w_volume = 0.25;
 
         let mut sensors = HeliosSensors::default();
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -654,7 +568,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -696,61 +609,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_momentum_dynamic_rsi_calibration() {
-        let len = 50;
-        let mut closes = vec![2018.0; len];
-        closes[49] = 2025.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2015.0; len]),
-            high: std::sync::Arc::new(vec![2026.0; len]),
-            low: std::sync::Arc::new(vec![2014.0; len]),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
-            i: 49,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        // Kịch bản ngưỡng RSI cực biên 89.0
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.rsi_threshold = 89.0;
-        config.tactical_sniper.momentum.min_activation_score = 0.10;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
-        sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![95.0; len]);
-        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.01; len]);
-
-        let prop = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "Threshold RSI cao vẫn phải tính toán trơn mượt không panic chia cho 0!");
-        let score = prop.unwrap().raw_score;
-        assert!(score >= 0.0 && score <= 1.0, "Score ({:.3}) phải trong [0.0, 1.0]", score);
-    }
 
     
     // ============================================================================
@@ -801,7 +659,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 => trần 15.0
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -857,7 +714,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -914,7 +770,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]); // Dải vi mô bb_mom vừa bị bứt phá
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -966,7 +821,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -979,118 +833,7 @@ mod tests {
         assert!(prop.is_none(), "Nến vi mô dao động bên trong dải bb_mom_upper (1995 < 2000) PHẢI bị bỏ qua!");
     }
 
-    #[test]
-    fn test_momentum_ignition_rejects_breakout_directly_into_macro_resistance_low_rr() {
-        let len = 50;
-        let mut closes = vec![1998.0; len];
-        closes[49] = 2005.0; // Bứt phá dải vi mô bb_mom_upper (2000.0)
 
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![1999.0; len]),
-            high: std::sync::Arc::new(vec![2006.0; len]),
-            low: std::sync::Arc::new(vec![1997.0; len]),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
-            i: 49,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.max_breakout_extension_atr = 1.50;
-        config.tactical_sniper.momentum.squeeze_threshold = 0.40;
-        config.tactical_sniper.momentum.min_mtf_headroom_rr = 1.00;
-
-        let mut sensors = HeliosSensors::default();
-        // Cản vĩ mô ở ngay sát đầu: bb_upper = 2010.0 (Reward = 2010.0 - 2005.0 = 5.0)
-        // Trong khi low = 1997.0, atr = 10.0, buffer = 5.0 -> raw_sl = 1992.0 -> Risk = 2005.0 - 1992.0 = 13.0
-        // Tỷ lệ R:R = 5.0 / 13.0 = 0.3846 < min_rr (1.00) -> PHẢI VETO!
-        sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
-        sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
-        sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.01; len]);
-
-        let prop = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "Nến bứt phá đâm đầu vào cản vĩ mô với tỷ lệ R:R = 0.38 < 1.0 PHẢI bị VETO (TODO-AUDIT-NEW-171)!");
-    }
-
-    #[test]
-    fn test_momentum_ignition_allows_breakout_with_wide_headroom_high_rr() {
-        let len = 50;
-        let mut closes = vec![1998.0; len];
-        closes[49] = 2005.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![1999.0; len]),
-            high: std::sync::Arc::new(vec![2006.0; len]),
-            low: std::sync::Arc::new(vec![1997.0; len]),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
-            i: 49,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.max_breakout_extension_atr = 1.50;
-        config.tactical_sniper.momentum.squeeze_threshold = 0.40;
-        config.tactical_sniper.momentum.min_mtf_headroom_rr = 1.00;
-
-        let mut sensors = HeliosSensors::default();
-        // Cản vĩ mô ở xa: bb_upper = 2030.0 (Reward = 2030.0 - 2005.0 = 25.0)
-        // Risk = 13.0 -> R:R = 25.0 / 13.0 = 1.923 >= 1.00 -> Chấp thuận!
-        sensors.bb_upper = std::sync::Arc::new(vec![2030.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
-        sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
-        sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.01; len]);
-
-        let prop = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "Nến bứt phá có khoảng trống cản vĩ mô R:R = 1.92 >= 1.0 PHẢI được chấp thuận!");
-    }
 
     #[test]
     fn test_momentum_ignition_allows_breakout_above_macro_resistance() {
@@ -1126,7 +869,6 @@ mod tests {
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.momentum.max_breakout_extension_atr = 2.50; // Cho phép vọt xà tới 2.5 ATR
         config.tactical_sniper.momentum.squeeze_threshold = 0.40;
-        config.tactical_sniper.momentum.min_mtf_headroom_rr = 1.00;
 
         let mut sensors = HeliosSensors::default();
         // Cản vĩ mô ở 2020.0, giá ở 2022.0 >= bb_upper -> Blue Sky / S-R Flip
@@ -1135,7 +877,6 @@ mod tests {
         sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1192,7 +933,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // Ngưỡng range tối thiểu: 0.60 * 10.0 = 6.0
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]); // Volume cao
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1248,7 +988,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![-0.5; len]); // Volume dưới trung bình (raw_vol_z <= 0.0)
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1304,7 +1043,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]); // Volume cao vượt trội
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1359,7 +1097,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2050.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1950.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.rsi_momentum = std::sync::Arc::new(vec![75.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![30.0; len]); // Force = -0.10
@@ -1370,5 +1107,214 @@ mod tests {
         let prop = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "Momentum Long sau hồi nhẹ (DI force = -0.10 >= -0.15) PHẢI được duyệt!");
         assert_eq!(prop.unwrap().signal_type, SignalType::Long);
+    }
+
+    // ========================================================================
+    // 🚀 CHẶNG 2A UNIT TESTS (PURE ORDERFLOW + SOFT PENALTY + FOREX + 1M RESCUE)
+    // ========================================================================
+
+    #[test]
+    fn test_orderflow_imbalance_sensor_purity_and_nan_isolation() {
+        use helios::sensors::{compute_orderflow_imbalance_point, HeliosSensors};
+
+        // 1. Mua chủ động chiếm 75% (750 / 1000) -> Imbalance = +0.50
+        let pos = compute_orderflow_imbalance_point(1000.0, Some(750.0));
+        assert!((pos - 0.50).abs() < 1e-12);
+
+        // 2. Bán chủ động 100% (TakerBuy = Some(0.0) / 1000) -> Imbalance = -1.0 (phân biệt rạch ròi với NaN)
+        let all_sell = compute_orderflow_imbalance_point(1000.0, Some(0.0));
+        assert!((all_sell - (-1.0)).abs() < 1e-12);
+
+        // 3. Thiếu TakerBuyVolume (Forex) / NaN / Volume = 0 -> PHẢI trả về NaN (không trộn CLV)
+        assert!(compute_orderflow_imbalance_point(1000.0, None).is_nan());
+        assert!(compute_orderflow_imbalance_point(1000.0, Some(f64::NAN)).is_nan());
+        assert!(compute_orderflow_imbalance_point(0.0, Some(0.0)).is_nan());
+
+        // 4. Kiểm chứng fast-path O(1): khi init() đã chạy trên Forex (orderflow_initialized = true, vec rỗng),
+        // orderflow_imbalance_or PHẢI trả về NaN dù RawDataCache bên dưới thế nào.
+        let mut forex_sensors = HeliosSensors::default();
+        forex_sensors.orderflow_initialized = true;
+        let raw_cache = RawDataCache {
+            datetime: std::sync::Arc::new(vec![0i64; 2]),
+            open: std::sync::Arc::new(vec![100.0; 2]),
+            high: std::sync::Arc::new(vec![105.0; 2]),
+            low: std::sync::Arc::new(vec![99.0; 2]),
+            close: std::sync::Arc::new(vec![104.0; 2]),
+            volume: std::sync::Arc::new(vec![500.0; 2]),
+            custom_columns: HashMap::new(),
+        };
+        let dv = DataView::new(raw_cache);
+        let im = IndicatorManager::new();
+        let mut acts = SmallVec::new();
+        let trs = Vec::new();
+        let tick = ferro_trade::strategy::TickContext {
+            i: 1, equity: 1000.0, data_view: &dv, indicator_manager: &im,
+            trades: &trs, last_closed_trade: None, actions: &mut acts, position: Position::default(),
+        };
+        assert!(forex_sensors.orderflow_imbalance_or(1, &tick).is_nan());
+    }
+
+    #[test]
+    fn test_momentum_orderflow_boost_vs_bull_trap_soft_penalty() {
+        let len = 50;
+        let i = 49;
+        let mut closes = vec![1998.0; len];
+        closes[i] = 2008.0;
+
+        let build_tick = |tbv: f64| -> (DataView, IndicatorManager, Vec<Trade>) {
+            let mut custom = HashMap::new();
+            custom.insert("TakerBuyVolume".to_string(), std::sync::Arc::new(vec![tbv; len]));
+            let raw_cache = RawDataCache {
+                datetime: std::sync::Arc::new(vec![0i64; len]),
+                open: std::sync::Arc::new(vec![2000.0; len]),
+                high: std::sync::Arc::new(vec![2009.0; len]),
+                low: std::sync::Arc::new(vec![1999.0; len]),
+                close: std::sync::Arc::new(closes.clone()),
+                volume: std::sync::Arc::new(vec![1000.0; len]),
+                custom_columns: custom,
+            };
+            (DataView::new(raw_cache), IndicatorManager::new(), Vec::new())
+        };
+
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.momentum.w_breakout = 0.50;
+        config.tactical_sniper.momentum.vol_z_threshold = 2.0;
+        config.tactical_sniper.momentum.min_activation_score = 0.25;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
+        sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
+        sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]); // Cố tình kẹp sát bb_upper để kiểm chứng không bị bẫy R:R cũ chặn
+        sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
+
+        // 1. Breakout thật (TakerBuy = 85% -> flow_dir = +0.70): điểm cao vượt trội
+        let (dv_real, im1, tr1) = build_tick(850.0);
+        let mut act1 = SmallVec::new();
+        let tick_real = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &dv_real, indicator_manager: &im1,
+            trades: &tr1, last_closed_trade: None, actions: &mut act1, position: Position::default(),
+        };
+        let p_real = MomentumIgnitionScanner.scan(&tick_real, &sensors, &matrix, &config)
+            .expect("Breakout thật với 85% TakerBuy và bb_macro sát đầu vẫn PHẢI kích hoạt!");
+
+        // 2. Nhiễu nhẹ 1m (TakerBuy = 48% -> flow_dir = -0.04): Soft penalty ~0.92x, KHÔNG bị giết oan bởi vách 50%
+        let (dv_noise, im2, tr2) = build_tick(480.0);
+        let mut act2 = SmallVec::new();
+        let tick_noise = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &dv_noise, indicator_manager: &im2,
+            trades: &tr2, last_closed_trade: None, actions: &mut act2, position: Position::default(),
+        };
+        let p_noise = MomentumIgnitionScanner.scan(&tick_noise, &sensors, &matrix, &config)
+            .expect("Nhiễu nhẹ 48% TakerBuy không được chết ở vách 50%!");
+        assert!(p_real.raw_score > p_noise.raw_score);
+
+        // 3. Bull Trap xả ngầm (TakerBuy = 20% -> 80% Taker Sell, penalty = 0.4^2 = 0.16): bị đè bẹp dưới min_activation_score (0.25)
+        let (dv_trap, im3, tr3) = build_tick(200.0);
+        let mut act3 = SmallVec::new();
+        let tick_trap = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &dv_trap, indicator_manager: &im3,
+            trades: &tr3, last_closed_trade: None, actions: &mut act3, position: Position::default(),
+        };
+        let p_trap = MomentumIgnitionScanner.scan(&tick_trap, &sensors, &matrix, &config);
+        assert!(p_trap.is_none(), "Bull Trap với 80% phe Taker Sell PHẢI bị Soft Penalty hạ gục dưới ngưỡng 0.25!");
+    }
+
+    #[test]
+    fn test_momentum_forex_nan_taker_fallback_works_seamlessly() {
+        let len = 50;
+        let i = 49;
+        let mut closes = vec![1998.0; len];
+        closes[i] = 2008.0;
+
+        let raw_cache = RawDataCache {
+            datetime: std::sync::Arc::new(vec![0i64; len]),
+            open: std::sync::Arc::new(vec![2000.0; len]),
+            high: std::sync::Arc::new(vec![2009.0; len]),
+            low: std::sync::Arc::new(vec![1999.0; len]),
+            close: std::sync::Arc::new(closes),
+            volume: std::sync::Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(), // Forex không có cột TakerBuyVolume
+        };
+        let dv = DataView::new(raw_cache);
+        let im = IndicatorManager::new();
+        let mut acts = SmallVec::new();
+        let trs = Vec::new();
+        let tick = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &dv, indicator_manager: &im,
+            trades: &trs, last_closed_trade: None, actions: &mut acts, position: Position::default(),
+        };
+
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.momentum.w_breakout = 0.50;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.orderflow_initialized = true; // Đánh dấu đã init như vận hành Forex thực tế
+        sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
+        sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
+
+        let prop = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config)
+            .expect("Trên Forex thiếu TakerBuyVolume (NaN), MomentumIgnition PHẢI hoạt động thuần OHLCV!");
+        assert!(prop.raw_score.is_finite() && prop.raw_score > 0.60);
+    }
+
+    #[test]
+    fn test_momentum_micro_vol_sma_rescues_lagging_mtf_vol_z_score() {
+        let len = 50;
+        let i = 49;
+        let mut closes = vec![1998.0; len];
+        closes[i] = 2008.0;
+
+        let raw_cache = RawDataCache {
+            datetime: std::sync::Arc::new(vec![0i64; len]),
+            open: std::sync::Arc::new(vec![2000.0; len]),
+            high: std::sync::Arc::new(vec![2009.0; len]),
+            low: std::sync::Arc::new(vec![1999.0; len]),
+            close: std::sync::Arc::new(closes),
+            volume: std::sync::Arc::new(vec![1500.0; len]),
+            custom_columns: HashMap::new(),
+        };
+        let dv = DataView::new(raw_cache);
+        let im = IndicatorManager::new();
+        let mut acts = SmallVec::new();
+        let trs = Vec::new();
+        let tick = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &dv, indicator_manager: &im,
+            trades: &trs, last_closed_trade: None, actions: &mut acts, position: Position::default(),
+        };
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_mom_upper = std::sync::Arc::new(vec![2000.0; len]);
+        sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = std::sync::Arc::new(vec![-0.2; len]); // Giả lập vol_z 5m chưa kịp đóng nến
+        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);    // Nhưng vol 1m thực tế (1500) đã vượt vol_sma (1000)!
+        sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
+
+        let prop_rescued = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(prop_rescued.is_some(), "Volume 1m > vol_sma phải cứu được Rising Edge khi vol_z_score MTF bị trễ!");
+
+        // Khi volume 1m CŨNG yếu (<= vol_sma = 2000) -> VETO thanh khoản cạn kiệt
+        sensors.vol_sma = std::sync::Arc::new(vec![2000.0; len]);
+        let prop_dead = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(prop_dead.is_none(), "Khi cả vol_z <= 0 lẫn vol_1m <= vol_sma, PHẢI VETO thanh khoản cạn!");
     }
 }

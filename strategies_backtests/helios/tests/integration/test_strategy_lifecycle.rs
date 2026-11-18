@@ -156,6 +156,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_mom_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.max_adverse_force"));
     let has_mom_w_break = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_breakout"));
     let has_mom_w_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_volume"));
+    let has_rsi_mom = defs.iter().any(|(name, _)| name.contains("indicators.rsi_momentum"));
     let has_rev_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_reversal_clv"));
     let has_rev_mfi = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.mfi_reversal_thresh"));
     let has_rev_w_z = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.w_z_score"));
@@ -192,7 +193,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_mom_clv, "defs phải chứa tactical_sniper.momentum.min_clv!");
     assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
-    assert!(has_mom_w_vol, "defs phải chứa tactical_sniper.momentum.w_volume!");
+    assert!(!has_mom_w_vol, "defs KHÔNG được chứa tactical_sniper.momentum.w_volume sau Chặng 2A!");
+    assert!(!has_rsi_mom, "defs KHÔNG được chứa indicators.rsi_momentum sau Chặng 2A!");
     assert!(has_rev_clv, "defs phải chứa tactical_sniper.reversal.min_reversal_clv!");
     assert!(has_rev_mfi, "defs phải chứa tactical_sniper.reversal.mfi_reversal_thresh!");
     assert!(has_rev_w_z, "defs phải chứa tactical_sniper.reversal.w_z_score!");
@@ -249,7 +251,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
     }
 
-    assert_eq!(width, 137, "DNA_WIDTH phải là 137 chiều sau khi gỡ gen dư matrix.kama_slope_scale_atr (TASK-FORENSIC-05)!");
+    assert_eq!(width, 132, "DNA_WIDTH phải là 132 chiều sau Chặng 2A (gỡ 5 gen thừa rsi_momentum, rsi_threshold, w_volume, min_mtf_headroom_rr)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -292,36 +294,34 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let (_, mom_ext_attr) = mom_ext_def.unwrap();
     match mom_ext_attr {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 1.00).abs() < 1e-12, "max_breakout_extension_atr min phải là 1.00");
+            assert!((min - 0.50).abs() < 1e-12, "max_breakout_extension_atr min phải là 0.50");
             assert!((max - 3.50).abs() < 1e-12, "max_breakout_extension_atr max phải là 3.50");
-            assert_eq!(*step, Some(0.10), "max_breakout_extension_atr step phải là Some(0.10)");
+            assert_eq!(*step, Some(0.15), "max_breakout_extension_atr step phải là Some(0.15)");
         }
         _ => panic!("max_breakout_extension_atr phải là ParamDefinition::Range"),
     }
 
-    let mom_rr_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.min_mtf_headroom_rr"));
-    assert!(mom_rr_def.is_some(), "defs phải chứa tactical_sniper.momentum.min_mtf_headroom_rr!");
-    let (_, mom_rr_attr) = mom_rr_def.unwrap();
-    match mom_rr_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.50).abs() < 1e-12, "min_mtf_headroom_rr min phải là 0.50");
-            assert!((max - 2.00).abs() < 1e-12, "min_mtf_headroom_rr max phải là 2.00");
-            assert_eq!(*step, Some(0.10), "min_mtf_headroom_rr step phải là Some(0.10)");
-        }
-        _ => panic!("min_mtf_headroom_rr phải là ParamDefinition::Range"),
-    }
+    assert!(
+        defs.iter().all(|(name, _)| !name.contains("tactical_sniper.momentum.min_mtf_headroom_rr")),
+        "defs KHÔNG được chứa tactical_sniper.momentum.min_mtf_headroom_rr sau Chặng 2A!"
+    );
 
     let mom_range_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.min_ignition_range_atr"));
     assert!(mom_range_def.is_some(), "defs phải chứa tactical_sniper.momentum.min_ignition_range_atr!");
     let (_, mom_range_attr) = mom_range_def.unwrap();
     match mom_range_attr {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.30).abs() < 1e-12, "min_ignition_range_atr min phải là 0.30");
-            assert!((max - 1.20).abs() < 1e-12, "min_ignition_range_atr max phải là 1.20");
-            assert_eq!(*step, Some(0.05), "min_ignition_range_atr step phải là Some(0.05)");
+            assert!((min - 0.20).abs() < 1e-12, "min_ignition_range_atr min phải là 0.20");
+            assert!((max - 1.50).abs() < 1e-12, "min_ignition_range_atr max phải là 1.50");
+            assert_eq!(*step, Some(0.10), "min_ignition_range_atr step phải là Some(0.10)");
         }
         _ => panic!("min_ignition_range_atr phải là ParamDefinition::Range"),
     }
+
+    assert!(
+        defs.iter().all(|(name, _)| !name.contains("tactical_sniper.momentum.rsi_threshold")),
+        "defs KHÔNG được chứa tactical_sniper.momentum.rsi_threshold sau Chặng 2A!"
+    );
 
     let abs_mfi_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.absorption.mfi_absorption_thresh"));
     assert!(abs_mfi_def.is_some(), "defs phải chứa tactical_sniper.absorption.mfi_absorption_thresh!");
@@ -344,17 +344,22 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let count_struct_sl = defs.iter().filter(|(name, _)| name.contains("struct_sl_buffer_atr")).count();
     assert_eq!(count_struct_sl, 4, "defs phải chứa chính xác 4 gene struct_sl_buffer_atr cho 4 Scanners (pullback, momentum, range, absorption)!");
 
-    let rsi_mom_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.rsi_threshold"));
-    assert!(rsi_mom_def.is_some(), "defs phải chứa tactical_sniper.momentum.rsi_threshold!");
-    let (_, rsi_attr) = rsi_mom_def.unwrap();
-    match rsi_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert_eq!(*min, 52.0, "rsi_threshold min phải là 52.0!");
-            assert_eq!(*max, 88.0, "rsi_threshold max phải là 88.0!");
-            assert_eq!(*step, Some(1.0), "rsi_threshold step phải là Some(1.0)!");
+    let check_range = |key: &str, exp_min: f64, exp_max: f64, exp_step: f64| {
+        let (_, attr) = defs.iter().find(|(n, _)| n == key).unwrap_or_else(|| panic!("Thiếu gen {}", key));
+        match attr {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((min - exp_min).abs() < 1e-12, "{} min mismatch", key);
+                assert!((max - exp_max).abs() < 1e-12, "{} max mismatch", key);
+                assert_eq!(*step, Some(exp_step), "{} step mismatch", key);
+            }
+            _ => panic!("{} phải là ParamDefinition::Range", key),
         }
-        _ => panic!("rsi_threshold phải là ParamDefinition::Range"),
-    }
+    };
+    check_range("tactical_sniper.momentum.vol_z_threshold", 0.50, 3.50, 0.15);
+    check_range("tactical_sniper.momentum.struct_sl_buffer_atr", 0.10, 2.50, 0.15);
+    check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, 0.05);
+    check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, 0.025);
+    check_range("tactical_sniper.momentum.w_breakout", 0.10, 0.90, 0.05);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];

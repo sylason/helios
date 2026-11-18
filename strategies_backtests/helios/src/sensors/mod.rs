@@ -24,7 +24,7 @@ impl SensorManager {
             ind.adx.period == 0 || ind.bbands.period == 0 || ind.bbands_momentum.period == 0 || ind.atr.period == 0 ||
             ind.vol_ma.period == 0 || ind.vwma.period == 0 ||
             ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0 ||
-            ind.rsi_trend.period == 0 || ind.rsi_reversal.period == 0 || ind.rsi_momentum.period == 0 ||
+            ind.rsi_trend.period == 0 || ind.rsi_reversal.period == 0 ||
             ind.stoch_trend.period == 0 || ind.stoch_trend.k_period == 0 || ind.stoch_trend.d_period == 0 ||
             ind.stoch_range.period == 0 || ind.stoch_range.k_period == 0 || ind.stoch_range.d_period == 0 ||
             ind.dow_structure.period == 0 || ind.cmo_micro.period == 0;
@@ -33,11 +33,11 @@ impl SensorManager {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
                 NATR: {}, MicroNATR: {}, MFI: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, VWMA: {}, \
-                PriceZ: {}, VolZ: {}, RSI: (T:{},R:{},M:{}), StochTrend: ({},{},{}), StochRange: ({},{},{})",
+                PriceZ: {}, VolZ: {}, RSI: (T:{},R:{}), StochTrend: ({},{},{}), StochRange: ({},{},{})",
                 ind.natr.period, ind.micro_natr.period, ind.mfi.period, ind.kama.short_period, ind.kama.long_period,
                 ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period, ind.vwma.period,
                 ind.price_z_score.lookback, ind.vol_z_score.lookback, ind.rsi_trend.period, ind.rsi_reversal.period,
-                ind.rsi_momentum.period, ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period,
+                ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period,
                 ind.stoch_range.period, ind.stoch_range.k_period, ind.stoch_range.d_period
             );
             panic!("🚨 [HELIOS V3 FATAL] Critical indicator period is 0 in init(). Aborting to prevent silent zero-trade failure!");
@@ -49,6 +49,18 @@ impl SensorManager {
         s.highs = ctx.highs().clone();
         s.lows = ctx.lows().clone();
         s.volumes = ctx.volumes().clone();
+
+        // 🚀 [CHẶNG 2A] Kiểm tra cột "TakerBuyVolume" 1 lần duy nhất tại init() trước vòng lặp next().
+        // - Với Crypto (có TakerBuyVolume): tính sẵn toàn bộ chuỗi Orderflow Imbalance [-1.0, +1.0].
+        // - Với Forex / dữ liệu lịch sử cũ (không có cột này): giữ vector rỗng (0 cấp phát RAM) và đánh dấu đã init.
+        s.orderflow_initialized = true;
+        if let Some(tbv_vec) = ctx.raw_data.custom_columns.get("TakerBuyVolume") {
+            let mut imb = Vec::with_capacity(s.volumes.len());
+            for (idx, &vol) in s.volumes.iter().enumerate() {
+                imb.push(compute_orderflow_imbalance_point(vol, tbv_vec.get(idx).copied()));
+            }
+            s.orderflow_imbalance = Arc::new(imb);
+        }
 
         s.natr = ctx.natr(ind.natr.timeframe, "NATR", ind.natr.period);
         s.micro_natr = ctx.natr(ind.micro_natr.timeframe, "NATR_Micro", ind.micro_natr.period);
@@ -93,8 +105,6 @@ impl SensorManager {
         s.rsi_trend = ctx.rsi(ind.rsi_trend.timeframe, "RSI_Trend", ind.rsi_trend.period);
 
         s.rsi_reversal = ctx.rsi(ind.rsi_reversal.timeframe, "RSI_Rev", ind.rsi_reversal.period);
-
-        s.rsi_momentum = ctx.rsi(ind.rsi_momentum.timeframe, "RSI_Mom", ind.rsi_momentum.period);
 
         // DEDICATED PER-PLAYBOOK STOCHASTIC SENSORS
         let (st_t_k, st_t_d) = ctx.stoch(
