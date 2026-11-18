@@ -412,8 +412,7 @@ fn test_structural_sl_per_playbook_integrity() {
     assert!(rng_sl < 1985.0, "RangeOsc Long SL {} phải < Close 1985.0", rng_sl);
     assert!(rng_p.suggested_tp.is_some(), "RangeOsc Proposal phải có suggested_tp!");
 
-    // 4. Kiểm tra AbsorptionScanner (Wyckoff Accumulation Spring: Giá & VWMA ở nửa dưới BB, nến rút chân CLV >= 0.20)
-    sensors.vwma = std::sync::Arc::new(vec![1990.0; len]); // vwma < bb_middle -> Long
+    // 4. Kiểm tra AbsorptionScanner (Chặng 2B: Nén BB + râu quét biên dưới + rút chân CLV >= 0.20)
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);

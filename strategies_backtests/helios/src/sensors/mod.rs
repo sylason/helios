@@ -22,7 +22,7 @@ impl SensorManager {
         let is_zero_period = ind.natr.period == 0 || ind.micro_natr.period == 0 ||
             ind.mfi.period == 0 || ind.kama.short_period == 0 || ind.kama.long_period == 0 ||
             ind.adx.period == 0 || ind.bbands.period == 0 || ind.bbands_momentum.period == 0 || ind.atr.period == 0 ||
-            ind.vol_ma.period == 0 || ind.vwma.period == 0 ||
+            ind.vol_ma.period == 0 ||
             ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0 ||
             ind.rsi_trend.period == 0 || ind.rsi_reversal.period == 0 ||
             ind.stoch_trend.period == 0 || ind.stoch_trend.k_period == 0 || ind.stoch_trend.d_period == 0 ||
@@ -32,10 +32,10 @@ impl SensorManager {
         if is_zero_period {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
-                NATR: {}, MicroNATR: {}, MFI: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, VWMA: {}, \
+                NATR: {}, MicroNATR: {}, MFI: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, \
                 PriceZ: {}, VolZ: {}, RSI: (T:{},R:{}), StochTrend: ({},{},{}), StochRange: ({},{},{})",
                 ind.natr.period, ind.micro_natr.period, ind.mfi.period, ind.kama.short_period, ind.kama.long_period,
-                ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period, ind.vwma.period,
+                ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period,
                 ind.price_z_score.lookback, ind.vol_z_score.lookback, ind.rsi_trend.period, ind.rsi_reversal.period,
                 ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period,
                 ind.stoch_range.period, ind.stoch_range.k_period, ind.stoch_range.d_period
@@ -128,8 +128,6 @@ impl SensorManager {
         s.stoch_range_k = st_r_k;
         s.stoch_range_d = st_r_d;
 
-        // ABSORPTION VWMA SENSOR
-        s.vwma = ctx.vwma(ind.vwma.timeframe, "VWMA", ind.vwma.period);
         s.vol_sma = ctx.volume_sma(ind.vol_ma.timeframe, "VolSMA", ind.vol_ma.period);
         s.z_score = ctx.z_score(ind.price_z_score.timeframe, "PriceZScore", ind.price_z_score.lookback);
         s.vol_z_score = ctx.z_score_volume(ind.vol_z_score.timeframe, "VolZScore", ind.vol_z_score.lookback);

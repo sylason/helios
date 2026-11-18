@@ -149,6 +149,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_phantom_veto = defs.iter().any(|(name, _)| name.contains("min_multiplier_veto"));
     let has_abs_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_adverse_force"));
     let has_spring_tol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.spring_tolerance"));
+    let has_vwma = defs.iter().any(|(name, _)| name.contains("indicators.vwma"));
+    let has_abs_mfi = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.mfi_absorption_thresh"));
     let has_min_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.min_clv"));
     let has_max_boundary = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_boundary_pct_b"));
     let has_squeeze_weight = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.squeeze_weight"));
@@ -186,7 +188,9 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_rsi_ano, "defs KHÔNG được chứa rsi_anomaly!");
     assert!(!has_stoch_range, "defs KHÔNG được chứa stoch_range!");
     assert!(has_min_conf, "defs phải chứa min_confidence_threshold!");
-    assert!(has_spring_tol, "defs phải chứa tactical_sniper.absorption.spring_tolerance!");
+    assert!(!has_spring_tol, "defs không được còn tactical_sniper.absorption.spring_tolerance sau Chặng 2B!");
+    assert!(!has_vwma, "defs không được còn gen ma indicators.vwma sau Chặng 2B!");
+    assert!(!has_abs_mfi, "defs không được còn tactical_sniper.absorption.mfi_absorption_thresh sau Chặng 2B!");
     assert!(has_min_clv, "defs phải chứa tactical_sniper.absorption.min_clv!");
     assert!(has_max_boundary, "defs phải chứa tactical_sniper.absorption.max_boundary_pct_b!");
     assert!(has_squeeze_weight, "defs phải chứa tactical_sniper.absorption.squeeze_weight!");
@@ -251,7 +255,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
     }
 
-    assert_eq!(width, 132, "DNA_WIDTH phải là 132 chiều sau Chặng 2A (gỡ 5 gen thừa rsi_momentum, rsi_threshold, w_volume, min_mtf_headroom_rr)!");
+    assert_eq!(width, 128, "DNA_WIDTH phải là 128 chiều sau Chặng 2B (gỡ 4 gen thừa indicators.vwma, spring_tolerance, mfi_absorption_thresh)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -323,16 +327,36 @@ fn test_dna_width_and_parameter_defs_integrity() {
         "defs KHÔNG được chứa tactical_sniper.momentum.rsi_threshold sau Chặng 2A!"
     );
 
-    let abs_mfi_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.absorption.mfi_absorption_thresh"));
-    assert!(abs_mfi_def.is_some(), "defs phải chứa tactical_sniper.absorption.mfi_absorption_thresh!");
-    let (_, abs_mfi_attr) = abs_mfi_def.unwrap();
-    match abs_mfi_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 10.0).abs() < 1e-12, "mfi_absorption_thresh min phải là 10.0");
-            assert!((max - 50.0).abs() < 1e-12, "mfi_absorption_thresh max phải là 50.0");
-            assert_eq!(*step, Some(5.0), "mfi_absorption_thresh step phải là Some(5.0)");
+    // Chặng 2B: Xác minh bảng dải & step 11-20 nấc của 8 gen TacticalAbsorptionParams
+    let expected_abs_genes: [(&str, f64, f64, f64); 8] = [
+        ("tactical_sniper.absorption.max_initial_sl_pct", 0.04, 0.15, 0.01),
+        ("tactical_sniper.absorption.squeeze_threshold", 0.10, 0.90, 0.05),
+        ("tactical_sniper.absorption.vol_z_threshold", 0.50, 3.50, 0.15),
+        ("tactical_sniper.absorption.struct_sl_buffer_atr", 0.10, 2.50, 0.15),
+        ("tactical_sniper.absorption.max_adverse_force", 0.00, 0.50, 0.025),
+        ("tactical_sniper.absorption.min_clv", 0.10, 0.90, 0.05),
+        ("tactical_sniper.absorption.max_boundary_pct_b", 0.05, 0.45, 0.025),
+        ("tactical_sniper.absorption.squeeze_weight", 0.10, 0.90, 0.05),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_abs_genes {
+        let def = defs
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
+        match def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
+                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
+                assert!(
+                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
+                    "{} step phải là Some({}), thực tế {:?}",
+                    suffix,
+                    exp_step,
+                    step
+                );
+            }
+            _ => panic!("{} phải là ParamDefinition::Range", suffix),
         }
-        _ => panic!("mfi_absorption_thresh phải là ParamDefinition::Range"),
     }
 
     // Kiểm chứng TASK-FORENSIC-04: 2 gen DissipationShock đã bị gỡ bỏ khỏi không gian DNA (không còn trói cầu dao toàn cục)

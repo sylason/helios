@@ -47,8 +47,6 @@ pub struct IndicatorsConfig {
     pub mfi: MfiParams,
     #[dna(nest)]
     pub vol_ma: VolMaParams,
-    #[dna(nest)]
-    pub vwma: VwmaParams,
 
     #[dna(nest)]
     pub price_z_score: PriceZScoreParams,
@@ -367,24 +365,6 @@ impl DnaMappable for VolMaParams {
     }
     fn dna_signature() -> u64 {
         0
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct VwmaParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub period: usize,
-    #[dna(subset = "5m, 15m, 1h, 4h")]
-    pub timeframe: Timeframe,
-}
-
-impl Default for VwmaParams {
-    fn default() -> Self {
-        Self {
-            period: 20,
-            timeframe: Timeframe::T15m,
-        }
     }
 }
 

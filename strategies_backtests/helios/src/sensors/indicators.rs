@@ -73,8 +73,7 @@ pub struct HeliosSensors {
     pub stoch_range_k: Arc<Vec<f64>>,
     pub stoch_range_d: Arc<Vec<f64>>,
     
-    // --- Absorption Sensor (VWMA & Volume SMA) ---
-    pub vwma: Arc<Vec<f64>>,
+    // --- Absorption Sensor (Volume SMA) ---
     pub vol_sma: Arc<Vec<f64>>,
     
     // --- MACD Sensors ---

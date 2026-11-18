@@ -73,7 +73,6 @@ mod tests {
         assert!(config.indicators.natr.period > 0);
         assert!(config.indicators.mfi.period > 0);
         assert!(config.indicators.vol_ma.period > 0);
-        assert!(config.indicators.vwma.period > 0);
         assert!(config.indicators.price_z_score.lookback > 0);
         assert!(config.indicators.vol_z_score.lookback > 0);
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);

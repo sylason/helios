@@ -309,218 +309,6 @@ mod tests {
         let proposal_meme = scanner.scan(&tick_meme, &sensors, &matrix, &config);
         assert!(proposal_meme.is_none(), "Khi dải BB phẳng lì width = 0.0 trên coin mệnh giá siêu nhỏ, scanner phải từ chối an toàn!");
     }
-
-    #[test]
-    fn test_absorption_kinetic_and_mfi_flow_long_success() {
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 20;
-        let i = len - 1;
-        let mut lows = vec![1999.0; len];
-        let mut closes = vec![1999.0; len];
-        let mut highs = vec![1999.5; len];
-        // Nến Spring rút chân: low 1992 (%B_low = 2/20 = 0.10 <= 0.40), close 1995, high 1996 (CLV = +0.50 >= 0.20)
-        lows[i] = 1992.0;
-        closes[i] = 1995.0;
-        highs[i] = 1996.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![1993.0; len]),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.absorption.mfi_absorption_thresh = 35.0;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
-        sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-
-        // MFI kiệt sức ở 30 và quay đầu tăng lên 32
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i - 1] = 30.0;
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
-        // KAMA dốc xuống nhưng giảm tốc (phanh hãm dương): -0.08 -> -0.04 (a = +0.04 > 0)
-        let mut slope_vec = vec![-0.08; len];
-        slope_vec[i - 1] = -0.08;
-        slope_vec[i] = -0.04;
-        matrix.directional_force = std::sync::Arc::new(slope_vec);
-
-        let scanner = AbsorptionScanner;
-        let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(proposal.is_some(), "Khi có hãm phanh dương (Delta v > 0) và MFI đảo chiều tăng từ vùng quá bán, scanner PHẢI phê duyệt Long!");
-        let p = proposal.unwrap();
-        assert_eq!(p.signal_type, SignalType::Long);
-        assert!(p.suggested_sl.is_some());
-    }
-
-    #[test]
-    fn test_absorption_veto_when_falling_knife_accelerates() {
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 20;
-        let i = len - 1;
-        let mut lows = vec![1999.0; len];
-        let mut closes = vec![1999.0; len];
-        let mut highs = vec![1999.5; len];
-        lows[i] = 1992.0;
-        closes[i] = 1995.0;
-        highs[i] = 1996.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![1993.0; len]),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let config = HeliosConfigV3::default();
-        let mut sensors = HeliosSensors::default();
-        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
-        sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i - 1] = 30.0;
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
-        // KAMA đang rơi tự do tăng tốc (dao rơi gia tốc âm): -0.04 -> -0.12 (a = -0.08 <= 0)
-        let mut slope_vec = vec![-0.04; len];
-        slope_vec[i - 1] = -0.04;
-        slope_vec[i] = -0.12;
-        matrix.directional_force = std::sync::Arc::new(slope_vec);
-
-        let scanner = AbsorptionScanner;
-        let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(proposal.is_none(), "Khi gia tốc rơi tiếp tục âm (dao rơi tăng tốc), scanner PHẢI VETO từ chối Long!");
-    }
-
-    #[test]
-    fn test_absorption_veto_when_money_flow_continues_bleeding() {
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 20;
-        let i = len - 1;
-        let mut lows = vec![1999.0; len];
-        let mut closes = vec![1999.0; len];
-        let mut highs = vec![1999.5; len];
-        lows[i] = 1992.0;
-        closes[i] = 1995.0;
-        highs[i] = 1996.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![1993.0; len]),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let config = HeliosConfigV3::default();
-        let mut sensors = HeliosSensors::default();
-        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
-        sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-
-        // MFI vẫn đang tiếp tục sụt giảm (dòng tiền tiếp tục chảy máu): 30 -> 26 (Delta MFI <= 0)
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i - 1] = 30.0;
-        mfi_vec[i] = 26.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
-        let mut slope_vec = vec![-0.08; len];
-        slope_vec[i - 1] = -0.08;
-        slope_vec[i] = -0.04;
-        matrix.directional_force = std::sync::Arc::new(slope_vec);
-
-        let scanner = AbsorptionScanner;
-        let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(proposal.is_none(), "Khi MFI tiếp tục sụt giảm (dòng tiền chưa lật chiều), scanner PHẢI VETO từ chối Long!");
-    }
-
     #[test]
     fn test_absorption_veto_when_limit_wall_shatters_breakdown() {
         use ferro_trade::data::{RawDataCache, DataView};
@@ -564,8 +352,7 @@ mod tests {
             position: Position::default(),
         };
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.absorption.mfi_absorption_thresh = 35.0;
+        let config = HeliosConfigV3::default();
 
         let mut sensors = HeliosSensors::default();
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
@@ -634,8 +421,7 @@ mod tests {
             position: Position::default(),
         };
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.absorption.mfi_absorption_thresh = 35.0;
+        let config = HeliosConfigV3::default();
 
         let mut sensors = HeliosSensors::default();
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
@@ -706,8 +492,7 @@ mod tests {
             position: Position::default(),
         };
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.absorption.mfi_absorption_thresh = 35.0;
+        let config = HeliosConfigV3::default();
 
         let mut sensors = HeliosSensors::default();
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
@@ -779,11 +564,9 @@ mod tests {
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
-        config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
 
         let mut sensors = HeliosSensors::default();
-        sensors.vwma = std::sync::Arc::new(vec![1992.0; len]); // vwma < bb_middle -> Long
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -799,8 +582,7 @@ mod tests {
         assert!(prop.is_none(), "AbsorptionScanner PHẢI VETO chặn lệnh Long bắt dao rơi khi kama_slope_atr = -0.25!");
 
         // KỊCH BẢN 2: Bẫy cản tàu Short (kama_slope_atr = +0.25 > +0.15) -> VETO Short
-        let mut sensors_short = sensors.clone();
-        sensors_short.vwma = std::sync::Arc::new(vec![2008.0; len]); // vwma > bb_middle -> Short
+        let sensors_short = sensors.clone();
         matrix.directional_force = std::sync::Arc::new(vec![0.25; len]);
         let raw_cache_short = RawDataCache {
             datetime: std::sync::Arc::new(vec![0i64; len]),
@@ -896,11 +678,9 @@ mod tests {
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
-        config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
 
         let mut sensors = HeliosSensors::default();
-        sensors.vwma = std::sync::Arc::new(vec![1992.0; len]); // vwma < bb_middle -> Long
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -970,14 +750,11 @@ mod tests {
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
-        config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
 
         let mut sensors = HeliosSensors::default();
-        // Giả lập VWMA = 2005.0 > bb_middle = 2000.0 (Ngược với logic VWMA cũ!)
-        // Chứng minh: Việc bỏ VWMA giúp mở khóa cây nến Spring hoàn hảo này mà không bị VETO vô lý!
-        sensors.vwma = std::sync::Arc::new(vec![2005.0; len]);
+        // Chứng minh: Không phụ thuộc VWMA, mở khóa cây nến Spring hoàn hảo này!
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -994,7 +771,7 @@ mod tests {
         matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "AbsorptionScanner PHẢI phê duyệt nến Spring khi râu quét sâu và rút chân mạnh, bất chấp VWMA!");
+        assert!(prop.is_some(), "AbsorptionScanner PHẢI phê duyệt nến Spring khi râu quét sâu và rút chân mạnh!");
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Long);
         assert!(p.suggested_sl.unwrap() < 1995.0, "SL phải nhỏ hơn giá đóng cửa!");
@@ -1173,13 +950,10 @@ mod tests {
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
-        config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
 
         let mut sensors = HeliosSensors::default();
-        // Giả lập VWMA = 1995.0 < bb_middle = 2000.0 (Ngược với logic VWMA cũ cho Short)
-        sensors.vwma = std::sync::Arc::new(vec![1995.0; len]);
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -1216,8 +990,8 @@ mod tests {
         let i = len - 1;
 
         // Cây nến xả lũ cực mạnh (Waterfall): bb_lower = 1980.0, bb_upper = 2020.0 (width = 40.0)
-        // spring_tolerance = 0.10 -> sàn dưới tối đa là bb_lower - 0.10 * 40 = 1976.0 (pct_b = -0.10)
-        // Nến này rơi xuống low = 1950 (pct_b_low = -0.75 <= 0.40), rút nhẹ lên close = 1965 (pct_b_close = -0.375 < -0.10)
+        // Sàn giữ phòng chuẩn Chặng 2B là pct_b_close >= 0.0 (close >= 1980.0)
+        // Nến này rơi xuống low = 1950 (pct_b_low = -0.75 <= 0.40), rút nhẹ lên close = 1965 (pct_b_close = -0.375 < 0.0)
         // Mặc dù rút chân có CLV = (2*1965 - 1975 - 1950) / 25 = 5/25 = +0.20 >= min_clv, nhưng đóng cửa thủng sâu dưới sàn!
         let raw_cache = RawDataCache {
             datetime: std::sync::Arc::new(vec![0i64; len]),
@@ -1250,7 +1024,6 @@ mod tests {
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
-        config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
 
@@ -1271,7 +1044,7 @@ mod tests {
         matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi nến đóng sâu dưới sàn hỗ trợ (True Breakdown pct_b_close < -spring_tol)!");
+        assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi nến đóng sâu dưới sàn hỗ trợ (True Breakdown pct_b_close < 0.0)!");
     }
 
     #[test]
@@ -1288,8 +1061,8 @@ mod tests {
         let i = len - 1;
 
         // Cây nến bứt phá điên cuồng (Runaway Pump): bb_lower = 1980.0, bb_upper = 2020.0 (width = 40.0)
-        // spring_tolerance = 0.10 -> trần trên tối đa là bb_upper + 0.10 * 40 = 2024.0 (pct_b = 1.10)
-        // Nến này phóng lên high = 2050 (pct_b_high = 1.75 >= 0.60), thụt nhẹ đỉnh về close = 2035 (pct_b_close = 1.375 > 1.10)
+        // Trần giữ phòng chuẩn Chặng 2B là pct_b_close <= 1.0 (close <= 2020.0)
+        // Nến này phóng lên high = 2050 (pct_b_high = 1.75 >= 0.60), thụt nhẹ đỉnh về close = 2035 (pct_b_close = 1.375 > 1.0)
         // Mặc dù thụt đỉnh có CLV = (2*2035 - 2050 - 2025) / 25 = -5/25 = -0.20 <= -min_clv, nhưng đóng cửa vượt trần trên trời!
         let raw_cache = RawDataCache {
             datetime: std::sync::Arc::new(vec![0i64; len]),
@@ -1322,7 +1095,6 @@ mod tests {
         config.tactical_sniper.absorption.min_activation_score = 0.1;
         config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
-        config.tactical_sniper.absorption.spring_tolerance = 0.10;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
 
@@ -1343,7 +1115,390 @@ mod tests {
         matrix.directional_force = std::sync::Arc::new(slope_vec);
 
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi nến bứt phá đóng vượt trần kháng cự (Runaway Breakout pct_b_close > 1.0 + spring_tol)!");
+        assert!(prop.is_none(), "AbsorptionScanner PHẢI CHẶN ĐỨNG khi nến bứt phá đóng vượt trần kháng cự (Runaway Breakout pct_b_close > 1.0)!");
+    }
+
+    #[test]
+    fn test_absorption_vetoes_when_not_squeezed() {
+        use ferro_trade::data::{RawDataCache, DataView};
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use smallvec::SmallVec;
+        use std::collections::HashMap;
+
+        let len = 20;
+        let i = len - 1;
+        let mut lows = vec![1998.0; len];
+        let mut closes = vec![1998.0; len];
+        let mut highs = vec![1999.0; len];
+        lows[i] = 1981.0;
+        highs[i] = 1998.0;
+        closes[i] = 1995.0; // CLV = (3990 - 1998 - 1981)/17 = +0.647, %B_low = 0.025
+
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1985.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(),
+        };
+        let data_view = DataView::new(raw_cache);
+        let indicator_manager = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.absorption.squeeze_threshold = 0.50;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_middle = Arc::new(vec![2000.0; len]);
+        sensors.bb_lower = Arc::new(vec![1980.0; len]);
+        sensors.bb_upper = Arc::new(vec![2020.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+        // Thị trường KHÔNG nén (squeeze = 0.25 < squeeze_threshold = 0.50)
+        matrix.squeeze_intensity = Arc::new(vec![0.25; len]);
+
+        let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(
+            prop.is_none(),
+            "Chặng 2B: AbsorptionScanner PHẢI từ chối khi squeeze < squeeze_threshold để không giẫm chân TrendPullback/RangeOscillator!"
+        );
+    }
+
+    #[test]
+    fn test_absorption_allows_strong_reclaim_below_middle_without_spring_tol() {
+        use ferro_trade::data::{RawDataCache, DataView};
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use smallvec::SmallVec;
+        use std::collections::HashMap;
+
+        let len = 20;
+        let i = len - 1;
+        // Râu quét xuống 1976.0 (%B_low = -0.10 <= 0.20) rồi hồi rất khỏe lên 1996.8 (%B_close = 0.42 <= 0.50)
+        // Thiết kế cũ bị spring_tolerance (0.20 + 0.10 = 0.30) chặn nhầm; thiết kế mới cho phép vì giữ trong nửa dưới!
+        let mut lows = vec![1990.0; len];
+        let mut highs = vec![1998.0; len];
+        let mut closes = vec![1995.0; len];
+        lows[i] = 1976.0;
+        highs[i] = 1998.0;
+        closes[i] = 1996.8;
+
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1982.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(),
+        };
+        let data_view = DataView::new(raw_cache);
+        let indicator_manager = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.absorption.max_boundary_pct_b = 0.20;
+        config.tactical_sniper.absorption.min_clv = 0.20;
+        config.tactical_sniper.absorption.squeeze_threshold = 0.50;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_middle = Arc::new(vec![2000.0; len]);
+        sensors.bb_lower = Arc::new(vec![1980.0; len]);
+        sensors.bb_upper = Arc::new(vec![2020.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = Arc::new(vec![0.75; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
+        let p = prop.expect("Nến rút chân khỏe về %B_close = 0.42 <= 0.50 PHẢI được mở khóa khi bỏ spring_tolerance!");
+        assert_eq!(p.signal_type, SignalType::Long);
+    }
+
+    #[test]
+    fn test_absorption_orderflow_boost_vs_soft_penalty_selling_absorption() {
+        use ferro_trade::data::{RawDataCache, DataView};
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use smallvec::SmallVec;
+        use std::collections::HashMap;
+
+        let len = 20;
+        let i = len - 1;
+        let mut lows = vec![1990.0; len];
+        let mut highs = vec![1995.0; len];
+        let mut closes = vec![1993.0; len];
+        lows[i] = 1981.0;
+        highs[i] = 1995.0;
+        closes[i] = 1993.0; // CLV = (3986 - 1995 - 1981)/14 = +0.714
+
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.absorption.min_activation_score = 0.05;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_middle = Arc::new(vec![2000.0; len]);
+        sensors.bb_lower = Arc::new(vec![1980.0; len]);
+        sensors.bb_upper = Arc::new(vec![2020.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = Arc::new(vec![0.75; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        // Kịch bản A: Crypto TakerBuy = 80% (800 / 1000 -> flow_imb = +0.60 cộng hưởng Long)
+        let mut cols_buy = HashMap::new();
+        cols_buy.insert("TakerBuyVolume".to_string(), Arc::new(vec![800.0; len]));
+        let cache_buy = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1983.0; len]),
+            high: Arc::new(highs.clone()),
+            low: Arc::new(lows.clone()),
+            close: Arc::new(closes.clone()),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: cols_buy,
+        };
+        let dv_buy = DataView::new(cache_buy);
+        let im_buy = IndicatorManager::new();
+        let mut act_buy = SmallVec::new();
+        let tr_buy = Vec::new();
+        let tick_buy = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_buy,
+            indicator_manager: &im_buy,
+            trades: &tr_buy,
+            last_closed_trade: None,
+            actions: &mut act_buy,
+            position: Position::default(),
+        };
+        let p_buy = AbsorptionScanner
+            .scan(&tick_buy, &sensors, &matrix, &config)
+            .expect("Kịch bản TakerBuy 80% cộng hưởng PHẢI đạt điểm cao!");
+
+        // Kịch bản B: Crypto TakerBuy = 15% (150 / 1000 -> flow_imb = -0.70 xả ngầm ngược nến rút chân!)
+        // Soft penalty = (1.0 - 0.70)^2 = 0.09 -> hạ điểm mạnh dưới 0.15 (hoặc bị chặn dưới min_activation_score)
+        let mut cols_sell = HashMap::new();
+        cols_sell.insert("TakerBuyVolume".to_string(), Arc::new(vec![150.0; len]));
+        let cache_sell = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1983.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: cols_sell,
+        };
+        let dv_sell = DataView::new(cache_sell);
+        let im_sell = IndicatorManager::new();
+        let mut act_sell = SmallVec::new();
+        let tr_sell = Vec::new();
+        let tick_sell = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_sell,
+            indicator_manager: &im_sell,
+            trades: &tr_sell,
+            last_closed_trade: None,
+            actions: &mut act_sell,
+            position: Position::default(),
+        };
+        let score_sell = AbsorptionScanner
+            .scan(&tick_sell, &sensors, &matrix, &config)
+            .map(|p| p.raw_score)
+            .unwrap_or(0.0);
+
+        assert!(
+            p_buy.raw_score > 0.70 && score_sell < 0.15,
+            "Soft Penalty Orderflow phải phân tách sắc nét kèo hấp thụ thật (score_buy={:.3}) vs bẫy xả ngầm TakerBuy 15% (score_sell={:.3})!",
+            p_buy.raw_score,
+            score_sell
+        );
+    }
+
+    #[test]
+    fn test_absorption_forex_nan_taker_and_micro_vol_sma_rescue() {
+        use ferro_trade::data::{RawDataCache, DataView};
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use smallvec::SmallVec;
+        use std::collections::HashMap;
+
+        let len = 20;
+        let i = len - 1;
+        let mut lows = vec![1990.0; len];
+        let mut highs = vec![1996.0; len];
+        let mut closes = vec![1994.0; len];
+        lows[i] = 1981.0;
+        highs[i] = 1996.0;
+        closes[i] = 1994.0; // CLV = (3988 - 1996 - 1981)/15 = +0.733
+
+        // Forex / Chứng khoán: Không có cột TakerBuyVolume, đánh dấu orderflow_initialized = true (O(1) NaN)
+        let cache_fx = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1983.0; len]),
+            high: Arc::new(highs.clone()),
+            low: Arc::new(lows.clone()),
+            close: Arc::new(closes.clone()),
+            volume: Arc::new(vec![1200.0; len]), // vol_1m = 1200 > vol_sma_1m = 500
+            custom_columns: HashMap::new(),
+        };
+        let dv_fx = DataView::new(cache_fx);
+        let im_fx = IndicatorManager::new();
+        let mut act_fx = SmallVec::new();
+        let tr_fx = Vec::new();
+        let tick_fx = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_fx,
+            indicator_manager: &im_fx,
+            trades: &tr_fx,
+            last_closed_trade: None,
+            actions: &mut act_fx,
+            position: Position::default(),
+        };
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.orderflow_initialized = true; // Bảo đảm trả NaN ở O(1), không fallback
+        sensors.bb_middle = Arc::new(vec![2000.0; len]);
+        sensors.bb_lower = Arc::new(vec![1980.0; len]);
+        sensors.bb_upper = Arc::new(vec![2020.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        // Mô phỏng vol_z_score MTF trễ âm (-0.4), nhưng vol_1m > vol_sma cứu thanh khoản thành công!
+        sensors.vol_z_score = Arc::new(vec![-0.4; len]);
+        sensors.vol_sma = Arc::new(vec![500.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = Arc::new(vec![0.75; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let p_rescued = AbsorptionScanner
+            .scan(&tick_fx, &sensors, &matrix, &config)
+            .expect("Forex NaN Orderflow phải chạy mượt và được vol_1m > vol_sma cứu khi vol_z MTF trễ âm!");
+        assert_eq!(p_rescued.signal_type, SignalType::Long);
+
+        // Ngược lại: nếu vol_1m <= vol_sma VÀ vol_z <= 0 -> phải bị chặn
+        let cache_dry = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1983.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![400.0; len]), // 400 <= 500
+            custom_columns: HashMap::new(),
+        };
+        let dv_dry = DataView::new(cache_dry);
+        let im_dry = IndicatorManager::new();
+        let mut act_dry = SmallVec::new();
+        let tr_dry = Vec::new();
+        let tick_dry = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_dry,
+            indicator_manager: &im_dry,
+            trades: &tr_dry,
+            last_closed_trade: None,
+            actions: &mut act_dry,
+            position: Position::default(),
+        };
+        assert!(
+            AbsorptionScanner.scan(&tick_dry, &sensors, &matrix, &config).is_none(),
+            "Nếu cả vol_z <= 0 và vol_1m <= vol_sma đều thiếu thanh khoản thì PHẢI từ chối!"
+        );
+    }
+
+    #[test]
+    fn test_absorption_sub_cent_token_clv_precision() {
+        use ferro_trade::data::{RawDataCache, DataView};
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use smallvec::SmallVec;
+        use std::collections::HashMap;
+
+        let len = 20;
+        let i = len - 1;
+        // Token siêu nhỏ $0.000010 (1e-5) có biên độ nến thật 1e-7 (> 1e-12):
+        // Với bộ kẹp cũ `.max(1e-5)`, CLV = 8e-8 / 1e-5 = +0.008 < 0.20 nên bị chặn oan!
+        // Với Defect #1 fix (`candle_range <= 1e-12`), CLV = 8e-8 / 1e-7 = +0.80 chuẩn xác tuyệt đối!
+        let mut lows = vec![0.00000995; len];
+        let mut highs = vec![0.00001005; len];
+        let mut closes = vec![0.00001000; len];
+        lows[i] = 0.00000990;
+        highs[i] = 0.00001000;
+        closes[i] = 0.00000999;
+
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![0.00000992; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![1_000_000.0; len]),
+            custom_columns: HashMap::new(),
+        };
+        let data_view = DataView::new(raw_cache);
+        let indicator_manager = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_lower = Arc::new(vec![0.00000990; len]);
+        sensors.bb_middle = Arc::new(vec![0.00001000; len]);
+        sensors.bb_upper = Arc::new(vec![0.00001010; len]); // width = 2e-7
+        sensors.atr_sl = Arc::new(vec![1e-7; len]); // min_required = 1e-7 + 2*0.001*1e-5 = 1.2e-7 <= 2e-7
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = Arc::new(vec![0.75; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
+        let p = prop.expect("Token giá siêu nhỏ $0.000010 với CLV thật +0.80 PHẢI kích hoạt chuẩn xác (Defect #1 Fix)!");
+        assert_eq!(p.signal_type, SignalType::Long);
+        let sl = p.suggested_sl.expect("Phải trả về SL hợp lệ cho token giá siêu nhỏ!");
+        assert!(sl > 0.0 && sl < 0.00000999, "SL ({}) phải dương và nằm dưới close ($0.00000999)", sl);
     }
 
 }

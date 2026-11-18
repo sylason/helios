@@ -229,3 +229,16 @@
 - **Giải pháp khắc phục:**
   - Vá tận gốc tại `ferro_trade/src/indicators/calculate/bulk.rs::adx` (quy đổi in-place `100.0 * dm / smoothed_tr` từ 1 lần gọi `kand_adx::adx`, khớp $1:1$ với `calculate::bulk::plus_di` & `minus_di` trên `[0, 100]`) và trả tuple 3 phần tử `(ADX, Plus_DI, Minus_DI)` qua `InitContext::adx`.
   - Bổ sung test `test_directional_force_invariant_across_asset_price_scales` trong `tests/integration/test_strategy_lifecycle.rs` kiểm chứng bất biến tuyệt đối (`< 1e-12`) trên các hệ số giá `×1.0`, `×1000.0`, `×0.001`.
+
+---
+
+### ❌ Lỗi #015: Panic `clamp(0.0001, max_allowed_sl)` Khi Chuẩn Hóa SL Cho Tài Sản Giá Siêu Nhỏ (`$0.00001`) Tại `src/risk/clamp.rs` (Chặng 2B)
+- **Hiện tượng & Phát hiện:**
+  - Khi chạy bài test mới `test_absorption_sub_cent_token_clv_precision` (mệnh giá `$0.000010`) trong Chặng 2B, `AbsorptionScanner` đã thoát khỏi bẫy `.max(1e-5)` thành công và tính đúng `CLV = +0.80`, nhưng lệnh gọi `RiskManager::sanitize_structural_sl` tại `src/risk/clamp.rs:43` bị **panic runtime**:
+    `min > max, or either was NaN. min = 0.0001, max = 9.975015e-6`.
+- **Nguyên nhân gốc rễ:**
+  - `src/risk/clamp.rs:43` kẹp cứng sàn SL tuyệt đối `candidate_sl.clamp(0.0001, max_allowed_sl)` thay vì tỷ lệ theo mệnh giá tài sản. Mọi token có `entry_price * (1.0 - min_dist) < 0.0001` (PEPE, SHIB, BONK, XEC...) đều làm hỏng bất biến `min <= max` và gây sập toàn bộ tiến trình khi mở lệnh Long ở bất kỳ Scanner nào.
+- **Giải pháp khắc phục:**
+  - Thay số ma thuật `0.0001` tại `src/risk/clamp.rs:43` bằng sàn tỷ lệ tương đối an toàn theo mệnh giá:
+    `let floor = (entry_price * 1e-6).min(max_allowed_sl * 0.5).max(f64::MIN_POSITIVE);`
+  - Kết hợp guard `!is_finite()` cho `entry_price`, `min_dist_pct`, `fallback_buffer`, `raw_sl` và kẹp `min_dist <= 0.99` để `max_allowed_sl > 0.0` bất biến trên mọi thang đo giá tài sản (Crypto memecoin, Crypto lớn, Forex, Chứng khoán).

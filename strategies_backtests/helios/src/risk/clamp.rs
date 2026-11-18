@@ -15,17 +15,17 @@ pub fn sanitize_structural_sl(
     min_dist_pct: f64,
     fallback_buffer: f64,
 ) -> f64 {
-    if entry_price <= 0.0 || entry_price.is_nan() {
+    if !entry_price.is_finite() || entry_price <= 0.0 {
         return 0.0;
     }
 
-    let min_dist = if min_dist_pct <= 0.0 || min_dist_pct.is_nan() {
+    let min_dist = if !min_dist_pct.is_finite() || min_dist_pct <= 0.0 {
         0.0015 // Sàn an toàn tối thiểu 0.15% giá
     } else {
-        min_dist_pct
+        min_dist_pct.min(0.99)
     };
 
-    let safe_buffer = if fallback_buffer <= 0.0 || fallback_buffer.is_nan() {
+    let safe_buffer = if !fallback_buffer.is_finite() || fallback_buffer <= 0.0 {
         entry_price * min_dist
     } else {
         fallback_buffer.max(entry_price * min_dist)
@@ -33,17 +33,19 @@ pub fn sanitize_structural_sl(
 
     if is_long {
         let max_allowed_sl = entry_price * (1.0 - min_dist);
-        let candidate_sl = if raw_sl.is_nan() || raw_sl <= 0.0 || raw_sl >= entry_price {
+        let candidate_sl = if !raw_sl.is_finite() || raw_sl <= 0.0 || raw_sl >= entry_price {
             entry_price - safe_buffer
         } else {
             raw_sl.min(max_allowed_sl)
         };
 
-        // Chốt chặn an toàn tuyệt đối: không để giá âm và không để vượt quá max_allowed_sl
-        candidate_sl.clamp(0.0001, max_allowed_sl)
+        // Chốt chặn an toàn tuyệt đối tỷ lệ theo mệnh giá tài sản (hỗ trợ cả token $0.00001):
+        // Đảm bảo SL > 0 và floor <= max_allowed_sl để tránh panic `min > max` từ số ma thuật 0.0001.
+        let floor = (entry_price * 1e-6).min(max_allowed_sl * 0.5).max(f64::MIN_POSITIVE);
+        candidate_sl.clamp(floor, max_allowed_sl)
     } else {
         let min_allowed_sl = entry_price * (1.0 + min_dist);
-        let candidate_sl = if raw_sl.is_nan() || raw_sl <= 0.0 || raw_sl <= entry_price {
+        let candidate_sl = if !raw_sl.is_finite() || raw_sl <= 0.0 || raw_sl <= entry_price {
             entry_price + safe_buffer
         } else {
             raw_sl.max(min_allowed_sl)

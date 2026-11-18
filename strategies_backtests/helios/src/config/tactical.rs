@@ -410,60 +410,50 @@ impl Default for TacticalAnomalyParams {
     }
 }
 
-/// 🧲 6. CHIẾN ĐỘI ABSORPTION SCOUT (Phát hiện dòng tiền cá mập gom/xả hàng trong vùng nén)
+/// 🧲 6. CHIẾN ĐỘI ABSORPTION SCOUT (Quét hấp thụ thanh khoản & rút râu trong vùng nén Squeeze)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalAbsorptionParams {
-    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
+    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 nấc)
     #[dna(min = 0.04, max = 0.15, step = 0.01)]
     pub max_initial_sl_pct: f64,
 
-    /// Độ nén dải Bollinger/Keltner (Universal 1% -> 99%, Step 3% -> 33 nấc)
-    #[dna(min = 0.01, max = 0.99, step = 0.03)]
+    /// Độ nén tối thiểu dải Bollinger/Keltner bắt buộc để kích hoạt (10% -> 90%, Step 5% -> 16 nấc)
+    #[dna(min = 0.10, max = 0.90, step = 0.05)]
     pub squeeze_threshold: f64,
 
-    /// Z-Score Volume hấp thụ dòng tiền (0.2 -> 5.0 sigma, Step 0.2 -> 25 nấc)
-    #[dna(min = 0.20, max = 5.00, step = 0.20)]
+    /// Ngưỡng bão hòa Volume Z-Score hấp thụ dòng tiền (0.50 -> 3.50 sigma, Step 0.15 -> 20 nấc)
+    #[dna(min = 0.50, max = 3.50, step = 0.15)]
     pub vol_z_threshold: f64,
 
     /// Ngưỡng kích hoạt mềm Absorption Scout (Sàn kỹ thuật 0.05)
     #[serde(default = "default_min_activation_score")]
     pub min_activation_score: f64,
 
-    /// Đệm ATR dưới vùng nén hấp thụ thanh khoản (0.10 -> 2.50 ATR, Step 0.10 -> 25 nấc)
-    #[dna(min = 0.10, max = 2.50, step = 0.10)]
+    /// Đệm ATR dưới vùng nén hấp thụ thanh khoản (0.10 -> 2.50 ATR, Step 0.15 -> 16 nấc)
+    #[dna(min = 0.10, max = 2.50, step = 0.15)]
     #[serde(default = "default_absorption_sl_buffer_atr")]
     pub struct_sl_buffer_atr: f64,
 
-    /// 🛡️ FLAW-REG.9: Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi (0.02 -> 0.25, Step 0.01 -> 24 nấc)
-    /// Ngăn chặn bắt dao rơi: Nếu lực định hướng ngược chiều vượt ngưỡng này -> Cấm Long/Short!
-    #[dna(min = 0.02, max = 0.25, step = 0.01)]
+    /// 🛡️ Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi (0.00 -> 0.50, Step 0.025 -> 20 nấc)
+    /// Chặn bắt dao rơi ngược xu hướng lớn khi lực định hướng vượt ngưỡng an toàn
+    #[dna(min = 0.00, max = 0.50, step = 0.025)]
     #[serde(default = "default_absorption_max_adverse_force", alias = "max_adverse_slope")]
     pub max_adverse_force: f64,
 
-    /// 🌊 Dung sai quét râu nến ngoài biên dải nén (0.00 -> 0.25, Step 0.05 -> 6 nấc)
-    #[dna(min = 0.00, max = 0.25, step = 0.05)]
-    #[serde(default = "default_absorption_spring_tolerance")]
-    pub spring_tolerance: f64,
-
-    /// 🎯 Ngưỡng lực nến rút chân/đè đầu CLV tối thiểu (0.00 -> 0.60, Step 0.05 -> 13 nấc)
-    #[dna(min = 0.00, max = 0.60, step = 0.05)]
+    /// 🎯 Ngưỡng lực nến rút chân/đè đầu CLV tối thiểu (0.10 -> 0.90, Step 0.05 -> 16 nấc)
+    #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_absorption_min_clv")]
     pub min_clv: f64,
 
-    /// 📏 Vị trí đóng nến tối đa bên trong dải nén (%B từ 0.15 -> 0.48, Step 0.03 -> 12 nấc)
-    #[dna(min = 0.15, max = 0.48, step = 0.03)]
+    /// 📏 Độ sâu tối đa vùng râu quét biên %B trên dải nén (0.05 -> 0.45, Step 0.025 -> 16 nấc)
+    #[dna(min = 0.05, max = 0.45, step = 0.025)]
     #[serde(default = "default_absorption_max_boundary_pct_b")]
     pub max_boundary_pct_b: f64,
 
-    /// ⚖️ Trọng số kết hợp giữa độ nén và xung lực dòng tiền (0.20 -> 0.80, Step 0.10 -> 7 nấc)
-    #[dna(min = 0.20, max = 0.80, step = 0.10)]
+    /// ⚖️ Trọng số kết hợp giữa trụ độ nén và trụ hấp thụ dòng tiền (0.10 -> 0.90, Step 0.05 -> 16 nấc)
+    #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_absorption_squeeze_weight")]
     pub squeeze_weight: f64,
-
-    /// 🌊 Ngưỡng dòng tiền kiệt sức MFI (10.0 -> 50.0, Step 5.0 -> 9 nấc)
-    #[dna(min = 10.0, max = 50.0, step = 5.0)]
-    #[serde(default = "default_absorption_mfi_thresh")]
-    pub mfi_absorption_thresh: f64,
 }
 
 impl Default for TacticalAbsorptionParams {
@@ -475,11 +465,9 @@ impl Default for TacticalAbsorptionParams {
             min_activation_score: default_min_activation_score(),
             struct_sl_buffer_atr: default_absorption_sl_buffer_atr(),
             max_adverse_force: default_absorption_max_adverse_force(),
-            spring_tolerance: default_absorption_spring_tolerance(),
             min_clv: default_absorption_min_clv(),
             max_boundary_pct_b: default_absorption_max_boundary_pct_b(),
             squeeze_weight: default_absorption_squeeze_weight(),
-            mfi_absorption_thresh: default_absorption_mfi_thresh(),
         }
     }
 }
@@ -546,10 +534,6 @@ fn default_absorption_max_adverse_force() -> f64 {
     0.15
 }
 
-fn default_absorption_spring_tolerance() -> f64 {
-    0.10
-}
-
 fn default_absorption_min_clv() -> f64 {
     0.20
 }
@@ -560,10 +544,6 @@ fn default_absorption_max_boundary_pct_b() -> f64 {
 
 fn default_absorption_squeeze_weight() -> f64 {
     0.50
-}
-
-fn default_absorption_mfi_thresh() -> f64 {
-    35.0
 }
 
 fn default_range_max_adverse_force() -> f64 {
