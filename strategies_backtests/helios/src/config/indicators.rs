@@ -32,9 +32,6 @@ pub struct IndicatorsConfig {
     // CẢM BIẾN STOCHASTIC ĐỘC LẬP PER-PLAYBOOK
     #[dna(nest)]
     pub stoch_trend: StochasticParams,
-    // [V3.3 TINH GIẢN DNA] Tắt gen cảm biến Stochastic của Range Oscillator (giảm 7 gen)
-    // #[dna(nest)]
-    pub stoch_range: StochasticParams,
 
     #[dna(nest)]
     pub atr: AtrParams,

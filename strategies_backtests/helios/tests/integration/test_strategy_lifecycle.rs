@@ -166,6 +166,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_rev_climax_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.climax_vol_threshold"));
     let has_rev_exhaust_vol = defs.iter().any(|(name, _)| name.contains("exhaustion_vol_drop"));
     let has_range = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range"));
+    let has_range_max_squeeze = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.max_squeeze_intensity"));
+    let has_range_max_touches = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.max_boundary_touches"));
     let has_range_lookback = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.box_lookback"));
     let has_range_min_atr = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.min_box_atr"));
     let has_range_dead_zone = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.dead_zone_ratio"));
@@ -179,6 +181,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_macd, "defs không được chứa macd!");
     assert!(!has_vol_ma, "defs không được chứa vol_ma!");
     assert!(has_range, "defs phải chứa tactical_sniper.range theo TODO-AUDIT-NEW-198!");
+    assert!(has_range_max_squeeze, "defs phải chứa tactical_sniper.range.max_squeeze_intensity sau Chặng 2C!");
+    assert!(!has_range_max_touches, "defs KHÔNG được chứa tactical_sniper.range.max_boundary_touches sau Chặng 2C!");
     assert!(has_range_lookback, "defs phải chứa tactical_sniper.range.box_lookback!");
     assert!(has_range_min_atr, "defs phải chứa tactical_sniper.range.min_box_atr!");
     assert!(has_range_dead_zone, "defs phải chứa tactical_sniper.range.dead_zone_ratio!");
@@ -255,7 +259,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
     }
 
-    assert_eq!(width, 128, "DNA_WIDTH phải là 128 chiều sau Chặng 2B (gỡ 4 gen thừa indicators.vwma, spring_tolerance, mfi_absorption_thresh)!");
+    assert_eq!(width, 129, "DNA_WIDTH phải là 129 chiều sau Chặng 2C (+1 gen tactical_sniper.range.max_squeeze_intensity)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -339,6 +343,39 @@ fn test_dna_width_and_parameter_defs_integrity() {
         ("tactical_sniper.absorption.squeeze_weight", 0.10, 0.90, 0.05),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_abs_genes {
+        let def = defs
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
+        match def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
+                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
+                assert!(
+                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
+                    "{} step phải là Some({}), thực tế {:?}",
+                    suffix,
+                    exp_step,
+                    step
+                );
+            }
+            _ => panic!("{} phải là ParamDefinition::Range", suffix),
+        }
+    }
+
+    // Chặng 2C: Xác minh bảng dải & step 11-22 bước của 9 gen TacticalRangeParams
+    let expected_range_genes: [(&str, f64, f64, f64); 9] = [
+        ("tactical_sniper.range.max_initial_sl_pct", 0.04, 0.15, 0.01),
+        ("tactical_sniper.range.max_squeeze_intensity", 0.30, 0.90, 0.05),
+        ("tactical_sniper.range.struct_sl_buffer_atr", 0.10, 2.50, 0.20),
+        ("tactical_sniper.range.max_adverse_force", 0.00, 0.50, 0.025),
+        ("tactical_sniper.range.box_lookback", 20.0, 240.0, 10.0),
+        ("tactical_sniper.range.min_box_atr", 1.50, 5.00, 0.25),
+        ("tactical_sniper.range.dead_zone_ratio", 0.25, 0.75, 0.025),
+        ("tactical_sniper.range.min_clv", 0.10, 0.90, 0.05),
+        ("tactical_sniper.range.breakout_vol_z", 1.50, 3.50, 0.10),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_range_genes {
         let def = defs
             .iter()
             .find(|(name, _)| name.ends_with(suffix))

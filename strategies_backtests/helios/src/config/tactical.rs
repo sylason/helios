@@ -200,24 +200,29 @@ impl Default for TacticalMomentumParams {
     }
 }
 
-/// 🌊 3. CHIẾN ĐỘI RANGE OSCILLATOR (Hộp Cấu Trúc Cố Định VAH/VAL/POC - Đi Ngang)
+/// 🌊 3. CHIẾN ĐỘI RANGE OSCILLATOR (Hộp Cấu Trúc Cố Định VAH/VAL/POC - Đi Ngang Không Nén)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalRangeParams {
-    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
+    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
     #[dna(min = 0.04, max = 0.15, step = 0.01)]
     pub max_initial_sl_pct: f64,
 
-    /// 2. Đệm ATR bảo vệ ngoài râu nến biên hộp (0.10 -> 2.50 ATR, Step 0.05 -> 49 nấc)
-    #[dna(min = 0.10, max = 2.50, step = 0.05)]
+    /// 2. Trần độ nén Squeeze tách biệt hoàn toàn với AbsorptionScout (0.30 -> 0.90, Step 0.05 -> 12 bước)
+    #[dna(min = 0.30, max = 0.90, step = 0.05)]
+    #[serde(default = "default_range_max_squeeze_intensity")]
+    pub max_squeeze_intensity: f64,
+
+    /// 3. Đệm ATR bảo vệ ngoài vách hộp & râu cực trị (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
+    #[dna(min = 0.10, max = 2.50, step = 0.20)]
     #[serde(default = "default_range_sl_buffer_atr")]
     pub struct_sl_buffer_atr: f64,
 
-    /// 3. Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi / cản tàu (0.02 -> 0.50, Step 0.02 -> 25 nấc)
-    #[dna(min = 0.02, max = 0.50, step = 0.02)]
+    /// 4. Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi / cản tàu (0.00 -> 0.50, Step 0.025 -> 20 bước)
+    #[dna(min = 0.00, max = 0.50, step = 0.025)]
     #[serde(default = "default_range_max_adverse_force", alias = "max_adverse_slope")]
     pub max_adverse_force: f64,
 
-    /// 4. Chu kỳ nến xác lập Hộp Cấu Trúc VAH/VAL/POC (20 -> 240 nến, Step 10 -> 23 nấc)
+    /// 5. Chu kỳ nến xác lập Hộp Cấu Trúc VAH/VAL/POC (20 -> 240 nến, Step 10 -> 22 bước)
     #[dna(min = 20.0, max = 240.0, step = 10.0)]
     #[serde(
         default = "default_range_box_lookback",
@@ -225,22 +230,22 @@ pub struct TacticalRangeParams {
     )]
     pub box_lookback: usize,
 
-    /// 5. Chiều cao hộp tối thiểu theo bội số ATR (1.50 -> 5.00 ATR, Step 0.25 -> 15 nấc)
+    /// 6. Chiều cao hộp tối thiểu theo bội số ATR (1.50 -> 5.00 ATR, Step 0.25 -> 14 bước)
     #[dna(min = 1.50, max = 5.00, step = 0.25)]
     #[serde(default = "default_range_min_box_atr")]
     pub min_box_atr: f64,
 
-    /// 6. Tỷ lệ bán kính vùng cấm Dead-Zone quanh trục POC (0.25 -> 0.70, Step 0.05 -> 10 nấc)
-    #[dna(min = 0.25, max = 0.70, step = 0.05)]
+    /// 7. Tỷ lệ bán kính vùng cấm Dead-Zone quanh trục POC (0.25 -> 0.75, Step 0.025 -> 20 bước)
+    #[dna(min = 0.25, max = 0.75, step = 0.025)]
     #[serde(default = "default_range_dead_zone_ratio")]
     pub dead_zone_ratio: f64,
 
-    /// 7. Lực nến từ chối giá CLV tối thiểu tại biên hộp (0.10 -> 0.60, Step 0.05 -> 11 nấc)
-    #[dna(min = 0.10, max = 0.60, step = 0.05)]
+    /// 8. Lực nến từ chối giá CLV tối thiểu tại biên hộp (0.10 -> 0.90, Step 0.05 -> 16 bước)
+    #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_range_min_clv")]
     pub min_clv: f64,
 
-    /// 8. Ngưỡng Z-Score Volume bùng nổ kích hoạt Anti-Breakout Veto (1.50 -> 3.50 sigma, Step 0.10 -> 21 nấc)
+    /// 9. Ngưỡng Z-Score Volume bùng nổ kích hoạt Anti-Breakout Veto (1.50 -> 3.50 sigma, Step 0.10 -> 20 bước)
     #[dna(min = 1.50, max = 3.50, step = 0.10)]
     #[serde(default = "default_range_breakout_vol_z")]
     pub breakout_vol_z: f64,
@@ -249,14 +254,7 @@ pub struct TacticalRangeParams {
     #[serde(default = "default_min_activation_score")]
     pub min_activation_score: f64,
 
-    /// 🛡️ Chốt chặn bất biến 2: Số chu kỳ chạm biên tối đa trước khi khóa hộp lão hóa (Mặc định: 4 lần)
-    #[serde(
-        default = "default_range_max_boundary_touches",
-        deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64"
-    )]
-    pub max_boundary_touches: usize,
-
-    /// 🛡️ Chốt chặn bất biến 3: Tỷ lệ R:R tối thiểu khi nhắm biên đối diện (Mặc định: 1.50)
+    /// 🛡️ Chốt chặn bất biến 2: Tỷ lệ R:R hình học tối thiểu khi nhắm biên đối diện hộp (Mặc định: 1.50)
     #[serde(default = "default_range_min_rr_ratio")]
     pub min_rr_ratio: f64,
 }
@@ -265,6 +263,7 @@ impl Default for TacticalRangeParams {
     fn default() -> Self {
         Self {
             max_initial_sl_pct: 0.15,
+            max_squeeze_intensity: default_range_max_squeeze_intensity(),
             struct_sl_buffer_atr: default_range_sl_buffer_atr(),
             max_adverse_force: default_range_max_adverse_force(),
             box_lookback: default_range_box_lookback(),
@@ -273,7 +272,6 @@ impl Default for TacticalRangeParams {
             min_clv: default_range_min_clv(),
             breakout_vol_z: default_range_breakout_vol_z(),
             min_activation_score: default_min_activation_score(),
-            max_boundary_touches: default_range_max_boundary_touches(),
             min_rr_ratio: default_range_min_rr_ratio(),
         }
     }
@@ -522,8 +520,12 @@ fn default_momentum_climax_cap() -> f64 {
     default_momentum_max_breakout_extension_atr()
 }
 
+fn default_range_max_squeeze_intensity() -> f64 {
+    0.65
+}
+
 fn default_range_sl_buffer_atr() -> f64 {
-    0.3
+    0.30
 }
 
 fn default_absorption_sl_buffer_atr() -> f64 {
@@ -568,10 +570,6 @@ fn default_range_min_clv() -> f64 {
 
 fn default_range_breakout_vol_z() -> f64 {
     2.0
-}
-
-fn default_range_max_boundary_touches() -> usize {
-    4
 }
 
 fn default_range_min_rr_ratio() -> f64 {

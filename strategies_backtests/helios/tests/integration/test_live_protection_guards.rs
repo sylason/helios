@@ -366,8 +366,6 @@ fn test_structural_sl_per_playbook_integrity() {
 
     // 3. Kiểm tra RangeOscScanner
     sensors.closes = std::sync::Arc::new(vec![1981.0; len]); // Gần BB Lower (1980)
-    sensors.stoch_range_k = std::sync::Arc::new(vec![15.0; len]);
-    sensors.stoch_range_d = std::sync::Arc::new(vec![10.0; len]);
     let mut matrix_range = MarketMatrixV3::from_sensors(&config, &sensors);
     matrix_range.trend_strength = std::sync::Arc::new(vec![0.2; len]);
     matrix_range.bb_width_norm = std::sync::Arc::new(vec![0.04; len]);

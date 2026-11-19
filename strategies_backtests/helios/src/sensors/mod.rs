@@ -26,19 +26,17 @@ impl SensorManager {
             ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0 ||
             ind.rsi_trend.period == 0 || ind.rsi_reversal.period == 0 ||
             ind.stoch_trend.period == 0 || ind.stoch_trend.k_period == 0 || ind.stoch_trend.d_period == 0 ||
-            ind.stoch_range.period == 0 || ind.stoch_range.k_period == 0 || ind.stoch_range.d_period == 0 ||
             ind.dow_structure.period == 0 || ind.cmo_micro.period == 0;
 
         if is_zero_period {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
                 NATR: {}, MicroNATR: {}, MFI: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, \
-                PriceZ: {}, VolZ: {}, RSI: (T:{},R:{}), StochTrend: ({},{},{}), StochRange: ({},{},{})",
+                PriceZ: {}, VolZ: {}, RSI: (T:{},R:{}), StochTrend: ({},{},{})",
                 ind.natr.period, ind.micro_natr.period, ind.mfi.period, ind.kama.short_period, ind.kama.long_period,
                 ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period,
                 ind.price_z_score.lookback, ind.vol_z_score.lookback, ind.rsi_trend.period, ind.rsi_reversal.period,
-                ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period,
-                ind.stoch_range.period, ind.stoch_range.k_period, ind.stoch_range.d_period
+                ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period
             );
             panic!("🚨 [HELIOS V3 FATAL] Critical indicator period is 0 in init(). Aborting to prevent silent zero-trade failure!");
         }
@@ -116,17 +114,6 @@ impl SensorManager {
         );
         s.stoch_trend_k = st_t_k;
         s.stoch_trend_d = st_t_d;
-
-        // 🎯 [TODO-AUDIT-H-03] Kích hoạt cảm biến Stochastic cho RangeOscScanner
-        let (st_r_k, st_r_d) = ctx.stoch(
-            ind.stoch_range.timeframe, "STOCH_Range", 
-            ind.stoch_range.period as u32, 
-            ind.stoch_range.k_period as u32, ind.stoch_range.k_ma_type.clone(),
-            ind.stoch_range.d_period as u32, ind.stoch_range.d_ma_type.clone(),
-            ind.stoch_range.zone
-        );
-        s.stoch_range_k = st_r_k;
-        s.stoch_range_d = st_r_d;
 
         s.vol_sma = ctx.volume_sma(ind.vol_ma.timeframe, "VolSMA", ind.vol_ma.period);
         s.z_score = ctx.z_score(ind.price_z_score.timeframe, "PriceZScore", ind.price_z_score.lookback);

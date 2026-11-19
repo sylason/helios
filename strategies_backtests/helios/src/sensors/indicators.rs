@@ -70,8 +70,6 @@ pub struct HeliosSensors {
     // --- Dedicated Per-Playbook Stochastic Sensors ---
     pub stoch_trend_k: Arc<Vec<f64>>,
     pub stoch_trend_d: Arc<Vec<f64>>,
-    pub stoch_range_k: Arc<Vec<f64>>,
-    pub stoch_range_d: Arc<Vec<f64>>,
     
     // --- Absorption Sensor (Volume SMA) ---
     pub vol_sma: Arc<Vec<f64>>,

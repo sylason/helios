@@ -423,25 +423,89 @@ mod tests {
         assert!(RangeOscScanner.scan(&tick_bad, &sensors, &matrix, &config).is_none(), "R:R < 1.50 bắt buộc phải bị VETO!");
     }
 
+    /// 🛡️ Chặng 2C — Test 1: Tách biệt bối cảnh khỏi AbsorptionScout bằng `max_squeeze_intensity`
     #[test]
-    fn test_range_bound_touch_counter_locks_after_4_touches() {
+    fn test_range_vetoes_when_market_squeezed() {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
         let mut highs = vec![2060.0; len];
         let mut lows = vec![2040.0; len];
         let mut closes = vec![2050.0; len];
-        // Hộp: VAH = 2100.0, VAL = 2000.0, POC = 2050.0, box_height = 100.0 >= 2.0 * ATR
-        // Lưu ý: Cửa sổ 40 nến tính từ (i - 40) = 9 đến i = 49. Đặt cực trị tại idx >= 10.
+        // Hộp chuẩn: VAH = 2100, VAL = 2000, POC = 2050 (đã hồi về POC tại các nến sau idx 15)
         highs[10] = 2100.0;
-        lows[10] = 2000.0; // Chạm lần 1
+        lows[15] = 2000.0;
+        lows[i] = 2002.0;
+        highs[i] = 2015.0;
+        closes[i] = 2012.0; // CLV = +0.54, delta_norm = -0.76
 
-        // Tạo thêm 3 chu kỳ chạm - nảy nữa tại các nến 15, 20, 25 (Tổng cộng đã chạm 4 lần trong quá khứ)
-        // Zone threshold = 2000 + 0.15 * 100 = 2015; Reset threshold = 2000 + 0.30 * 100 = 2030
-        // (lows mặc định 2040 > 2030 -> đã reset giữa các lần)
-        lows[15] = 2005.0; // Chạm lần 2
-        lows[20] = 2008.0; // Chạm lần 3
-        lows[25] = 2010.0; // Chạm lần 4
+        let config = HeliosConfigV3::default(); // max_squeeze_intensity = 0.65
+        let mut sensors = HeliosSensors::default();
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+
+        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
+            last_closed_trade: None,
+            actions: &mut act,
+            position: Position::default(),
+        };
+
+        // 1A: Thị trường đang nén chặt (squeeze = 0.80 > 0.65) -> PHẢI rút lui nhường AbsorptionScout
+        let mut matrix_squeezed = MarketMatrixV3::default();
+        matrix_squeezed.directional_force = Arc::new(vec![0.0; len]);
+        matrix_squeezed.squeeze_intensity = Arc::new(vec![0.80; len]);
+        assert!(
+            RangeOscScanner.scan(&tick, &sensors, &matrix_squeezed, &config).is_none(),
+            "RangeOscillator PHẢI VETO khi thị trường đang nén chặt (squeeze > max_squeeze_intensity)!"
+        );
+
+        // 1B: Cảm biến squeeze trả NaN -> PHẢI từ chối an toàn
+        let mut matrix_nan = MarketMatrixV3::default();
+        matrix_nan.directional_force = Arc::new(vec![0.0; len]);
+        matrix_nan.squeeze_intensity = Arc::new(vec![f64::NAN; len]);
+        assert!(
+            RangeOscScanner.scan(&tick, &sensors, &matrix_nan, &config).is_none(),
+            "RangeOscillator PHẢI VETO khi squeeze_intensity là NaN!"
+        );
+
+        // 1C: Thị trường đi ngang thoáng (squeeze = 0.40 <= 0.65) -> PHẢI DUYỆT Long
+        let mut matrix_open = MarketMatrixV3::default();
+        matrix_open.directional_force = Arc::new(vec![0.0; len]);
+        matrix_open.squeeze_intensity = Arc::new(vec![0.40; len]);
+        let prop = RangeOscScanner.scan(&tick, &sensors, &matrix_open, &config);
+        assert!(prop.is_some(), "RangeOscillator PHẢI DUYỆT khi hộp mở thoáng (squeeze <= max_squeeze_intensity)!");
+        assert_eq!(prop.unwrap().signal_type, SignalType::Long);
+    }
+
+    /// 🛡️ Chặng 2C — Test 2: Chặn xu hướng cầu thang 1 chiều (không có bằng chứng hồi về trục POC)
+    #[test]
+    fn test_range_vetoes_monotonic_staircase_without_poc_recovery() {
+        let len = 50;
+        let i = len - 1;
+        let mut opens = vec![2050.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
+        let mut closes = vec![2050.0; len];
+
+        // Giá trượt dần một chiều từ 2100 xuống 2000 (cầu thang đi xuống), KHÔNG BAO GIỜ hồi lại POC = 2050 sau khi chạm đáy
+        for idx in 9..i {
+            let step = (idx - 9) as f64 / ((i - 10) as f64); // 0.0 -> 1.0
+            let base = 2095.0 - 90.0 * step;
+            opens[idx] = base + 2.0;
+            highs[idx] = base + 5.0;
+            lows[idx] = base - 5.0;
+            closes[idx] = base - 2.0;
+        }
+        // Nến cuối i rút chân đẹp tại đáy cầu thang
+        opens[i] = 2003.0;
+        lows[i] = 2000.0;
+        highs[i] = 2015.0;
+        closes[i] = 2013.0;
 
         let config = HeliosConfigV3::default();
         let mut sensors = HeliosSensors::default();
@@ -449,40 +513,218 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
 
-        // KỊCH BẢN A: Nến hiện tại i chạm đáy lần thứ 5 -> PHẢI BỊ KHÓA (VETO)!
-        lows[i] = 2002.0;
-        highs[i] = 2015.0;
-        closes[i] = 2012.0;
-        let (dv_5, im_5, mut act_5, tr_5) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
-        let tick_5 = TickContext {
+        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
+        let tick = TickContext {
             i,
             equity: 1000.0,
-            data_view: &dv_5,
-            indicator_manager: &im_5,
-            trades: &tr_5,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
             last_closed_trade: None,
-            actions: &mut act_5,
+            actions: &mut act,
             position: Position::default(),
         };
-        let prop_5 = RangeOscScanner.scan(&tick_5, &sensors, &matrix, &config);
-        assert!(prop_5.is_none(), "RangeBound PHẢI VETO khi chạm biên đáy lần thứ 5 (hộp đã lão hóa)!");
 
-        // KỊCH BẢN B: Xóa bớt 1 lần chạm (chỉ còn 3 lần quá khứ + nến i là lần thứ 4) -> PHẢI ĐƯỢC DUYỆT!
-        lows[25] = 2040.0; // Hủy lần chạm 4 quá khứ
-        let (dv_4, im_4, mut act_4, tr_4) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick_4 = TickContext {
+        assert!(
+            RangeOscScanner.scan(&tick, &sensors, &matrix, &config).is_none(),
+            "RangeOscillator PHẢI VETO xu hướng cầu thang 1 chiều chưa từng hồi về trục POC!"
+        );
+    }
+
+    /// 🛡️ Chặng 2C — Test 3: Chặn vào lệnh lơ lửng xa vách hộp (râu không chạm edge_thresh = 0.5 * (1 + dead_zone))
+    #[test]
+    fn test_range_vetoes_mid_air_entry_far_from_boundary() {
+        let len = 50;
+        let i = len - 1;
+        let opens = vec![2050.0; len];
+        let mut highs = vec![2060.0; len];
+        let mut lows = vec![2040.0; len];
+        let mut closes = vec![2050.0; len];
+        // Hộp: VAH = 2100, VAL = 2000, POC = 2050, half_box = 50
+        // dead_zone = 0.50 -> edge_thresh = 0.75 -> vùng sát vách đáy <= 2012.5
+        highs[10] = 2100.0;
+        lows[15] = 2000.0;
+
+        // Nến i đóng ở 2022 (delta_norm = -0.56 <= -0.50, vượt qua dead_zone) nhưng râu chỉ xuống 2015 > 2012.5 (lơ lửng xa vách)
+        lows[i - 1] = 2020.0;
+        lows[i] = 2015.0;
+        highs[i] = 2024.0;
+        closes[i] = 2022.0; // CLV = +0.56 >= 0.35
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
+        let tick = TickContext {
             i,
             equity: 1000.0,
-            data_view: &dv_4,
-            indicator_manager: &im_4,
-            trades: &tr_4,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
             last_closed_trade: None,
-            actions: &mut act_4,
+            actions: &mut act,
             position: Position::default(),
         };
-        let prop_4 = RangeOscScanner.scan(&tick_4, &sensors, &matrix, &config);
-        assert!(prop_4.is_some(), "RangeBound PHẢI DUYỆT khi chạm biên đáy lần thứ 4 (hộp còn trong vòng đời)!");
-        assert_eq!(prop_4.unwrap().signal_type, SignalType::Long);
+
+        assert!(
+            RangeOscScanner.scan(&tick, &sensors, &matrix, &config).is_none(),
+            "RangeOscillator PHẢI VETO lệnh lơ lửng khi cụm râu không chạm vùng sát vách edge_thresh!"
+        );
+    }
+
+    /// 🛡️ Chặng 2C — Test 4: Công bằng đa thị trường (Crypto 50/50 == Forex NaN), tăng điểm mượt không bão hòa 1.00, phạt mềm ngược dòng
+    #[test]
+    fn test_range_orderflow_boost_neutral_fairness_and_soft_penalty() {
+        let len = 50;
+        let i = len - 1;
+        let opens = vec![2050.0; len];
+        let mut highs = vec![2060.0; len];
+        let mut lows = vec![2040.0; len];
+        let mut closes = vec![2050.0; len];
+        highs[10] = 2100.0;
+        lows[15] = 2000.0;
+        // Nến i rút chân vừa phải: low = 2002, high = 2018, close = 2013 -> CLV = (4026 - 4020) / 16 = 0.375 >= 0.35
+        lows[i] = 2002.0;
+        highs[i] = 2018.0;
+        closes[i] = 2013.0;
+
+        let config = HeliosConfigV3::default();
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
+            last_closed_trade: None,
+            actions: &mut act,
+            position: Position::default(),
+        };
+
+        // A. Forex / Stocks (không có Orderflow -> NaN)
+        let mut sensors_forex = HeliosSensors::default();
+        sensors_forex.atr_sl = Arc::new(vec![10.0; len]);
+        sensors_forex.orderflow_initialized = true;
+        let p_forex = RangeOscScanner.scan(&tick, &sensors_forex, &matrix, &config).expect("Forex phải PASS!");
+
+        // B. Crypto trung tính 50/50 (flow = 0.0) -> điểm PHẢI BẰNG TUYỆT ĐỐI Forex
+        let mut sensors_neutral = sensors_forex.clone();
+        sensors_neutral.orderflow_imbalance = Arc::new(vec![0.0; len]);
+        let p_neutral = RangeOscScanner.scan(&tick, &sensors_neutral, &matrix, &config).expect("Crypto 50/50 phải PASS!");
+        assert!(
+            (p_neutral.raw_score - p_forex.raw_score).abs() < 1e-12,
+            "Crypto 50/50 ({}) phải bằng điểm tuyệt đối Forex ({})!",
+            p_neutral.raw_score,
+            p_forex.raw_score
+        );
+
+        // C. Crypto thuận dòng cực đại (flow = +1.0) -> tăng điểm nhưng KHÔNG bão hòa 1.00 trên nến CLV = 0.375
+        let mut sensors_bull = sensors_forex.clone();
+        sensors_bull.orderflow_imbalance = Arc::new(vec![1.0; len]);
+        let p_bull = RangeOscScanner.scan(&tick, &sensors_bull, &matrix, &config).expect("Crypto thuận dòng phải PASS!");
+        assert!(p_bull.raw_score > p_neutral.raw_score, "Orderflow thuận dòng phải tăng raw_score!");
+        assert!(p_bull.raw_score < 0.90, "Orderflow +1.0 trên nến CLV 0.375 không được bão hòa sát 1.00 (nhận {})!", p_bull.raw_score);
+
+        // D. Crypto ngược dòng mạnh (flow = -0.60) -> phạt mềm bình phương (1 - 0.6)^2 = 0.16
+        let mut sensors_adverse = sensors_forex.clone();
+        sensors_adverse.orderflow_imbalance = Arc::new(vec![-0.60; len]);
+        let p_adverse = RangeOscScanner.scan(&tick, &sensors_adverse, &matrix, &config).expect("Crypto ngược dòng -0.60 vẫn trên sàn 0.05!");
+        let expected_adverse = p_neutral.raw_score * 0.40_f64.powi(2);
+        assert!(
+            (p_adverse.raw_score - expected_adverse).abs() < 1e-12,
+            "Soft Penalty ngược dòng sai lệch: nhận {}, kỳ vọng {}",
+            p_adverse.raw_score,
+            expected_adverse
+        );
+    }
+
+    /// 🛡️ Chặng 2C — Test 5: Độ chính xác token giá siêu nhỏ ($0.000010), SL ngoài vách hộp, chặn dir_force=NaN & nến chết 0-vol
+    #[test]
+    fn test_range_sub_cent_token_precision_and_nan_dir_force_guard() {
+        let len = 50;
+        let i = len - 1;
+        // Mô phỏng đồng meme giá siêu nhỏ quanh $0.00001000 (nhỏ hơn rất nhiều ngưỡng 1e-5 cũ)
+        let opens = vec![0.00001050; len];
+        let mut highs = vec![0.00001060; len];
+        let mut lows = vec![0.00001040; len];
+        let mut closes = vec![0.00001050; len];
+        // Hộp: VAH = 0.00001100, VAL = 0.00001000, POC = 0.00001050, box_height = 0.00000100 (10%)
+        highs[10] = 0.00001100;
+        lows[15] = 0.00001000;
+        // Nến i rút chân ngay vách đáy VAL = 0.00001000 (low = 0.00001002 > VAL -> SL phải neo dưới VAL - buffer!)
+        lows[i] = 0.00001002;
+        highs[i] = 0.00001015;
+        closes[i] = 0.00001012; // CLV = +0.538
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.atr_sl = Arc::new(vec![0.00000010; len]);
+        sensors.vol_sma = Arc::new(vec![100.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        // 5A: Token siêu nhỏ bình thường -> PHẢI PASS và SL phải neo RA NGOÀI vách hộp VAL (SL < 0.00001000)
+        let (dv_ok, im_ok, mut act_ok, tr_ok) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
+        let tick_ok = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_ok,
+            indicator_manager: &im_ok,
+            trades: &tr_ok,
+            last_closed_trade: None,
+            actions: &mut act_ok,
+            position: Position::default(),
+        };
+        let prop = RangeOscScanner.scan(&tick_ok, &sensors, &matrix, &config)
+            .expect("Token giá siêu nhỏ $0.000010 PHẢI vượt qua guard <= 1e-12!");
+        assert_eq!(prop.signal_type, SignalType::Long);
+        let sl = prop.suggested_sl.expect("Phải có SL");
+        assert!(sl < 0.00001000, "SL ({:.10}) PHẢI neo ra ngoài vách hộp VAL (0.00001000)!", sl);
+
+        // 5B: dir_force = NaN -> PHẢI chặn an toàn
+        let mut matrix_nan = MarketMatrixV3::default();
+        matrix_nan.directional_force = Arc::new(vec![f64::NAN; len]);
+        assert!(
+            RangeOscScanner.scan(&tick_ok, &sensors, &matrix_nan, &config).is_none(),
+            "RangeOscillator PHẢI VETO khi directional_force là NaN!"
+        );
+
+        // 5C: Nến chết volume = 0 trên sàn đang hoạt động (vol_sma = 100 > 0) -> PHẢI chặn
+        let mut dead_vols = vec![100.0; len];
+        dead_vols[i] = 0.0;
+        let dead_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(opens),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(dead_vols),
+            custom_columns: HashMap::new(),
+        };
+        let dv_dead = DataView::new(dead_cache);
+        let im_dead = IndicatorManager::new();
+        let mut act_dead = SmallVec::new();
+        let tr_dead = Vec::new();
+        let tick_dead = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_dead,
+            indicator_manager: &im_dead,
+            trades: &tr_dead,
+            last_closed_trade: None,
+            actions: &mut act_dead,
+            position: Position::default(),
+        };
+        assert!(
+            RangeOscScanner.scan(&tick_dead, &sensors, &matrix, &config).is_none(),
+            "RangeOscillator PHẢI VETO nến chết volume = 0 khi sàn có thanh khoản (vol_sma > 0)!"
+        );
     }
 
     #[test]
@@ -882,8 +1124,6 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_range_k = std::sync::Arc::new(vec![15.0; len]);
-        sensors.stoch_range_d = std::sync::Arc::new(vec![18.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
         sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![-0.25; len]); // Dốc cắm đầu > 0.10
 
@@ -954,8 +1194,6 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_range_k = std::sync::Arc::new(vec![15.0; len]);
-        sensors.stoch_range_d = std::sync::Arc::new(vec![12.0; len]); // K > D (Hook up)
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
         sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]); // Thị trường phẳng
 
@@ -1023,8 +1261,6 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_range_k = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_range_d = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
         sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]);
 
@@ -1071,7 +1307,7 @@ mod tests {
             position: Position::default(),
         };
 
-        // 1. Cảm biến hoàn toàn rỗng mặc định (như khi stoch_range bị tắt trong init())
+        // 1. Cảm biến hoàn toàn rỗng mặc định (ví dụ atr_sl chưa khởi tạo)
         let empty_sensors = HeliosSensors::default();
         let empty_matrix = MarketMatrixV3::default();
         let config = HeliosConfigV3::default();
@@ -1081,7 +1317,7 @@ mod tests {
         let result = scanner.scan(&tick, &empty_sensors, &empty_matrix, &config);
         assert!(result.is_none(), "RangeOscScanner phải trả về None mà không panic khi cảm biến rỗng!");
 
-        // 2. Cảm biến có BB nhưng stoch_range_k/d vẫn rỗng
+        // 2. Cảm biến có BB nhưng atr_sl vẫn rỗng
         let mut partial_sensors = HeliosSensors::default();
         partial_sensors.bb_upper = std::sync::Arc::new(vec![105.0; len]);
         partial_sensors.bb_middle = std::sync::Arc::new(vec![100.0; len]);
@@ -1091,7 +1327,7 @@ mod tests {
         partial_matrix.trend_strength = std::sync::Arc::new(vec![0.02; len]);
 
         let result2 = scanner.scan(&tick, &partial_sensors, &partial_matrix, &config);
-        assert!(result2.is_none(), "RangeOscScanner phải trả về None mà không panic khi stoch_range_k/d rỗng!");
+        assert!(result2.is_none(), "RangeOscScanner phải trả về None mà không panic khi atr_sl rỗng!");
     }
 
     
@@ -1145,8 +1381,6 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_range_k = std::sync::Arc::new(vec![15.0; len]);
-        sensors.stoch_range_d = std::sync::Arc::new(vec![12.0; len]); // Hook up
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
         sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]);
 
@@ -1225,8 +1459,6 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_range_k = std::sync::Arc::new(vec![15.0; len]);
-        sensors.stoch_range_d = std::sync::Arc::new(vec![12.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
         sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]);
 

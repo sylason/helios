@@ -1,25 +1,27 @@
-//! # RANGE BOUND SCANNER (FIXED STRUCTURAL BOX VAH/VAL/POC)
+//! # RANGE OSCILLATOR SCANNER (FIXED STRUCTURAL BOX VAH/VAL/POC — PHƯƠNG ÁN C+)
 //!
 //! ## 1. Mục đích:
-//! Khai thác trạng thái thị trường đi ngang, tích lũy không có xu hướng (Range-Bound / Choppy Market)
-//! dựa trên mô hình Hộp Cấu Trúc Cố Định (Fixed Structural Box) theo chuẩn Auction Market Theory.
-//! Thay thế hoàn toàn dải Bollinger Bands động 20 nến co giãn méo mó bằng biên trên VAH, biên dưới VAL
-//! và trục giá trị công bằng POC.
+//! Khai thác trạng thái thị trường **đi ngang có biên độ rõ ràng (không bị nén chặt)** dựa trên mô hình
+//! Hộp Cấu Trúc Cố Định `[VAL, VAH]` quanh trục cân bằng `POC = (VAL + VAH) / 2`.
+//! Tự rút lui khi độ nén `squeeze_intensity > max_squeeze_intensity` để tách biệt hoàn toàn với `AbsorptionScout`.
 //!
-//! ## 2. Logic Hoạt Động & Hệ Thống Phòng Ngự Định Lượng:
-//! - **Xác lập Hộp:** Quét cực trị N = 40 nến: VAH = max(High), VAL = min(Low), POC = (VAH + VAL) / 2.
-//! - **Chốt chặn 1 (Sàn Chi Phí Sinh Tồn):** Chiều cao hộp box_height = VAH - VAL >= 2.0 * ATR.
-//! - **Chốt chặn 2 (Dead Zone Exclusion):** Cấm giao dịch trong vùng 50% quanh trục giữa POC (|delta_norm| < 0.50).
-//! - **Chốt chặn 3 (Vector Lực Nến CLV):** Đòi hỏi CLV >= +0.35 (Long tại VAL) hoặc CLV <= -0.35 (Short tại VAH).
-//! - **Chốt chặn 4 (Chống Cản Tàu / Bắt Dao Rơi):** Cấm Long khi KAMA slope dốc xuống, cấm Short khi KAMA slope dốc lên.
-//! - **Chốt Lời & Cắt Lỗ:** TP hướng sang biên đối diện hộp (VAL -> VAH, VAH -> VAL) đạt R:R >= 1.50; SL neo dưới chân râu nến vi mô.
+//! ## 2. Luồng xử lý 4 bước (KISS, 0 số ma thuật, Universal cho Crypto / Forex / Chứng khoán):
+//! - **Bước 1 (Bối cảnh không nén & an toàn số học):** Chặn `NaN/Inf`, nến phẳng (`<= 1e-12` an toàn cho token `$0.000010`),
+//!   kiểm tra `squeeze_intensity <= max_squeeze_intensity`, và chỉ chặn nến chết `volume <= 0` khi dữ liệu có thanh khoản (`vol_sma > 0`).
+//! - **Bước 2 (Hộp ngang thật & bằng chứng hồi `POC`):** Quét hộp cố định `[VAL, VAH]` trên `(i - lookback)..(i - 1)`
+//!   (bảo toàn cú Spring/UTAD 1–2 nến), kiểm tra sàn kinh tế đa tài sản (`max(min_box_atr * ATR, 3 * Friction * Close)`),
+//!   yêu cầu râu cụm nến sát vách `edge_thresh = 0.5 * (1 + dead_zone)` và tồn tại nhịp hồi về `POC` (`t2 > t1`) để chặn cầu thang 1 chiều.
+//! - **Bước 3 (Anti-Breakout & Anti-Falling Knife):** Chặn bẫy retest sau nến `i - 1` đóng cửa phá vách hộp kèm `vol_z_score >= breakout_vol_z`,
+//!   và chặn đi ngược lực định hướng vĩ mô (`directional_force` hữu hạn & trong ngưỡng `max_adverse_force`).
+//! - **Bước 4 (Điểm Universal `Orderflow`, SL ngoài vách hộp & R:R hình học):** Kết hợp `Orderflow` ($O(1)$ từ `init()`) công bằng giữa Crypto và Forex
+//!   kèm phạt mềm bình phương `(1 + flow_dir)^2` khi ngược dòng tiền; neo SL ra ngoài vách hộp và đảm bảo `R:R >= min_rr_ratio`.
 
-use ferro_trade::strategy::TickContext;
-use crate::sensors::HeliosSensors;
-use crate::matrix::MarketMatrixV3;
-use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
 use crate::config::HeliosConfigV3;
+use crate::matrix::MarketMatrixV3;
 use crate::risk::RiskManager;
+use crate::sensors::HeliosSensors;
+use ferro_trade::strategy::TickContext;
 
 pub struct RangeOscScanner;
 
@@ -32,36 +34,83 @@ impl TacticalScanner for RangeOscScanner {
         Box::new(RangeOscScanner)
     }
 
-    fn scan(&self, tick: &TickContext, sensors: &HeliosSensors, matrix: &MarketMatrixV3, config: &HeliosConfigV3) -> Option<Proposal> {
+    fn scan(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+    ) -> Option<Proposal> {
         let i = tick.i;
         let range_cfg = &config.tactical_sniper.range;
-        let lookback = range_cfg.box_lookback.max(10).min(i);
+        let lookback = range_cfg.box_lookback.clamp(20, 240).min(i);
         if lookback < 10 {
             return None;
         }
 
-        let close = tick.closes()[i];
-        let high = tick.highs()[i];
-        let low = tick.lows()[i];
+        // =========================================================================
+        // BƯỚC 1: GUARD SỐ HỌC, BỐI CẢNH KHÔNG NÉN & CHỐNG NẾN CHẾT THANH KHOẢN
+        // =========================================================================
+        let opens = tick.opens();
+        let highs = tick.highs();
+        let lows = tick.lows();
+        let closes = tick.closes();
+        let vols = tick.volumes();
 
-        if close <= 0.0 || high.is_nan() || low.is_nan() || close.is_nan() {
+        let open = opens[i];
+        let high = highs[i];
+        let low = lows[i];
+        let close = closes[i];
+        let candle_range = high - low;
+        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+
+        // Chốt <= 1e-12 thay cho .max(1e-5) để bảo toàn độ chính xác CLV/SL cho cả token giá siêu nhỏ ($0.000010)
+        if !open.is_finite()
+            || !high.is_finite()
+            || !low.is_finite()
+            || !close.is_finite()
+            || close <= 1e-12
+            || !candle_range.is_finite()
+            || candle_range <= 1e-12
+            || !current_atr.is_finite()
+            || current_atr <= 0.0
+        {
             return None;
         }
 
-        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(1.0).max(1e-5);
-        let highs = tick.highs();
-        let lows = tick.lows();
+        // Tách biệt hoàn toàn với AbsorptionScout (2B): thị trường đang nén chặt thì RangeOscillator rút lui
+        let max_squeeze = range_cfg.max_squeeze_intensity.clamp(0.30, 0.90);
+        let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
+        if !squeeze.is_finite() || squeeze > max_squeeze {
+            return None;
+        }
 
-        // 1. Xác lập Hộp Cấu Trúc Cố Định (Fixed Structural Box) từ cực trị N nến
-        // 🛡️ BẢO TỒN HỘP CƠ SỞ: Quét trên cửa sổ [i - lookback .. i - 1] để mốc cản gốc không bị ô nhiễm bởi cú rướn nến i-1 (TODO-AUDIT-NEW-199)
+        // Thanh khoản đa thị trường: cho phép nảy biên yên ả (không ép vol_z > 0), chỉ chặn nến chết 0-volume trên sàn đang hoạt động
+        let current_vol = vols[i];
+        let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
+        if !current_vol.is_finite()
+            || (current_vol <= 0.0 && vol_sma.is_finite() && vol_sma > 0.0)
+        {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 2: XÁC LẬP HỘP CỐ ĐỊNH [VAL, VAH] & BẰNG CHỨNG ĐI NGANG QUA TRỤC POC
+        // =========================================================================
+        // Quét cửa sổ cơ sở (i - lookback)..(i - 1) để mốc cản gốc không bị nến i - 1 làm méo (bảo toàn Spring/UTAD 1–2 nến)
+        let prev_idx = i.saturating_sub(1);
+        let base_end = prev_idx;
         let mut vah = f64::NEG_INFINITY;
         let mut val = f64::INFINITY;
-        let base_end = i.saturating_sub(1);
         for idx in (i - lookback)..base_end {
             let h = highs[idx];
             let l = lows[idx];
-            if !h.is_nan() && h > vah { vah = h; }
-            if !l.is_nan() && l < val { val = l; }
+            if h.is_finite() && h > vah {
+                vah = h;
+            }
+            if l.is_finite() && l < val {
+                val = l;
+            }
         }
 
         if !vah.is_finite() || !val.is_finite() || vah <= val {
@@ -69,9 +118,12 @@ impl TacticalScanner for RangeOscScanner {
         }
 
         let box_height = vah - val;
-        // 🛡️ CHỐT CHẶN 1: Sàn chi phí sinh tồn đa tài sản (Max-Envelope Minimum Economic Height - TODO-AUDIT-NEW-198)
-        // Bắt buộc biên độ hộp >= max(min_box_atr * ATR, 3.0 * (2 * Fee + Slippage) * Close)
-        let min_box_atr = range_cfg.min_box_atr.max(1.0);
+        if !box_height.is_finite() || box_height <= 1e-12 {
+            return None;
+        }
+
+        // Sàn kinh tế đa tài sản: biên độ hộp phải vượt cả ngưỡng ATR lẫn 3x tổng ma sát phí + trượt giá 2 chiều
+        let min_box_atr = range_cfg.min_box_atr.clamp(1.50, 5.00);
         let roundtrip_friction = (2.0 * config.risk_management.risk_base.taker_fee_rate
             + config.risk_management.risk_base.slippage_allowance_pct)
             .max(0.0_f64);
@@ -81,197 +133,160 @@ impl TacticalScanner for RangeOscScanner {
         }
 
         let poc = (vah + val) * 0.5;
+        let half_box = 0.5 * box_height;
+        let delta_norm = ((close - poc) / half_box).clamp(-1.0, 1.0);
 
-        // 2. Tọa độ phân vị phi thứ nguyên trong hộp: delta_norm in [-1.0, 1.0]
-        let delta_norm = ((close - poc) / (0.5 * box_height)).clamp(-1.0, 1.0);
-
-        // 🛡️ CHỐT CHẶN 2: Vùng cấm Dead Zone quanh trục giữa POC (TODO-AUDIT-NEW-198)
-        // Triệt tiêu hoàn toàn nguy cơ cào lệnh ở vùng cân bằng quanh POC
-        let dead_zone = range_cfg.dead_zone_ratio.clamp(0.25, 0.85);
+        // Vùng cấm quanh trục giữa POC & ngưỡng sát vách hộp tự suy ra từ dead_zone (0 số ma thuật)
+        let dead_zone = range_cfg.dead_zone_ratio.clamp(0.25, 0.75);
         if delta_norm.abs() < dead_zone {
             return None;
         }
+        let edge_thresh = 0.5 * (1.0 + dead_zone);
 
-        // 3. Vector lực từ chối giá phi thứ nguyên (Close Location Value - CLV in [-1.0, 1.0])
-        let candle_range = (high - low).max(1e-5);
+        // Lực rút chân/đè đầu phi thứ nguyên CLV in [-1.0, +1.0]
         let clv = ((2.0 * close - high - low) / candle_range).clamp(-1.0, 1.0);
+        let min_clv = range_cfg.min_clv.clamp(0.10, 0.90);
 
-        let min_clv = range_cfg.min_clv.clamp(0.05, 0.90);
-        let buffer = current_atr * range_cfg.struct_sl_buffer_atr.max(0.10);
-        // Đường biên tuyến tính liên tục (Continuous Coupling Frontier): tự động đồng bộ thang đo với dead_zone và min_clv
-        let effective_min_score = range_cfg
-            .min_activation_score
-            .max(0.5 * (dead_zone + min_clv));
+        let prev_low = lows[prev_idx];
+        let prev_high = highs[prev_idx];
+        let prev_close = closes[prev_idx];
+        if !prev_low.is_finite() || !prev_high.is_finite() || !prev_close.is_finite() {
+            return None;
+        }
+
+        // Cụm râu cực trị 2 nến (i và i - 1) để vừa bảo toàn Spring/UTAD 2 nến vừa cấm vào lệnh lơ lửng xa vách
+        let low_anchor = low.min(prev_low);
+        let high_anchor = high.max(prev_high);
+        let low_anchor_norm = (low_anchor - poc) / half_box;
+        let high_anchor_norm = (high_anchor - poc) / half_box;
+
+        let is_long = if delta_norm <= -dead_zone
+            && close >= val
+            && clv >= min_clv
+            && low_anchor_norm <= -edge_thresh
+        {
+            true
+        } else if delta_norm >= dead_zone
+            && close <= vah
+            && clv <= -min_clv
+            && high_anchor_norm >= edge_thresh
+        {
+            false
+        } else {
+            return None;
+        };
+
+        // Chống xu hướng cầu thang 1 chiều: phải có bằng chứng hộp từng chạm vách tại t1 rồi hồi tới trục POC ở t2 > t1
+        // Lưu ý thứ tự: kiểm tra `if seen_edge && h >= poc` TRƯỚC `if l_norm <= -edge_thresh` để không bỏ sót nến thân rộng
+        let mut seen_edge = false;
+        let mut poc_recovered = false;
+        for idx in (i - lookback)..base_end {
+            let h = highs[idx];
+            let l = lows[idx];
+            if !h.is_finite() || !l.is_finite() {
+                continue;
+            }
+            if is_long {
+                if seen_edge && h >= poc {
+                    poc_recovered = true;
+                    break;
+                }
+                if (l - poc) / half_box <= -edge_thresh {
+                    seen_edge = true;
+                }
+            } else {
+                if seen_edge && l <= poc {
+                    poc_recovered = true;
+                    break;
+                }
+                if (h - poc) / half_box >= edge_thresh {
+                    seen_edge = true;
+                }
+            }
+        }
+        if !poc_recovered {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 3: ANTI-BREAKOUT THUẦN VOL_Z TẠI (i - 1) & ANTI-FALLING KNIFE
+        // =========================================================================
+        // Chỉ cần kiểm tra trực tiếp tại prev_idx = i - 1 (các nến <= i - 2 nằm trong hộp nên không thể đóng ngoài [VAL, VAH])
+        let breakout_vol_z = range_cfg.breakout_vol_z.clamp(1.50, 3.50);
+        let prev_vz = sensors.vol_z_score.get(prev_idx).copied().unwrap_or(f64::NAN);
+        if prev_vz.is_finite()
+            && prev_vz >= breakout_vol_z
+            && ((is_long && prev_close < val) || (!is_long && prev_close > vah))
+        {
+            return None;
+        }
+
+        // Chống bắt dao rơi / cản tàu bằng trục lực định hướng vĩ mô
+        // Nếu matrix.directional_force[i] tường minh là NaN/Inf thì chặn thẳng, tránh bị fallback nuốt thành 0.0
+        if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
+            return None;
+        }
         let dir_force = matrix.directional_force_or(i, sensors);
-        let max_adverse = range_cfg.max_adverse_force.max(0.01);
-        let max_touches = range_cfg.max_boundary_touches.max(2);
-        let breakout_vol_z = range_cfg.breakout_vol_z.max(1.0);
+        if !dir_force.is_finite() {
+            return None;
+        }
+        let max_adverse = range_cfg.max_adverse_force.clamp(0.00, 0.50);
+        if (is_long && dir_force < -max_adverse) || (!is_long && dir_force > max_adverse) {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 4: CHẤM ĐIỂM UNIVERSAL ORDERFLOW, SL NGOÀI VÁCH HỘP & R:R HÌNH HỌC
+        // =========================================================================
+        let clv_dir = if is_long { clv } else { -clv };
+        // Đọc dòng tiền thực tế O(1) từ init() (NaN trên Forex/Chứng khoán -> giữ thuần clv_dir, không phạt oan)
+        let flow_imb = sensors.orderflow_imbalance_or(i, tick);
+        let (f_conv, flow_penalty) = if flow_imb.is_finite() {
+            let flow_dir = if is_long { flow_imb } else { -flow_imb };
+            // 50/50 Crypto (flow_dir = 0) ngang điểm tuyệt đối với Forex; thuận dòng cộng nửa khoảng trống để chống bão hòa 1.00
+            let conv = clv_dir + 0.5 * (1.0 - clv_dir) * flow_dir.clamp(0.0, 1.0);
+            // Phạt mềm bình phương khi dòng tiền Taker chủ động đi ngược hướng vào lệnh
+            let pen = if flow_dir < 0.0 {
+                (1.0 + flow_dir).clamp(0.0, 1.0).powi(2)
+            } else {
+                1.0
+            };
+            (conv, pen)
+        } else {
+            (clv_dir, 1.0)
+        };
+
+        let raw_score = ((0.5 * delta_norm.abs() + 0.5 * f_conv) * flow_penalty).clamp(0.0, 1.0);
+        if raw_score < range_cfg.min_activation_score {
+            return None;
+        }
+
+        // Neo SL ra hẳn ngoài vách hộp & râu cực trị; truyền thẳng buffer cho RiskManager::sanitize_structural_sl
+        let buffer = current_atr * range_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
+        let (signal_type, raw_sl, tp) = if is_long {
+            (SignalType::Long, low_anchor.min(val) - buffer, vah)
+        } else {
+            (SignalType::Short, high_anchor.max(vah) + buffer, val)
+        };
+        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, 0.0015, buffer);
+
+        // NOTE: Giữ bất biến hình học hộp `R:R >= min_rr_ratio` (Arbiter::ev_hurdle chỉ kiểm tra `|TP - Price| / Price`, không kiểm tra R:R)
         let min_rr = range_cfg.min_rr_ratio.max(1.0);
-
-        // 🛡️ CHỐT CHẶN 5: Bộ Đếm Chu Kỳ Sống Của Hộp (Boundary Touch Counter: Chỉ Đánh Lần 2, 3, 4; Cấm Lần 5+)
-        // & Anti-Breakout Directional Volume Veto (TODO-AUDIT-NEW-197)
-        let zone_lower = val + 0.15 * box_height;
-        let reset_lower = val + 0.30 * box_height;
-        let zone_upper = vah - 0.15 * box_height;
-        let reset_upper = vah - 0.30 * box_height;
-
-        let vols = tick.volumes();
-        let mut sum_vol = 0.0;
-        let mut count_vol = 0usize;
-        for idx in (i - lookback)..i {
-            let v = vols[idx];
-            if !v.is_nan() && v > 0.0 {
-                sum_vol += v;
-                count_vol += 1;
-            }
+        let reward = if is_long { tp - close } else { close - tp };
+        let risk = if is_long { close - sl } else { sl - close };
+        if !risk.is_finite() || risk <= 1e-12 || !reward.is_finite() || reward <= 0.0 {
+            return None;
         }
-        let avg_box_vol = if count_vol > 0 { sum_vol / (count_vol as f64) } else { 1.0 };
-        let start_breakout_idx = i.saturating_sub(2);
-        let closes = tick.closes();
-
-        // 4. Định tuyến tín hiệu Long/Short
-        if delta_norm <= -dead_zone && close >= val && clv >= min_clv {
-            // 🛡️ BỘ ĐẾM CHU KỲ SỐNG: Đếm chu kỳ chạm đáy VAL bằng Schmitt Trigger Hysteresis 15%/30%
-            let mut lower_touches = 0usize;
-            let mut in_lower_zone = false;
-            for idx in (i - lookback)..=i {
-                let l = lows[idx];
-                if !l.is_nan() && l <= zone_lower {
-                    if !in_lower_zone {
-                        lower_touches += 1;
-                        in_lower_zone = true;
-                    }
-                } else if !l.is_nan() && l > reset_lower {
-                    in_lower_zone = false;
-                }
-            }
-
-            // Khóa hoàn toàn giao dịch nảy biên khi hộp đã lão hóa (chạm vượt quá max_boundary_touches)
-            if lower_touches > max_touches {
-                return None;
-            }
-
-            // 🛡️ ANTI-BREAKOUT DIRECTIONAL VOLUME VETO: Quét cụm 3 nến gần nhất (i-2..=i)
-            // Ngăn chặn cản đầu xe tăng khi có nến xả thủng đáy kèm Volume đột biến
-            for idx in start_breakout_idx..=i {
-                let vol_z = sensors.vol_z_score.get(idx).copied().unwrap_or(0.0);
-                let vol_ratio = if avg_box_vol > 0.0 { vols[idx] / avg_box_vol } else { 0.0 };
-                let is_vol_spike = vol_z >= breakout_vol_z || vol_ratio >= 2.5;
-
-                if is_vol_spike {
-                    let rng = (highs[idx] - lows[idx]).max(1e-5);
-                    let clv_idx = ((2.0 * closes[idx] - highs[idx] - lows[idx]) / rng).clamp(-1.0, 1.0);
-                    let is_downward_breakdown = (clv_idx <= -0.70 && closes[idx] <= reset_lower) || closes[idx] < val;
-                    if is_downward_breakdown {
-                        return None;
-                    }
-                }
-            }
-
-            // 🛡️ CHỐNG BẮT DAO RƠI: Cấm Long khi lực định hướng ngược xuống mạnh
-            if dir_force < -max_adverse {
-                return None;
-            }
-
-            let raw_score = (0.5 * delta_norm.abs() + 0.5 * clv).clamp(0.0, 1.0);
-            if raw_score < effective_min_score {
-                return None;
-            }
-
-            // 🛡️ BẢO VỆ CỰC TRỊ CỤM NẾN: Neo SL dưới đáy thấp nhất của cả đợt nhúng (nến i và nến i-1) (TODO-AUDIT-NEW-199)
-            let prev_idx = i.saturating_sub(1);
-            let low_anchor = low.min(lows[prev_idx]);
-            let raw_sl = low_anchor - buffer;
-            let fallback_buf = buffer.max(current_atr * 0.20);
-            let sl = RiskManager::sanitize_structural_sl(true, close, raw_sl, 0.0015, fallback_buf);
-            let tp = vah; // Chốt lời sang biên đối diện hộp (Value Area High)
-
-            // 🛡️ BỘ LỌC KỲ VỌNG TOÁN HỌC: Bắt buộc R:R >= min_rr_ratio (Tự động lọc nến quét râu quá sâu / dao rơi)
-            let reward = (tp - close).max(0.0);
-            let risk = (close - sl).max(1e-5);
-            if reward / risk < min_rr {
-                return None;
-            }
-
-            return Some(Proposal {
-                signal_type: SignalType::Long,
-                raw_score,
-                scanner_id: self.id(),
-                suggested_sl: Some(sl),
-                suggested_tp: Some(tp),
-            });
-        } else if delta_norm >= dead_zone && close <= vah && clv <= -min_clv {
-            // 🛡️ BỘ ĐẾM CHU KỲ SỐNG: Đếm chu kỳ chạm đỉnh VAH bằng Schmitt Trigger Hysteresis 15%/30%
-            let mut upper_touches = 0usize;
-            let mut in_upper_zone = false;
-            for idx in (i - lookback)..=i {
-                let h = highs[idx];
-                if !h.is_nan() && h >= zone_upper {
-                    if !in_upper_zone {
-                        upper_touches += 1;
-                        in_upper_zone = true;
-                    }
-                } else if !h.is_nan() && h < reset_upper {
-                    in_upper_zone = false;
-                }
-            }
-
-            // Khóa hoàn toàn giao dịch nảy biên khi hộp đã lão hóa (chạm vượt quá max_boundary_touches)
-            if upper_touches > max_touches {
-                return None;
-            }
-
-            // 🛡️ ANTI-BREAKOUT DIRECTIONAL VOLUME VETO: Quét cụm 3 nến gần nhất (i-2..=i)
-            // Ngăn chặn cản đầu tên lửa khi có nến mua bứt phá đỉnh kèm Volume đột biến
-            for idx in start_breakout_idx..=i {
-                let vol_z = sensors.vol_z_score.get(idx).copied().unwrap_or(0.0);
-                let vol_ratio = if avg_box_vol > 0.0 { vols[idx] / avg_box_vol } else { 0.0 };
-                let is_vol_spike = vol_z >= breakout_vol_z || vol_ratio >= 2.5;
-
-                if is_vol_spike {
-                    let rng = (highs[idx] - lows[idx]).max(1e-5);
-                    let clv_idx = ((2.0 * closes[idx] - highs[idx] - lows[idx]) / rng).clamp(-1.0, 1.0);
-                    let is_upward_breakout = (clv_idx >= 0.70 && closes[idx] >= reset_upper) || closes[idx] > vah;
-                    if is_upward_breakout {
-                        return None;
-                    }
-                }
-            }
-
-            // 🛡️ CHỐNG CẢN TÀU: Cấm Short khi lực định hướng ngược lên mạnh
-            if dir_force > max_adverse {
-                return None;
-            }
-
-            let raw_score = (0.5 * delta_norm.abs() + 0.5 * (-clv)).clamp(0.0, 1.0);
-            if raw_score < effective_min_score {
-                return None;
-            }
-
-            // 🛡️ BẢO VỆ CỰC TRỊ CỤM NẾN: Neo SL trên đỉnh cao nhất của cả đợt vọt xà UTAD (nến i và nến i-1) (TODO-AUDIT-NEW-199)
-            let prev_idx = i.saturating_sub(1);
-            let high_anchor = high.max(highs[prev_idx]);
-            let raw_sl = high_anchor + buffer;
-            let fallback_buf = buffer.max(current_atr * 0.20);
-            let sl = RiskManager::sanitize_structural_sl(false, close, raw_sl, 0.0015, fallback_buf);
-            let tp = val; // Chốt lời sang biên đối diện hộp (Value Area Low)
-
-            // 🛡️ BỘ LỌC KỲ VỌNG TOÁN HỌC: Bắt buộc R:R >= min_rr_ratio (Tự động lọc nến quét râu quá sâu / tên lửa)
-            let reward = (close - tp).max(0.0);
-            let risk = (sl - close).max(1e-5);
-            if reward / risk < min_rr {
-                return None;
-            }
-
-            return Some(Proposal {
-                signal_type: SignalType::Short,
-                raw_score,
-                scanner_id: self.id(),
-                suggested_sl: Some(sl),
-                suggested_tp: Some(tp),
-            });
+        if reward / risk < min_rr {
+            return None;
         }
 
-        None
+        Some(Proposal {
+            signal_type,
+            raw_score,
+            scanner_id: self.id(),
+            suggested_sl: Some(sl),
+            suggested_tp: Some(tp),
+        })
     }
 }
