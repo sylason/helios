@@ -62,12 +62,7 @@ pub struct HeliosSensors {
     pub bb_mom_lower: Arc<Vec<f64>>,
 
     // --- Dedicated Per-Playbook RSI Sensors ---
-    pub rsi_trend: Arc<Vec<f64>>,
     pub rsi_anomaly: Arc<Vec<f64>>,
-    
-    // --- Dedicated Per-Playbook Stochastic Sensors ---
-    pub stoch_trend_k: Arc<Vec<f64>>,
-    pub stoch_trend_d: Arc<Vec<f64>>,
     
     // --- Absorption Sensor (Volume SMA) ---
     pub vol_sma: Arc<Vec<f64>>,
@@ -80,17 +75,6 @@ pub struct HeliosSensors {
     
     // --- Risk & Execution ---
     pub atr_sl: Arc<Vec<f64>>,
-
-    // --- Dow Structure & Micro CMO (TODO-AUDIT-NEW-52) ---
-    pub dow_floor: Arc<Vec<f64>>,
-    pub dow_ceiling: Arc<Vec<f64>>,
-    pub cmo_micro: Arc<Vec<f64>>,
-
-    // --- Orthogonal Wave Sensors (TODO-AUDIT-NEW-179 & TODO-AUDIT-NEW-180) ---
-    pub impulse_floor: Arc<Vec<f64>>,
-    pub impulse_ceiling: Arc<Vec<f64>>,
-    pub cmo_trend_wave: Arc<Vec<f64>>,
-    pub cmf_trend: Arc<Vec<f64>>,
 }
 
 impl HeliosSensors {

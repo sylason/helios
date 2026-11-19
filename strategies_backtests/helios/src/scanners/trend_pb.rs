@@ -1,34 +1,34 @@
-//! # TREND PULLBACK SCANNER (TREND_PB)
+//! # TREND PULLBACK SCANNER (PHƯƠNG ÁN E+ — KISS • UNIVERSAL • 7 DNA)
 //!
 //! ## 1. Mục đích:
-//! Bắt các nhịp hồi quy có kiểm soát (Pullback / Retracement) thuận theo trục lực định hướng
-//! `(DI+ - DI-) / 100.0` kết hợp đường trung vị cấu trúc KAMA (Kaufman Adaptive Moving Average). Mục tiêu là "Mua khi giá giảm trong Trend tăng,
-//! Bán khi giá tăng trong Trend giảm" tại các vùng hỗ trợ/kháng cự động.
+//! Bắt cả hai kiểu nhịp hồi quy có kiểm soát thuận theo trục lực định hướng vĩ mô (`directional_force`)
+//! quanh đường cân bằng động `KAMA` (Kaufman Adaptive Moving Average):
+//! - **Kiểu 1 (Pullback về giá):** Giá lùi trực tiếp vào vùng đệm `KAMA` rồi rút chân / bật lên thuận chiều.
+//! - **Kiểu 2 (Pullback theo thời gian):** Trong sóng Trend khỏe, giá nghỉ đi ngang giữ vững cấu trúc 2 nến
+//!   (`close >= prev_low` cho Long / `close <= prev_high` cho Short) để chờ `KAMA` dâng lên đón.
 //!
-//! ## 2. Logic Hoạt Động & Bộ Lọc 3 Tầng An Toàn:
-//! - **Chỉ báo sử dụng:**
-//!   + `directional_force`: Lực định hướng ròng `(DI+ - DI-) / 100.0` làm la bàn xu hướng.
-//!   + `kama_mid`: Đường trung vị KAMA đóng vai trò hỗ trợ/kháng cự động.
-//!   + `stoch_trend_k`: Stochastic nhận diện nhịp hạ nhiệt tạm thời của giá.
-//!   + `rsi_trend`: Trần/Sàn RSI bảo vệ chống mua đu đỉnh hoặc bán đu đáy.
-//!   + `clv` (Close Location Value): Đạo hàm vị trí nến xác nhận nến phản ứng thuận chiều.
-//! - **Quy trình Chấm Điểm & Phê Duyệt:**
-//!   + Bước 1: Kiểm tra lực định hướng đủ mạnh (`|dir_force| >= min_force`).
-//!   + Bước 2: Kiểm tra khoảng cách `delta_kama` nằm trong hộp an toàn `[-inval_floor, max_dist]`.
-//!   + Bước 3: Stochastic đã hạ nhiệt + RSI chưa chạm trần cực đại.
-//!   + Bước 4: CLV xác nhận đóng nến thuận chiều (Long cấm nến đỏ, Short cấm nến xanh).
-//! - **Thiết lập Vị thế:**
-//!   + Long: `suggested_sl` neo dưới đáy nhịp hồi hoặc hỗ trợ KAMA: `low.min(kama_mid) - buffer`.
-//!   + Short: `suggested_sl` neo trên đỉnh nhịp hồi hoặc kháng cự KAMA: `high.max(kama_mid) + buffer`.
-//!   + Take Profit: `None` (để Trailing Stop Loss trong `RiskManager` tự động thả diều lợi nhuận).
+//! ## 2. Luồng Xử Lý 4 Bước (0 số ma thuật, Universal cho Crypto / Forex / Chứng khoán / Token giá siêu nhỏ):
+//! - **Bước 1 (An toàn số học & Thanh khoản đa thị trường):** Yêu cầu `i >= 1`, đọc cảm biến & OHLCV an toàn
+//!   qua `.get(i)`, guard `<= 1e-12` (bỏ `.max(1e-5)` để bảo toàn token `$0.000010`), chặn tường minh
+//!   `matrix.directional_force[i] = NaN/Inf`, và chỉ chặn nến chết `0-vol` trên sàn có thanh khoản (`vol_sma > 0`).
+//! - **Bước 2 (Xu hướng vĩ mô & Vùng đón `KAMA`):** Kiểm tra `|dir_force| >= min_directional_force`,
+//!   khoảng cách chuẩn hóa đa khung theo `kama_equiv_atr = ATR * sqrt(T_kama / T_atr)` nằm trong
+//!   `[-inval_floor, +max_dist]`, và chặn đu đỉnh/đu đáy bằng `|z_score| <= max_boundary_z`.
+//! - **Bước 3 (Nến đỡ nhịp hồi & Giữ cấu trúc 2 nến):** Dùng `CLV` lưỡng cực chuẩn `[-1.0, +1.0]`
+//!   (`clv_dir >= min_clv`, nhận cả nến xanh lẫn Hammer thân đỏ rút râu) kết hợp giữ vững đáy/đỉnh nến `i - 1`.
+//! - **Bước 4 (Chấm điểm 50/50 + Universal `Orderflow` Soft Penalty & SL 2 nến):**
+//!   - Trụ 1 (`50%`): `0.5 * (f_force + f_dist)` với `f_dist` đối xứng liên tục hai phía quanh `KAMA`.
+//!   - Trụ 2 (`50%`): `clv_dir` + áp lực Taker `orderflow_imbalance_or` ($O(1)$ từ `init()`, trung lập trên Forex),
+//!     phạt mềm bình phương `(1 + flow_dir)^2` khi phe Taker đánh ngược chiều.
+//!   - SL cấu trúc 2 nến `low.min(prev_low) - buffer` (Long) / `high.max(prev_high) + buffer` (Short), `TP = None`.
 
 use ferro_trade::strategy::TickContext;
-use crate::sensors::HeliosSensors;
-use crate::matrix::MarketMatrixV3;
-use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
 use crate::config::HeliosConfigV3;
-use crate::sensors::normalizer::{sat_unbounded, sat_proximity, convex_combine};
+use crate::matrix::MarketMatrixV3;
 use crate::risk::RiskManager;
+use crate::sensors::normalizer::{sat_proximity, sat_unbounded};
+use crate::sensors::HeliosSensors;
 
 pub struct TrendPBScanner;
 
@@ -41,232 +41,168 @@ impl TacticalScanner for TrendPBScanner {
         Box::new(TrendPBScanner)
     }
 
-    fn scan(&self, tick: &TickContext, sensors: &HeliosSensors, matrix: &MarketMatrixV3, config: &HeliosConfigV3) -> Option<Proposal> {
+    fn scan(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+    ) -> Option<Proposal> {
         let i = tick.i;
+        if i == 0 {
+            return None;
+        }
+        let prev_i = i - 1;
         let pb_cfg = &config.tactical_sniper.pullback;
-        
-        let dir_force = matrix.directional_force_or(i, sensors);
+
+        // =========================================================================
+        // BƯỚC 1: AN TOÀN SỐ HỌC, BẢO TOÀN TOKEN GIÁ SIÊU NHỎ & NẾN CHẾT THANH KHOẢN
+        // =========================================================================
+        let open = tick.opens().get(i).copied().unwrap_or(f64::NAN);
+        let high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
+        let low = tick.lows().get(i).copied().unwrap_or(f64::NAN);
+        let close = tick.closes().get(i).copied().unwrap_or(f64::NAN);
+        let prev_high = tick.highs().get(prev_i).copied().unwrap_or(f64::NAN);
+        let prev_low = tick.lows().get(prev_i).copied().unwrap_or(f64::NAN);
+        let tr_span = high - low;
+
         let kama_mid = sensors.kama_mid.get(i).copied().unwrap_or(f64::NAN);
-        let stoch_k = sensors.stoch_trend_k.get(i).copied().unwrap_or(f64::NAN);
-        let rsi = sensors.rsi_trend.get(i).copied().unwrap_or(f64::NAN);
-        let z_score = sensors.z_score.get(i).copied().unwrap_or(0.0);
-        let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
+        let z_score = sensors.z_score.get(i).copied().unwrap_or(f64::NAN);
+        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
-        if dir_force.is_nan() || kama_mid.is_nan() || stoch_k.is_nan() || rsi.is_nan() || z_score.is_nan() || squeeze.is_nan() {
+        if !open.is_finite()
+            || !high.is_finite()
+            || !low.is_finite()
+            || !close.is_finite()
+            || !prev_high.is_finite()
+            || !prev_low.is_finite()
+            || close <= 1e-12
+            || low <= 1e-12
+            || prev_low <= 1e-12
+            || high < low
+            || prev_high < prev_low
+            || !tr_span.is_finite()
+            || tr_span <= 1e-12
+            || !kama_mid.is_finite()
+            || kama_mid <= 1e-12
+            || !z_score.is_finite()
+            || !current_atr.is_finite()
+            || current_atr <= 0.0
+        {
             return None;
         }
 
-        let min_force = pb_cfg.min_directional_force.max(1e-4);
-        if dir_force.abs() < min_force {
-            return None; // Lực định hướng chưa đủ mạnh để hình thành xu hướng
-        }
-
-        let close = tick.closes()[i];
-        let low = tick.lows()[i];
-        let high = tick.highs()[i];
-
-        // 🧱 PHÒNG THỦ CHOP ZONE & NGOẠI LỆ CỜ TIẾP DIỄN (HIGH TIGHT / CONTINUATION FLAG):
-        // Chop Zone là đất diễn của range_osc; TrendPB chỉ vượt trần Squeeze khi lực định hướng vượt trội (>= 2x min_force)
-        // VÀ giá nến giữ vững đồng pha phía trên trục KAMA_mid (Long) hoặc dưới KAMA_mid (Short) (khóa nhiễu vi mô 5m).
-        let is_continuation_flag = dir_force.abs() >= 2.0 * min_force
-            && ((dir_force > 0.0 && close >= kama_mid) || (dir_force < 0.0 && close <= kama_mid));
-
-        if squeeze > pb_cfg.max_squeeze_intensity && !is_continuation_flag {
-            return None;
-        }
-
-        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(1.0).max(1e-5);
-        let buffer_mult = pb_cfg.struct_sl_buffer_atr.clamp(0.10, 2.00);
-        let buffer = current_atr * buffer_mult;
-
-        // 🧭 Quy đổi ATR vi mô sang hệ quy chiếu khung thời gian KAMA (Scale-Invariant MTF ATR):
-        // sqrt(T_kama / T_atr) bảo đảm delta_kama luôn nhất quán dù KAMA chạy ở 15m, 1h hay 4h (TODO-SEM-02 / TODO-AUDIT-NEW-38)
+        // Quy đổi ATR vi mô sang hệ quy chiếu khung KAMA qua căn bậc hai thời gian (Scale-Invariant MTF ATR)
+        // Không dùng .max(1e-5) để bảo toàn tỷ lệ delta_kama cho cả token giá siêu nhỏ ($0.000010)
         let kama_tf_mins = config.indicators.kama.timeframe.to_minutes().max(1) as f64;
         let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
-        let kama_equiv_atr = (current_atr * (kama_tf_mins / atr_tf_mins).max(1.0).sqrt()).max(1e-5);
-        let max_dist = pb_cfg.max_pullback_dist_atr.max(0.10);
-        let inval_floor = pb_cfg.invalidation_buffer_atr.max(0.05);
+        let kama_equiv_atr = current_atr * (kama_tf_mins / atr_tf_mins).max(1.0).sqrt();
+        if !kama_equiv_atr.is_finite() || kama_equiv_atr <= 0.0 {
+            return None;
+        }
 
-        let cmo = sensors.cmo_micro.get(i).copied().unwrap_or(0.0);
-        let prev_cmo = if i >= 1 {
-            sensors.cmo_micro.get(i - 1).copied().unwrap_or(cmo)
+        // Chặn tường minh nếu matrix.directional_force[i] bị đánh dấu NaN/Inf (tránh fallback nuốt thành 0.0)
+        if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
+            return None;
+        }
+        let dir_force = matrix.directional_force_or(i, sensors);
+        if !dir_force.is_finite() {
+            return None;
+        }
+
+        // Thanh khoản đa thị trường: chạy mượt trên Forex (volume = 0, vol_sma = 0);
+        // chỉ chặn nến chết 0-vol trên sàn đang có thanh khoản hoạt động (vẫn cho phép nhịp hồi cạn cung)
+        let current_vol = tick.volumes().get(i).copied().unwrap_or(f64::NAN);
+        let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
+        if !current_vol.is_finite()
+            || (current_vol <= 0.0 && vol_sma.is_finite() && vol_sma > 0.0)
+        {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 2: XU HƯỚNG VĨ MÔ & VÙNG ĐÓN CÂN BẰNG ĐỘNG KAMA (CHỐNG ĐU ĐỈNH/ĐÁY)
+        // =========================================================================
+        let min_force = pb_cfg.min_directional_force.clamp(0.025, 0.30);
+        if dir_force.abs() < min_force {
+            return None;
+        }
+        let is_long = dir_force >= min_force;
+
+        let max_dist = pb_cfg.max_pullback_dist_atr.clamp(0.50, 3.50);
+        let inval_floor = pb_cfg.invalidation_buffer_atr.clamp(0.10, 1.50);
+        let delta_kama = if is_long {
+            (close - kama_mid) / kama_equiv_atr
         } else {
-            cmo
+            (kama_mid - close) / kama_equiv_atr
+        };
+        if !delta_kama.is_finite() || delta_kama < -inval_floor || delta_kama > max_dist {
+            return None;
+        }
+
+        let max_z = pb_cfg.max_boundary_z.clamp(0.60, 2.60);
+        if (is_long && z_score > max_z) || (!is_long && z_score < -max_z) {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 3: NẾN ĐỠ NHỊP HỒI (CLV LƯỠNG CỰC [-1, +1]) & GIỮ CẤU TRÚC 2 NẾN
+        // =========================================================================
+        let clv = ((2.0 * close - (high + low)) / tr_span).clamp(-1.0, 1.0);
+        let clv_dir = if is_long { clv } else { -clv };
+        let min_clv = pb_cfg.min_clv.clamp(0.10, 0.90);
+        if clv_dir < min_clv || (is_long && close < prev_low) || (!is_long && close > prev_high) {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 4: CHẤM ĐIỂM 2 TRỤ (50/50) + ORDERFLOW SOFT PENALTY & SL CẤU TRÚC 2 NẾN
+        // =========================================================================
+        // Trụ 1 (50% Setup Quality): Độ mạnh xu hướng + Độ gần trục cân bằng KAMA hai phía liên tục
+        let f_force = sat_unbounded(dir_force.abs(), min_force);
+        let f_dist = if delta_kama >= 0.0 {
+            sat_proximity(delta_kama, max_dist)
+        } else {
+            sat_proximity(-delta_kama, inval_floor)
+        };
+        let f_setup = 0.5 * (f_force + f_dist);
+
+        // Trụ 2 (50% Trigger & Pure Orderflow): công bằng giữa Crypto (50/50) và Forex/Chứng khoán (NaN)
+        let flow_imb = sensors.orderflow_imbalance_or(i, tick);
+        let (f_conv, flow_penalty) = if flow_imb.is_finite() {
+            let flow_dir = if is_long { flow_imb } else { -flow_imb };
+            let conv = clv_dir + 0.5 * (1.0 - clv_dir) * flow_dir.clamp(0.0, 1.0);
+            let pen = if flow_dir < 0.0 {
+                (1.0 + flow_dir).clamp(0.0, 1.0).powi(2)
+            } else {
+                1.0
+            };
+            (conv, pen)
+        } else {
+            (clv_dir, 1.0)
         };
 
-        // Đạo hàm vi phân gradient nến: Close Location Value (CLV) [-1.0, +1.0]
-        let tr_span = (high - low).max(1e-6);
-        let clv = (2.0 * close - (high + low)) / tr_span;
-
-        let f_slope = sat_unbounded(dir_force.abs(), min_force);
-
-        // -------------------------------------------------------------------------
-        // 1. CHIẾN ĐỘI PULLBACK LONG (Lực Định Hướng Dương + Hồi Quy Vi Mô + Lực Cầu Rút Chân)
-        // -------------------------------------------------------------------------
-        if dir_force > min_force {
-            // 🛡️ CHỐT CHẶN VETO CẤU TRÚC BẬC THANG DOW (TODO-AUDIT-NEW-52):
-            // Bảo vệ đáy sóng xoay chiều Higher Low (Swing Low cũ). Nếu giá đâm thủng đáy này -> VETO!
-            let dow_floor = sensors.dow_floor.get(i).copied().unwrap_or(f64::NAN);
-            if dow_floor.is_nan() || close < dow_floor {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN TỶ LỆ HỒI QUY CỰC ĐẠI (TODO-AUDIT-NEW-180 Part 1):
-            // Đo biên độ sóng đẩy impulse_range = impulse_ceiling - impulse_floor
-            // retrace_ratio = (impulse_ceiling - close) / impulse_range <= max_retracement_ratio
-            let imp_floor = sensors.impulse_floor.get(i).copied().unwrap_or(f64::NAN);
-            let imp_ceiling = sensors.impulse_ceiling.get(i).copied().unwrap_or(f64::NAN);
-            if !imp_floor.is_finite() || !imp_ceiling.is_finite() || imp_ceiling <= imp_floor {
-                return None;
-            }
-            let impulse_range = (imp_ceiling - imp_floor).max(current_atr * 0.1);
-            let retrace_ratio = ((imp_ceiling - close) / impulse_range).clamp(0.0, 2.0);
-            if retrace_ratio > pb_cfg.max_retracement_ratio {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN BẤT ĐỐI XỨNG VẬN TỐC SÓNG (TODO-AUDIT-NEW-180 Part 2):
-            // cmo_trend_wave [-1.0, 1.0]: Nếu nhịp hồi xả dốc đứng (thác đổ), cmo < min_wave_cmo -> VETO!
-            let wave_cmo = sensors.cmo_trend_wave.get(i).copied().unwrap_or(f64::NAN);
-            if !wave_cmo.is_finite() || wave_cmo < pb_cfg.min_wave_cmo {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN DÒNG TIỀN TÍCH LŨY / CẠN CUNG NO-SUPPLY (TODO-AUDIT-NEW-179):
-            // cmf_trend [-1.0, 1.0]: Nếu xuất hiện áp lực xả hàng độc hại (toxic flow), cmf < min_cmf_trend -> VETO!
-            let cmf_val = sensors.cmf_trend.get(i).copied().unwrap_or(f64::NAN);
-            if !cmf_val.is_finite() || cmf_val < pb_cfg.min_cmf_trend {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN KHOẢNG CÁCH KAMA (TODO-AUDIT-NEW-38):
-            // delta_kama < -inval_floor: Giá đâm thủng sâu qua hỗ trợ KAMA (Breakdown Trap) -> VETO!
-            // delta_kama > max_dist: Giá lơ lửng trên không trung xa KAMA (Floating Ghost Pullback) -> VETO!
-            let delta_kama = (close - kama_mid) / kama_equiv_atr;
-            if delta_kama < -inval_floor || delta_kama > max_dist {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN BIÊN ĐỘ (BOUNDARY GUARD): Chống mua đu đỉnh Climax phân phối (Z > max_boundary_z)
-            if z_score > pb_cfg.max_boundary_z {
-                return None;
-            }
-
-            // Chốt chặn 1: Vùng hạ nhiệt Stochastic vi mô & Trần RSI an toàn (Single Responsibility)
-            let stoch_thresh = pb_cfg.stoch_pullback_thresh.max(1.0);
-            if stoch_k > stoch_thresh || rsi > pb_cfg.rsi_max_cap {
-                return None;
-            }
-
-            // 🛡️ Chốt chặn 2: Xác nhận nảy lên thuận xu hướng vi mô (CMO 1m & CLV >= min_clv - TODO-AUDIT-NEW-52)
-            if cmo < prev_cmo || clv < pb_cfg.min_clv {
-                return None;
-            }
-
-            let f_dist = sat_proximity(delta_kama.abs(), max_dist);
-            let f_stoch = sat_proximity(stoch_k, stoch_thresh);
-            let f_clv = ((clv - pb_cfg.min_clv) / (1.0 - pb_cfg.min_clv).max(1e-4)).clamp(0.0, 1.0);
-            let score_long = convex_combine(&[f_slope, f_dist, f_stoch, f_clv], &[0.35, 0.25, 0.20, 0.20]);
-
-            if score_long >= pb_cfg.min_activation_score {
-                // 🛡️ Structural SL neo thích ứng ra ngoài đáy sóng xoay chiều Dow và đáy nến vi mô + đệm ATR
-                let struct_floor = dow_floor.min(low);
-                let sl = RiskManager::sanitize_structural_sl(true, close, struct_floor - buffer, 0.0015, buffer);
-
-                return Some(Proposal {
-                    signal_type: SignalType::Long,
-                    raw_score: score_long,
-                    scanner_id: self.id(),
-                    suggested_sl: Some(sl),
-                    suggested_tp: None,
-                });
-            }
-        }
-        // -------------------------------------------------------------------------
-        // 2. CHIẾN ĐỘI PULLBACK SHORT (Lực Định Hướng Âm + Hồi Quy Vi Mô + Lực Cung Đè Đỉnh)
-        // -------------------------------------------------------------------------
-        else if dir_force < -min_force {
-            // 🛡️ CHỐT CHẶN VETO CẤU TRÚC BẬC THANG DOW (TODO-AUDIT-NEW-52):
-            // Bảo vệ đỉnh sóng xoay chiều Lower High (Swing High cũ). Nếu giá đâm thủng đỉnh này -> VETO!
-            let dow_ceiling = sensors.dow_ceiling.get(i).copied().unwrap_or(f64::NAN);
-            if dow_ceiling.is_nan() || close > dow_ceiling {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN TỶ LỆ HỒI QUY CỰC ĐẠI (TODO-AUDIT-NEW-180 Part 1):
-            // Đo biên độ sóng đẩy impulse_range = impulse_ceiling - impulse_floor
-            // retrace_ratio = (close - impulse_floor) / impulse_range <= max_retracement_ratio
-            let imp_floor = sensors.impulse_floor.get(i).copied().unwrap_or(f64::NAN);
-            let imp_ceiling = sensors.impulse_ceiling.get(i).copied().unwrap_or(f64::NAN);
-            if !imp_floor.is_finite() || !imp_ceiling.is_finite() || imp_ceiling <= imp_floor {
-                return None;
-            }
-            let impulse_range = (imp_ceiling - imp_floor).max(current_atr * 0.1);
-            let retrace_ratio = ((close - imp_floor) / impulse_range).clamp(0.0, 2.0);
-            if retrace_ratio > pb_cfg.max_retracement_ratio {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN BẤT ĐỐI XỨNG VẬN TỐC SÓNG (TODO-AUDIT-NEW-180 Part 2):
-            // cmo_trend_wave [-1.0, 1.0]: Nếu nhịp hồi đẩy tăng tốc chớp nhoáng, wave_cmo > -min_wave_cmo -> VETO!
-            let wave_cmo = sensors.cmo_trend_wave.get(i).copied().unwrap_or(f64::NAN);
-            if !wave_cmo.is_finite() || wave_cmo > -pb_cfg.min_wave_cmo {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN DÒNG TIỀN PHÂN PHỐI / CẠN CẦU NO-DEMAND (TODO-AUDIT-NEW-179):
-            // cmf_trend [-1.0, 1.0]: Nếu xuất hiện lực gom hàng ngược xu hướng, cmf > -min_cmf_trend -> VETO!
-            let cmf_val = sensors.cmf_trend.get(i).copied().unwrap_or(f64::NAN);
-            if !cmf_val.is_finite() || cmf_val > -pb_cfg.min_cmf_trend {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN KHOẢNG CÁCH KAMA (TODO-AUDIT-NEW-38):
-            // delta_kama < -inval_floor: Giá đâm thủng sâu lên trên kháng cự KAMA (Breakout Invalidation) -> VETO!
-            // delta_kama > max_dist: Giá lơ lửng ở đáy sâu xa KAMA (Floating Ghost Short) -> VETO!
-            let delta_kama = (kama_mid - close) / kama_equiv_atr;
-            if delta_kama < -inval_floor || delta_kama > max_dist {
-                return None;
-            }
-
-            // 🛡️ CHỐT CHẶN BIÊN ĐỘ (BOUNDARY GUARD): Chống bán đuổi đáy Climax hoảng loạn (Z < -max_boundary_z)
-            if z_score < -pb_cfg.max_boundary_z {
-                return None;
-            }
-
-            // Chốt chặn 1: Vùng hạ nhiệt Stochastic vi mô & Sàn RSI an toàn (Single Responsibility)
-            let stoch_thresh = pb_cfg.stoch_pullback_thresh.max(1.0);
-            if stoch_k < (100.0 - stoch_thresh) || rsi < (100.0 - pb_cfg.rsi_max_cap) {
-                return None;
-            }
-
-            // 🛡️ Chốt chặn 2: Xác nhận cắm đầu thuận xu hướng vi mô (CMO 1m & CLV <= -min_clv - TODO-AUDIT-NEW-52)
-            if cmo > prev_cmo || clv > -pb_cfg.min_clv {
-                return None;
-            }
-
-            let delta_short = delta_kama.abs();
-            let f_dist = sat_proximity(delta_short, max_dist);
-            let stoch_dist = (100.0 - stoch_k).max(0.0);
-            let f_stoch = sat_proximity(stoch_dist, stoch_thresh);
-            let f_clv = ((-clv - pb_cfg.min_clv) / (1.0 - pb_cfg.min_clv).max(1e-4)).clamp(0.0, 1.0);
-            let score_short = convex_combine(&[f_slope, f_dist, f_stoch, f_clv], &[0.35, 0.25, 0.20, 0.20]);
-
-            if score_short >= pb_cfg.min_activation_score {
-                // 🛡️ Structural SL neo thích ứng ra ngoài đỉnh sóng xoay chiều Dow và đỉnh nến vi mô + đệm ATR
-                let struct_ceil = dow_ceiling.max(high);
-                let sl = RiskManager::sanitize_structural_sl(false, close, struct_ceil + buffer, 0.0015, buffer);
-
-                return Some(Proposal {
-                    signal_type: SignalType::Short,
-                    raw_score: score_short,
-                    scanner_id: self.id(),
-                    suggested_sl: Some(sl),
-                    suggested_tp: None,
-                });
-            }
+        let raw_score = ((0.5 * f_setup + 0.5 * f_conv) * flow_penalty).clamp(0.0, 1.0);
+        if raw_score < pb_cfg.min_activation_score {
+            return None;
         }
 
-        None
+        // Neo SL cấu trúc dưới đáy / trên đỉnh cụm 2 nến (i-1, i) + đệm ATR
+        let buffer = current_atr * pb_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
+        let (signal_type, raw_sl) = if is_long {
+            (SignalType::Long, low.min(prev_low) - buffer)
+        } else {
+            (SignalType::Short, high.max(prev_high) + buffer)
+        };
+        // TODO(Risk): Thay sàn cố định 0.0015 bằng bất biến động thích nghi đa đòn bẩy ở Chặng 3 (RiskManager)
+        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, 0.0015, buffer);
+
+        Some(Proposal {
+            signal_type,
+            raw_score,
+            scanner_id: self.id(),
+            suggested_sl: Some(sl),
+            suggested_tp: None,
+        })
     }
 }

@@ -25,97 +25,60 @@ pub struct TacticalSniperConfig {
     pub absorption: TacticalAbsorptionParams,
 }
 
-/// 🏹 1. CHIẾN ĐỘI TREND PULLBACK (Săn nhịp hồi trong xu hướng mạnh)
+/// 🏹 1. CHIẾN ĐỘI TREND PULLBACK (Chặng 2E — Săn nhịp hồi & nhịp nghỉ cân bằng KAMA, 7 DNA trực giao)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalPullbackParams {
-    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
+    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
     #[dna(min = 0.04, max = 0.15, step = 0.01)]
+    #[serde(default = "default_pullback_max_initial_sl_pct")]
     pub max_initial_sl_pct: f64,
 
-    /// Trần RSI an toàn tránh hưng phấn đỉnh sóng (50.0 -> 80.0, Step 2.0 -> 16 nấc)
-    #[dna(min = 50.0, max = 80.0, step = 2.0)]
-    #[serde(default = "default_pullback_rsi_max_cap")]
-    pub rsi_max_cap: f64,
-
-    /// Stochastic Vùng Hồi Quy (10.0 -> 50.0, Step 2.0 -> 21 nấc)
-    #[dna(min = 10.0, max = 50.0, step = 2.0)]
-    pub stoch_pullback_thresh: f64,
-
-    /// Lực định hướng ròng tối thiểu |(DI+ - DI-)/100| (0.02 -> 0.30, Step 0.02 -> 15 nấc)
-    #[dna(min = 0.02, max = 0.30, step = 0.02)]
+    /// 2. Lực định hướng ròng tối thiểu |(DI+ - DI-)/100| (0.025 -> 0.30, Step 0.025 -> 11 bước)
+    #[dna(min = 0.025, max = 0.30, step = 0.025)]
     #[serde(default = "default_pullback_min_directional_force", alias = "kama_slope_threshold")]
     pub min_directional_force: f64,
 
-    /// Khoảng cách tối đa cho phép từ giá đến KAMA qua ATR (0.50 -> 3.50 ATR, Step 0.20 -> 16 nấc)
-    #[dna(min = 0.50, max = 3.50, step = 0.20)]
+    /// 3. Khoảng cách tối đa phía thuận chiều từ giá đến KAMA (0.50 -> 3.50 ATR, Step 0.25 -> 12 bước)
+    #[dna(min = 0.50, max = 3.50, step = 0.25)]
     #[serde(default = "default_pullback_max_dist_atr")]
     pub max_pullback_dist_atr: f64,
 
-    /// Ngưỡng cắt đứt hỗ trợ gãy trend KAMA (0.10 -> 1.50 ATR, Step 0.10 -> 15 nấc)
+    /// 4. Biên nhúng tối đa dưới KAMA trước khi gãy cấu trúc xu hướng (0.10 -> 1.50 ATR, Step 0.10 -> 14 bước)
     #[dna(min = 0.10, max = 1.50, step = 0.10)]
     #[serde(default = "default_pullback_invalidation_buffer_atr")]
     pub invalidation_buffer_atr: f64,
 
-    /// Ngưỡng kích hoạt mềm Trend Pullback (Sàn kỹ thuật 0.05)
-    #[serde(default = "default_min_activation_score")]
-    pub min_activation_score: f64,
-
-    /// Đệm ATR bảo vệ qua đáy nhịp hồi vi mô (0.10 -> 2.00 ATR, Step 0.10 -> 20 nấc)
-    #[dna(min = 0.10, max = 2.00, step = 0.10)]
-    #[serde(default = "default_pullback_sl_buffer_atr")]
-    pub struct_sl_buffer_atr: f64,
-
-    /// 🛡️ CHỐT CHẶN BIÊN ĐỘ Z-SCORE (0.50 -> 3.00, Step 0.10 -> 26 nấc)
-    /// Long cấm khi Z > +max_z (đu đỉnh Climax), Short cấm khi Z < -max_z (đu đáy hoảng loạn).
-    /// Mặc định 1.60 sigma tiệm cận trần xu hướng tuyến tính sqrt(3) ≈ 1.732 sigma.
-    #[dna(min = 0.50, max = 3.00, step = 0.10)]
+    /// 5. Trần Z-Score chống mua đuổi đỉnh / bán đuổi đáy (0.60 -> 2.60, Step 0.10 -> 20 bước)
+    #[dna(min = 0.60, max = 2.60, step = 0.10)]
     #[serde(default = "default_pullback_max_boundary_z")]
     pub max_boundary_z: f64,
 
-    /// 🧱 CHỐT CHẶN VÙNG CO THẮT CHOP ZONE (0.50 -> 0.90, Step 0.05 -> 9 nấc)
-    /// Cấm mở vị thế khi BB/KC Squeeze vượt ngưỡng (nhường sân cho range_osc).
-    #[dna(min = 0.50, max = 0.90, step = 0.05)]
-    #[serde(default = "default_pullback_max_squeeze_intensity")]
-    pub max_squeeze_intensity: f64,
-
-    /// 11. Ngưỡng Phân Vị Lực Nến Tối Thiểu CLV (Close Location Value từ 0.05 -> 0.50, Step 0.05 -> 10 nấc)
-    #[dna(min = 0.05, max = 0.50, step = 0.05)]
+    /// 6. Ngưỡng CLV lưỡng cực tối thiểu [-1, +1] xác nhận nến đỡ nhịp hồi (0.10 -> 0.90, Step 0.05 -> 16 bước)
+    #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_pullback_min_clv")]
     pub min_clv: f64,
 
-    /// 12. Tỷ lệ hồi quy cực đại cho phép so với biên độ sóng đẩy (0.20 -> 0.95, Step 0.05 -> 16 nấc, TODO-AUDIT-NEW-180)
-    #[dna(min = 0.20, max = 0.95, step = 0.05)]
-    #[serde(default = "default_pullback_max_retracement_ratio")]
-    pub max_retracement_ratio: f64,
+    /// 7. Đệm ATR bảo vệ SL cấu trúc cụm 2 nến (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
+    #[dna(min = 0.10, max = 2.50, step = 0.20)]
+    #[serde(default = "default_pullback_sl_buffer_atr")]
+    pub struct_sl_buffer_atr: f64,
 
-    /// 13. Vận tốc sóng tối thiểu CMO [-1.0, 1.0] đo bất đối xứng v_impulse vs v_retrace (-0.60 -> 0.40, Step 0.05 -> 21 nấc, TODO-AUDIT-NEW-180)
-    #[dna(min = -0.60, max = 0.40, step = 0.05)]
-    #[serde(default = "default_pullback_min_wave_cmo")]
-    pub min_wave_cmo: f64,
-
-    /// 14. Dòng tiền Chaikin Money Flow tối thiểu [-1.0, 1.0] đo cạn cung/toxic flow (-0.60 -> 0.40, Step 0.05 -> 21 nấc, TODO-AUDIT-NEW-179)
-    #[dna(min = -0.60, max = 0.40, step = 0.05)]
-    #[serde(default = "default_pullback_min_cmf_trend")]
-    pub min_cmf_trend: f64,
+    /// Ngưỡng kích hoạt mềm sàn kỹ thuật (non-DNA, mặc định 0.05)
+    #[serde(default = "default_min_activation_score")]
+    pub min_activation_score: f64,
 }
 
 impl Default for TacticalPullbackParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: 0.15,
-            rsi_max_cap: default_pullback_rsi_max_cap(),
-            stoch_pullback_thresh: 30.0,
+            max_initial_sl_pct: default_pullback_max_initial_sl_pct(),
             min_directional_force: default_pullback_min_directional_force(),
             max_pullback_dist_atr: default_pullback_max_dist_atr(),
             invalidation_buffer_atr: default_pullback_invalidation_buffer_atr(),
-            min_activation_score: default_min_activation_score(),
-            struct_sl_buffer_atr: default_pullback_sl_buffer_atr(),
             max_boundary_z: default_pullback_max_boundary_z(),
-            max_squeeze_intensity: default_pullback_max_squeeze_intensity(),
             min_clv: default_pullback_min_clv(),
-            max_retracement_ratio: default_pullback_max_retracement_ratio(),
-            min_wave_cmo: default_pullback_min_wave_cmo(),
-            min_cmf_trend: default_pullback_min_cmf_trend(),
+            struct_sl_buffer_atr: default_pullback_sl_buffer_atr(),
+            min_activation_score: default_min_activation_score(),
         }
     }
 }
@@ -541,12 +504,12 @@ fn default_range_min_rr_ratio() -> f64 {
     1.50
 }
 
-fn default_pullback_min_directional_force() -> f64 {
-    0.05
+fn default_pullback_max_initial_sl_pct() -> f64 {
+    0.15
 }
 
-fn default_pullback_rsi_max_cap() -> f64 {
-    68.0
+fn default_pullback_min_directional_force() -> f64 {
+    0.05
 }
 
 fn default_pullback_max_dist_atr() -> f64 {
@@ -561,24 +524,8 @@ fn default_pullback_max_boundary_z() -> f64 {
     1.60
 }
 
-fn default_pullback_max_squeeze_intensity() -> f64 {
-    0.75
-}
-
 fn default_pullback_min_clv() -> f64 {
     0.20
-}
-
-fn default_pullback_max_retracement_ratio() -> f64 {
-    0.75
-}
-
-fn default_pullback_min_wave_cmo() -> f64 {
-    -0.10
-}
-
-fn default_pullback_min_cmf_trend() -> f64 {
-    -0.10
 }
 
 fn default_reversal_climax_vol_threshold() -> f64 {

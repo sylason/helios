@@ -135,7 +135,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
     assert!(has_pb_boundary_z, "defs phải chứa tactical_sniper.pullback.max_boundary_z!");
-    assert!(has_pb_squeeze, "defs phải chứa tactical_sniper.pullback.max_squeeze_intensity!");
+    assert!(!has_pb_squeeze, "defs KHÔNG được chứa tactical_sniper.pullback.max_squeeze_intensity sau Chặng 2E!");
     assert!(!has_max_chaos, "defs KHÔNG được chứa max_chaos_penalty (đã loại bỏ gen theo Pure Confidence FLAW-RISK.11)!");
     assert!(!has_act_score, "defs KHÔNG được chứa min_activation_score ở các Tactical Scanners!");
     let has_matrix_adx = defs.iter().any(|(name, _)| name.contains("adx_trend_threshold"));
@@ -275,31 +275,65 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 121, "DNA_WIDTH phải là 121 chiều sau Chặng 2D (dọn 4 gen ma rsi_reversal/mfi + rút reversal 12->8 gen)!");
+    assert_eq!(width, 97, "DNA_WIDTH phải là 97 chiều sau Chặng 2E (dọn 7 chỉ báo TrendPullback -18 gen + rút pullback 13->7 gen)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
 
-    let dow_tf_def = defs.iter().find(|(name, _)| name.contains("indicators.dow_structure.timeframe"));
-    assert!(dow_tf_def.is_some(), "defs phải chứa indicators.dow_structure.timeframe!");
-    let dow_p_def = defs.iter().find(|(name, _)| name.contains("indicators.dow_structure.period"));
-    assert!(dow_p_def.is_some(), "defs phải chứa indicators.dow_structure.period!");
-    let cmo_p_def = defs.iter().find(|(name, _)| name.contains("indicators.cmo_micro.period"));
-    assert!(cmo_p_def.is_some(), "defs phải chứa indicators.cmo_micro.period!");
+    // Chặng 2E: Xác minh toàn bộ 7 chỉ báo độc quyền & 6 gen pullback thừa đã bị gỡ sạch khỏi không gian DNA
+    for removed_key in &[
+        "indicators.rsi_trend",
+        "indicators.stoch_trend",
+        "indicators.dow_structure",
+        "indicators.cmo_micro",
+        "indicators.impulse_wave",
+        "indicators.cmo_trend_wave",
+        "indicators.cmf_trend",
+        "tactical_sniper.pullback.rsi_max_cap",
+        "tactical_sniper.pullback.stoch_pullback_thresh",
+        "tactical_sniper.pullback.max_squeeze_intensity",
+        "tactical_sniper.pullback.max_retracement_ratio",
+        "tactical_sniper.pullback.min_wave_cmo",
+        "tactical_sniper.pullback.min_cmf_trend",
+        "stoch_climax_thresh",
+    ] {
+        assert!(
+            !defs.iter().any(|(name, _)| name.contains(removed_key)),
+            "defs KHÔNG được chứa gen đã gỡ bỏ '{}' sau Chặng 2E!",
+            removed_key
+        );
+    }
 
-    // Assert 3 orthogonal wave indicator defs
-    assert!(defs.iter().any(|(name, _)| name.contains("indicators.impulse_wave.timeframe")), "defs phải chứa indicators.impulse_wave.timeframe!");
-    assert!(defs.iter().any(|(name, _)| name.contains("indicators.impulse_wave.period")), "defs phải chứa indicators.impulse_wave.period!");
-    assert!(defs.iter().any(|(name, _)| name.contains("indicators.cmo_trend_wave.timeframe")), "defs phải chứa indicators.cmo_trend_wave.timeframe!");
-    assert!(defs.iter().any(|(name, _)| name.contains("indicators.cmo_trend_wave.period")), "defs phải chứa indicators.cmo_trend_wave.period!");
-    assert!(defs.iter().any(|(name, _)| name.contains("indicators.cmf_trend.timeframe")), "defs phải chứa indicators.cmf_trend.timeframe!");
-    assert!(defs.iter().any(|(name, _)| name.contains("indicators.cmf_trend.period")), "defs phải chứa indicators.cmf_trend.period!");
-
-    // Assert 3 pullback threshold defs and absence of stoch_climax_thresh
-    assert!(!defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh")), "defs không được chứa stoch_climax_thresh đã xóa bỏ!");
-    assert!(defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_retracement_ratio")), "defs phải chứa max_retracement_ratio!");
-    assert!(defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.min_wave_cmo")), "defs phải chứa min_wave_cmo!");
-    assert!(defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.min_cmf_trend")), "defs phải chứa min_cmf_trend!");
+    // Chặng 2E: Xác minh bảng dải & step 11-20 bước của 7 gen TacticalPullbackParams
+    let expected_pb_genes: [(&str, f64, f64, f64); 7] = [
+        ("tactical_sniper.pullback.max_initial_sl_pct", 0.04, 0.15, 0.01),
+        ("tactical_sniper.pullback.min_directional_force", 0.025, 0.30, 0.025),
+        ("tactical_sniper.pullback.max_pullback_dist_atr", 0.50, 3.50, 0.25),
+        ("tactical_sniper.pullback.invalidation_buffer_atr", 0.10, 1.50, 0.10),
+        ("tactical_sniper.pullback.max_boundary_z", 0.60, 2.60, 0.10),
+        ("tactical_sniper.pullback.min_clv", 0.10, 0.90, 0.05),
+        ("tactical_sniper.pullback.struct_sl_buffer_atr", 0.10, 2.50, 0.20),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_pb_genes {
+        let def = defs
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
+        match def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
+                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
+                assert!(
+                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
+                    "{} step phải là Some({}), thực tế {:?}",
+                    suffix,
+                    exp_step,
+                    step
+                );
+            }
+            _ => panic!("{} phải là ParamDefinition::Range", suffix),
+        }
+    }
 
     let mom_sqz_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.squeeze_threshold"));
     assert!(mom_sqz_def.is_some(), "defs phải chứa tactical_sniper.momentum.squeeze_threshold!");
@@ -451,8 +485,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(ind.adx.period > 0, "adx.period must be > 0");
     assert!(ind.bbands.period > 0, "bbands.period must be > 0");
     assert!(ind.atr.period > 0, "atr.period must be > 0");
-    assert!(ind.dow_structure.period > 0, "dow_structure.period must be > 0");
-    assert!(ind.cmo_micro.period > 0, "cmo_micro.period must be > 0");
 }
 
 #[test]

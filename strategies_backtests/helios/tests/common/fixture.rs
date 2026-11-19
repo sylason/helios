@@ -22,10 +22,6 @@ pub fn mock_sensors_default(len: usize, base_price: f64) -> HeliosSensors {
     s.bb_middle = Arc::new(vec![base_price; len]);
     s.bb_lower = Arc::new(vec![base_price * 0.99; len]);
     s.atr_sl = Arc::new(vec![base_price * 0.005; len]);
-    s.impulse_floor = Arc::new(vec![base_price * 0.99; len]);
-    s.impulse_ceiling = Arc::new(vec![base_price * 1.01; len]);
-    s.cmo_trend_wave = Arc::new(vec![0.0; len]);
-    s.cmf_trend = Arc::new(vec![0.0; len]);
     s
 }
 

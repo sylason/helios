@@ -141,12 +141,12 @@ impl Strategy for HeliosStrategyV3 {
                 }
             }
 
-            // Tầng 2: Chốt chặn Boundary Guard & Chop Zone của TrendPB
+            // Tầng 2: Chốt chặn Boundary Guard của TrendPB (Gatekeeper đã phân tách Trending nên không còn cổng Squeeze riêng)
             let pb_cfg = &self.config.tactical_sniper.pullback;
             let z_score = self.sensors.z_score.get(tick.i).copied().unwrap_or(0.0);
             ledger.on_trend_pb_tick(
                 squeeze,
-                pb_cfg.max_squeeze_intensity,
+                1.0,
                 dir_force,
                 pb_cfg.min_directional_force.max(1e-4),
                 z_score,

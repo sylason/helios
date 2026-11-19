@@ -7,7 +7,6 @@ pub use normalizer::*;
 
 use std::sync::Arc;
 use ferro_trade::strategy::InitContext;
-use ferro_trade::data::Timeframe;
 use ferro_trade::indicators::factory::BulkIndicatorFactory;
 use crate::config::IndicatorsConfig;
 
@@ -23,20 +22,16 @@ impl SensorManager {
             ind.kama.short_period == 0 || ind.kama.long_period == 0 ||
             ind.adx.period == 0 || ind.bbands.period == 0 || ind.bbands_momentum.period == 0 || ind.atr.period == 0 ||
             ind.vol_ma.period == 0 ||
-            ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0 ||
-            ind.rsi_trend.period == 0 ||
-            ind.stoch_trend.period == 0 || ind.stoch_trend.k_period == 0 || ind.stoch_trend.d_period == 0 ||
-            ind.dow_structure.period == 0 || ind.cmo_micro.period == 0;
+            ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0;
 
         if is_zero_period {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
                 NATR: {}, MicroNATR: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, \
-                PriceZ: {}, VolZ: {}, RSI_Trend: {}, StochTrend: ({},{},{})",
+                PriceZ: {}, VolZ: {}",
                 ind.natr.period, ind.micro_natr.period, ind.kama.short_period, ind.kama.long_period,
                 ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period,
-                ind.price_z_score.lookback, ind.vol_z_score.lookback, ind.rsi_trend.period,
-                ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period
+                ind.price_z_score.lookback, ind.vol_z_score.lookback
             );
             panic!("🚨 [HELIOS V3 FATAL] Critical indicator period is 0 in init(). Aborting to prevent silent zero-trade failure!");
         }
@@ -97,60 +92,10 @@ impl SensorManager {
         s.kc_upper = kc_u;
         s.kc_lower = kc_l;
 
-        // DEDICATED PER-PLAYBOOK RSI SENSORS
-        s.rsi_trend = ctx.rsi(ind.rsi_trend.timeframe, "RSI_Trend", ind.rsi_trend.period);
-
-        // DEDICATED PER-PLAYBOOK STOCHASTIC SENSORS
-        let (st_t_k, st_t_d) = ctx.stoch(
-            ind.stoch_trend.timeframe, "STOCH_Trend", 
-            ind.stoch_trend.period as u32, 
-            ind.stoch_trend.k_period as u32, ind.stoch_trend.k_ma_type.clone(),
-            ind.stoch_trend.d_period as u32, ind.stoch_trend.d_ma_type.clone(),
-            ind.stoch_trend.zone
-        );
-        s.stoch_trend_k = st_t_k;
-        s.stoch_trend_d = st_t_d;
-
         s.vol_sma = ctx.volume_sma(ind.vol_ma.timeframe, "VolSMA", ind.vol_ma.period);
         s.z_score = ctx.z_score(ind.price_z_score.timeframe, "PriceZScore", ind.price_z_score.lookback);
         s.vol_z_score = ctx.z_score_volume(ind.vol_z_score.timeframe, "VolZScore", ind.vol_z_score.lookback);
         s.atr_sl = ctx.atr(ind.atr.timeframe, "ATR_SL", ind.atr.period);
-
-        // 🏛️ [TODO-AUDIT-NEW-52] Kênh cấu trúc đỉnh/đáy bậc thang Dow Theory & CMO Vi mô
-        let (dow_floor, dow_ceiling) = ctx.dow_structure(
-            ind.dow_structure.timeframe,
-            "DowStructure",
-            ind.dow_structure.period,
-        );
-        s.dow_floor = dow_floor;
-        s.dow_ceiling = dow_ceiling;
-
-        s.cmo_micro = ctx.cmo(
-            Timeframe::T1m,
-            "CmoMicro",
-            ind.cmo_micro.period,
-        );
-
-        // 🌊 [TODO-AUDIT-NEW-179 & NEW-180] Cảm biến sóng trực giao: Impulse Wave, CMO Trend Wave, CMF Trend
-        let (imp_floor, imp_ceiling) = ctx.dow_structure(
-            ind.impulse_wave.timeframe,
-            "ImpulseWave",
-            ind.impulse_wave.period,
-        );
-        s.impulse_floor = imp_floor;
-        s.impulse_ceiling = imp_ceiling;
-
-        s.cmo_trend_wave = ctx.cmo(
-            ind.cmo_trend_wave.timeframe,
-            "CmoTrendWave",
-            ind.cmo_trend_wave.period,
-        );
-
-        s.cmf_trend = ctx.cmf(
-            ind.cmf_trend.timeframe,
-            "CmfTrend",
-            ind.cmf_trend.period,
-        );
 
         // 🛡️ FLAW-REG.10 & TODO-AUDIT-NEW-37: Tính độ dốc chuẩn hóa của trục giữa Bollinger Bands (SMA 20) qua ATR
         let k_bars = ind.bbands.timeframe.to_minutes().max(1) as usize;

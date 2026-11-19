@@ -266,8 +266,6 @@ fn test_structural_sl_per_playbook_integrity() {
 
     let mut config = HeliosConfigV3::default();
     config.tactical_sniper.pullback.min_directional_force = 0.05;
-    config.tactical_sniper.pullback.stoch_pullback_thresh = 30.0;
-    config.tactical_sniper.pullback.rsi_max_cap = 70.0;
     config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
     config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
     config.tactical_sniper.pullback.min_activation_score = 0.1;
@@ -301,8 +299,6 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
     sensors.mdi = std::sync::Arc::new(vec![15.0; len]); // Force = +0.15 -> Long
     sensors.kama_mid = std::sync::Arc::new(vec![1995.0; len]);
-    sensors.stoch_trend_k = std::sync::Arc::new(vec![20.0; len]);
-    sensors.rsi_trend = std::sync::Arc::new(vec![40.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
@@ -311,12 +307,6 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.kc_upper = std::sync::Arc::new(vec![2025.0; len]);
     sensors.kc_lower = std::sync::Arc::new(vec![1975.0; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-    sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-    sensors.impulse_floor = std::sync::Arc::new(vec![1980.0; len]);
-    sensors.impulse_ceiling = std::sync::Arc::new(vec![2030.0; len]);
-    sensors.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
-    sensors.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
 
     let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
     let pb_prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);

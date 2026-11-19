@@ -1,1934 +1,594 @@
-#![allow(unused_imports, dead_code)]
-
-use helios::strategy::sensors::HeliosSensors;
-use helios::matrix::MarketMatrixV3;
-use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
-use helios::config::HeliosConfigV3;
-use helios::scanners::trend_pb::TrendPBScanner;
-use ferro_trade::strategy::TickContext;
-use crate::common::setup_mock_tick;
-
-fn mock_pb_sensors_long(len: usize) -> HeliosSensors {
-    let mut s = HeliosSensors::default();
-    s.impulse_floor = std::sync::Arc::new(vec![1950.0; len]);
-    s.impulse_ceiling = std::sync::Arc::new(vec![2050.0; len]);
-    s.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
-    s.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
-    s
-}
-
-fn mock_pb_sensors_short(len: usize) -> HeliosSensors {
-    let mut s = HeliosSensors::default();
-    s.impulse_floor = std::sync::Arc::new(vec![1950.0; len]);
-    s.impulse_ceiling = std::sync::Arc::new(vec![2050.0; len]);
-    s.cmo_trend_wave = std::sync::Arc::new(vec![-0.20; len]);
-    s.cmf_trend = std::sync::Arc::new(vec![-0.10; len]);
-    s
-}
-
-// [DÁN TOÀN BỘ CÁC HÀM #[test] CỦA TREND_PB VÀO ĐÂY]
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use ferro_trade::data::{RawDataCache, DataView, Timeframe};
     use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::broker::actions::Action;
     use ferro_trade::broker::position::Position;
+    use ferro_trade::broker::trade::Trade;
+    use ferro_trade::data::{DataView, RawDataCache, Timeframe};
+    use ferro_trade::strategy::TickContext;
+    use helios::arbiter::{ScannerId, SignalType, TacticalScanner};
+    use helios::config::HeliosConfigV3;
+    use helios::matrix::MarketMatrixV3;
+    use helios::scanners::trend_pb::TrendPBScanner;
+    use helios::strategy::sensors::HeliosSensors;
     use smallvec::SmallVec;
     use std::collections::HashMap;
+    use std::sync::Arc;
 
-    fn setup_mock_tick(
+    struct CandleMockInput {
         opens: Vec<f64>,
         highs: Vec<f64>,
         lows: Vec<f64>,
         closes: Vec<f64>,
-        _i: usize,
-    ) -> (DataView, IndicatorManager, SmallVec<[ferro_trade::broker::actions::Action; 4]>, Vec<ferro_trade::broker::trade::Trade>) {
-        let len = closes.len();
+        volumes: Vec<f64>,
+        taker_buy_volumes: Option<Vec<f64>>,
+    }
+
+    impl CandleMockInput {
+        fn uniform(len: usize, open: f64, high: f64, low: f64, close: f64, volume: f64) -> Self {
+            Self {
+                opens: vec![open; len],
+                highs: vec![high; len],
+                lows: vec![low; len],
+                closes: vec![close; len],
+                volumes: vec![volume; len],
+                taker_buy_volumes: None,
+            }
+        }
+    }
+
+    fn build_tick_components(
+        input: CandleMockInput,
+    ) -> (DataView, IndicatorManager, SmallVec<[Action; 4]>, Vec<Trade>) {
+        let len = input.closes.len();
+        let mut custom_columns = HashMap::new();
+        if let Some(tbv) = input.taker_buy_volumes {
+            custom_columns.insert("TakerBuyVolume".to_string(), Arc::new(tbv));
+        }
         let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(input.opens),
+            high: Arc::new(input.highs),
+            low: Arc::new(input.lows),
+            close: Arc::new(input.closes),
+            volume: Arc::new(input.volumes),
+            custom_columns,
         };
-        (DataView::new(raw_cache), IndicatorManager::new(), SmallVec::new(), Vec::new())
+        (
+            DataView::new(raw_cache),
+            IndicatorManager::new(),
+            SmallVec::new(),
+            Vec::new(),
+        )
     }
 
-    fn mock_pb_sensors_long(len: usize) -> HeliosSensors {
+    fn base_sensors(len: usize, kama_mid: f64, atr: f64, z_score: f64, vol_sma: f64) -> HeliosSensors {
         let mut s = HeliosSensors::default();
-        s.impulse_floor = std::sync::Arc::new(vec![1950.0; len]);
-        s.impulse_ceiling = std::sync::Arc::new(vec![2050.0; len]);
-        s.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
-        s.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
+        s.kama_mid = Arc::new(vec![kama_mid; len]);
+        s.atr_sl = Arc::new(vec![atr; len]);
+        s.z_score = Arc::new(vec![z_score; len]);
+        s.vol_sma = Arc::new(vec![vol_sma; len]);
         s
     }
 
-    fn mock_pb_sensors_short(len: usize) -> HeliosSensors {
-        let mut s = HeliosSensors::default();
-        s.impulse_floor = std::sync::Arc::new(vec![1950.0; len]);
-        s.impulse_ceiling = std::sync::Arc::new(vec![2050.0; len]);
-        s.cmo_trend_wave = std::sync::Arc::new(vec![-0.20; len]);
-        s.cmf_trend = std::sync::Arc::new(vec![-0.10; len]);
-        s
+    fn base_matrix(len: usize, dir_force: f64) -> MarketMatrixV3 {
+        let mut m = MarketMatrixV3::default();
+        m.directional_force = Arc::new(vec![dir_force; len]);
+        m
     }
 
     #[test]
-    fn test_trend_pb_sl_geometry_no_kama_suction() {
+    fn test_trend_pb_long_and_short_pullback_and_sideways_pause() {
         let len = 10;
         let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2005.0; len];
-        let mut lows = vec![1998.0; len];
-        let mut closes = vec![2004.0; len];
-        opens[i] = 2000.0;
-        highs[i] = 2005.0;
-        lows[i] = 1998.0;
-        closes[i] = 2004.0; // CLV = (2*2004 - 2005 - 1998)/(2005-1998) = 5/7 = 0.71
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.rsi_max_cap = 70.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.50;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
-
-        let mut sensors = mock_pb_sensors_long(len);
-        // Giả lập KAMA 15m nằm dưới giá (1998.0 so với giá 2004.0 -> delta_kama = (2004 - 1998)/(4 * sqrt(3)) = 6/6.93 = 0.86 <= 2.0)
-        sensors.kama_mid = std::sync::Arc::new(vec![1998.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![4.0; len]); // buffer = 4.0 * 0.5 = 2.0
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1998.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "Trend_PB phải kích hoạt Long!");
-        let p = prop.unwrap();
-        let sl = p.suggested_sl.unwrap();
-
-        // Với low=1998 và buffer=2.0 -> SL = 1996.0
-        // Khẳng định SL không bị kéo tụt xuống KAMA 1900.0!
-        assert!((sl - 1996.0).abs() < 1e-4, "SL phải neo tại 1996.0, thực tế nhận được: {}", sl);
-        assert!(sl > 1950.0, "KAMA Suction Trap bị triệt tiêu hoàn toàn!");
-    }
-
-    #[test]
-    fn test_trend_pb_allows_red_hammer() {
-        let len = 10;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2005.0; len];
-        let mut lows = vec![1995.0; len];
-        let mut closes = vec![1999.0; len];
-        // Nến thân đỏ nhẹ: Open = 2000.0, Close = 1999.0 (Close < Open)
-        // High = 2001.0, Low = 1995.0 (Tr_span = 6.0)
-        // Close = 1999.5 -> 2*1999.5 - (2001 + 1995) = 3999 - 3996 = 3 -> CLV = 3/6 = 0.50 >= 0.40!
-        opens[i] = 2000.0;
-        highs[i] = 2001.0;
-        lows[i] = 1995.0;
-        closes[i] = 1999.5;
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.rsi_max_cap = 70.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![1998.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "Nến Hammer thân đỏ rút chân mạnh CLV=0.50 PHẢI được phê duyệt mở Long!");
-    }
-
-    #[test]
-    fn test_trend_pb_single_bar_sl_anchoring() {
-        let len = 10;
-        let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2005.0; len];
-        let mut lows = vec![1998.0; len];
-        let closes = vec![2004.0; len];
-
-        // Nến i: low = 2000.0
-        // Nến i-1: giả lập quét râu sâu low = 1990.0
-        lows[i - 1] = 1990.0;
-        lows[i] = 2000.0;
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.50; // buffer = 4.0 * 0.5 = 2.0
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![4.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some());
-        let sl = prop.unwrap().suggested_sl.unwrap();
-
-        // SL neo theo đáy nến hiện tại low=2000.0 - 2.0 = 1998.0 (KHÔNG nhìn ngược về 1990.0)
-        assert!((sl - 1998.0).abs() < 1e-4, "SL phải neo chuẩn xác theo low nến i: 2000.0 - 2.0 = 1998.0, thực tế: {}", sl);
-    }
-
-    #[test]
-    fn test_trend_pb_blocks_marubozu() {
-        let len = 10;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2005.0; len];
-        let mut lows = vec![1990.0; len];
-        let mut closes = vec![1998.0; len];
-
-        // Nến đỏ Marubozu xả đặc ruột: Open = 2005, High = 2005, Low = 1990, Close = 1990 (CLV = -1.0)
-        opens[i] = 2005.0;
-        highs[i] = 2005.0;
-        lows[i] = 1990.0;
-        closes[i] = 1990.0;
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.min_clv = 0.20;
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![1998.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "Nến đỏ Marubozu CLV=-1.0 PHẢI bị chặn đứng, không cho phép mở Long!");
-    }
-
-    #[test]
-    fn test_trend_pb_soft_hook_guard_blocks_falling_knife() {
-        let len = 10;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2002.0; len];
-        let mut lows = vec![1990.0; len];
-        let mut closes = vec![1998.0; len];
-        opens[i] = 1995.0;
-        highs[i] = 2000.0;
-        lows[i] = 1992.0;
-        closes[i] = 1998.0; // CLV dương: (2*1998 - 2000 - 1992)/(2000-1992) = 4/8 = 0.50 >= min_clv(0.20)
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.min_clv = 0.20;
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        // Kịch bản A: Động năng vi mô CMO đang cắm đầu rơi (cmo < prev_cmo) -> VETO!
-        let mut cmo_falling = vec![0.10; len];
-        cmo_falling[i - 1] = 0.20;
-        cmo_falling[i] = 0.05;
-
-        let mut sensors_falling = mock_pb_sensors_long(len);
-        sensors_falling.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_falling.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_falling.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors_falling.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-        sensors_falling.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors_falling.cmo_micro = std::sync::Arc::new(cmo_falling);
-
-        let prop_falling = TrendPBScanner.scan(&tick, &sensors_falling, &matrix, &config);
-        assert!(prop_falling.is_none(), "CMO Micro Guard PHẢI chặn đứng dao rơi khi CMO đang cắm đầu (cmo < prev_cmo)!");
-
-        // Kịch bản B: Động năng vi mô CMO đã uốn cong ngóc đầu nảy lên (cmo >= prev_cmo) -> APPROVED!
-        let mut cmo_hooked = vec![0.10; len];
-        cmo_hooked[i - 1] = 0.05;
-        cmo_hooked[i] = 0.20;
-
-        let mut sensors_hooked = mock_pb_sensors_long(len);
-        sensors_hooked.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_hooked.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_hooked.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors_hooked.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-        sensors_hooked.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors_hooked.cmo_micro = std::sync::Arc::new(cmo_hooked);
-
-        let prop_hooked = TrendPBScanner.scan(&tick, &sensors_hooked, &matrix, &config);
-        assert!(prop_hooked.is_some(), "CMO Micro Guard PHẢI phê duyệt khi CMO đã ngóc đầu tạo đà nảy lên!");
-    }
-
-    #[test]
-    fn test_trend_pb_hook_guard_blocks_zero_and_hundred_saturation() {
-        let len = 10;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2002.0; len];
-        let mut lows = vec![1990.0; len];
-        let mut closes = vec![1998.0; len];
-        opens[i] = 1995.0;
-        highs[i] = 2000.0;
-        lows[i] = 1992.0;
-        closes[i] = 1998.0; // CLV = 0.50
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.min_clv = 0.20;
-
-        // Long bão hòa sàn 0.0: K = 0.0, D = 0.0
-        let mut sensors_zero = mock_pb_sensors_long(len);
-        sensors_zero.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_zero.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_zero.stoch_trend_k = std::sync::Arc::new(vec![0.0; len]);
-        sensors_zero.stoch_trend_d = std::sync::Arc::new(vec![0.0; len]);
-        sensors_zero.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-
-        let mut matrix_long = MarketMatrixV3::default();
-        matrix_long.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop_zero = TrendPBScanner.scan(&tick, &sensors_zero, &matrix_long, &config);
-        assert!(prop_zero.is_none(), "Hook Guard PHẢI chặn đứng sàn bão hòa xả lũ K=D=0.0!");
-
-        // Short bão hòa trần 100.0: K = 100.0, D = 100.0
-        let mut sensors_hundred = mock_pb_sensors_long(len);
-        sensors_hundred.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_hundred.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_hundred.stoch_trend_k = std::sync::Arc::new(vec![100.0; len]);
-        sensors_hundred.stoch_trend_d = std::sync::Arc::new(vec![100.0; len]);
-        sensors_hundred.rsi_trend = std::sync::Arc::new(vec![65.0; len]);
-
-        let mut matrix_short = MarketMatrixV3::default();
-        matrix_short.directional_force = std::sync::Arc::new(vec![-0.20; len]);
-
-        // Tạo nến CLV âm cho Short
-        let mut closes_short = vec![1998.0; len];
-        closes_short[i] = 1993.0; // CLV = -0.75 <= -0.20
-        let (data_view_s, ind_mgr_s, mut actions_s, trades_s) = setup_mock_tick(
-            vec![2000.0; len], vec![2000.0; len], vec![1992.0; len], closes_short, i
-        );
-        let tick_short = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view_s,
-            indicator_manager: &ind_mgr_s,
-            trades: &trades_s,
-            last_closed_trade: None,
-            actions: &mut actions_s,
-            position: Position::default(),
-        };
-
-        let prop_hundred = TrendPBScanner.scan(&tick_short, &sensors_hundred, &matrix_short, &config);
-        assert!(prop_hundred.is_none(), "Hook Guard PHẢI chặn đứng trần bão hòa FOMO K=D=100.0!");
-    }
-
-    #[test]
-    fn test_trend_pb_hook_guard_blocks_deadzone_falling() {
-        let len = 10;
-        let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2000.0; len];
-        let lows = vec![1992.0; len];
-        let closes = vec![1998.0; len]; // CLV = 0.50
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 35.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.min_clv = 0.20;
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        // Kịch bản A: Giá đâm thủng DowFloor (close 1998.0 < dow_floor 2002.0) -> VETO!
-        let mut sensors_deadzone = mock_pb_sensors_long(len);
-        sensors_deadzone.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_deadzone.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_deadzone.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors_deadzone.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-        sensors_deadzone.dow_floor = std::sync::Arc::new(vec![2002.0; len]); // 2002 > close 1998 -> VETO
-        sensors_deadzone.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let prop_deadzone = TrendPBScanner.scan(&tick, &sensors_deadzone, &matrix, &config);
-        assert!(prop_deadzone.is_none(), "Dow Structure Guard PHẢI VETO khi giá đâm thủng đáy Higher Low cũ (close < dow_floor)!");
-
-        // Kịch bản B: Giá giữ vững DowFloor (close 1998.0 >= dow_floor 1990.0) -> APPROVED!
-        let mut sensors_rebound = mock_pb_sensors_long(len);
-        sensors_rebound.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_rebound.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_rebound.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors_rebound.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-        sensors_rebound.dow_floor = std::sync::Arc::new(vec![1990.0; len]); // 1990 <= close 1998 -> PASS
-        sensors_rebound.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let prop_rebound = TrendPBScanner.scan(&tick, &sensors_rebound, &matrix, &config);
-        assert!(prop_rebound.is_some(), "Dow Structure Guard PHẢI cho phép mở Long khi giá giữ vững trên đáy DowFloor!");
-    }
-
-    #[test]
-    fn test_trend_pb_hook_guard_climax_dual_confirmation() {
-        let len = 10;
-        let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2000.0; len];
-        let lows = vec![1992.0; len];
-        let closes = vec![1998.0; len]; // CLV = 0.50
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 35.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.min_clv = 0.20;
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        // Kịch bản A: Nến chưa rút chân đạt chuẩn (min_clv = 0.60 > CLV = 0.50) -> VETO!
-        let mut config_high_clv = config.clone();
-        config_high_clv.tactical_sniper.pullback.min_clv = 0.60;
-
-        let mut sensors_fake = mock_pb_sensors_long(len);
-        sensors_fake.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_fake.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_fake.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors_fake.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-        sensors_fake.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors_fake.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let prop_fake = TrendPBScanner.scan(&tick, &sensors_fake, &matrix, &config_high_clv);
-        assert!(prop_fake.is_none(), "Micro CLV Guard PHẢI chặn đứng khi nến chưa rút chân đạt min_clv!");
-
-        // Kịch bản B: Nến rút chân đạt chuẩn (min_clv = 0.20 <= CLV = 0.50) -> APPROVED!
-        let mut sensors_confirmed = mock_pb_sensors_long(len);
-        sensors_confirmed.kama_mid = std::sync::Arc::new(vec![1996.0; len]);
-        sensors_confirmed.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors_confirmed.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors_confirmed.rsi_trend = std::sync::Arc::new(vec![35.0; len]);
-        sensors_confirmed.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors_confirmed.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let prop_confirmed = TrendPBScanner.scan(&tick, &sensors_confirmed, &matrix, &config);
-        assert!(prop_confirmed.is_some(), "Micro CLV Guard PHẢI phê duyệt khi nến rút chân đạt min_clv!");
-    }
-
-    #[test]
-    fn test_trend_pb_kama_distance_box_and_mtf_scaling() {
-        let len = 10;
-        let i = len - 1;
-
-        // Cấu hình cơ sở: KAMA 15m, ATR 5m => scale = sqrt(15/5) = sqrt(3) ~ 1.73205
-        // ATR = 10.0 => kama_equiv_atr = 17.3205
-        // kama_mid = 2000.0, max_pullback_dist_atr = 2.0, invalidation_buffer_atr = 0.50
-        // Hộp an toàn cho Long: delta_kama in [-0.50, +2.0]
-        // Ngưỡng giá tuyệt đối tương ứng:
-        // Cực dưới (invalidation floor): 2000.0 - 0.50 * 17.3205 = 1991.34
-        // Cực trên (parabolic chasing ceiling): 2000.0 + 2.0 * 17.3205 = 2034.64
-        let mut config = HeliosConfigV3::default();
-        config.indicators.kama.timeframe = Timeframe::T15m;
-        config.indicators.atr.timeframe = Timeframe::T5m;
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 0.50;
-        config.tactical_sniper.pullback.min_clv = 0.05;
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        let mut stoch_k_vec = vec![30.0; len];
-        stoch_k_vec[i - 1] = 20.0;
-        stoch_k_vec[i] = 25.0; // Hook up: stoch_k > prev
-        sensors.stoch_trend_k = std::sync::Arc::new(stoch_k_vec);
-        sensors.stoch_trend_d = std::sync::Arc::new(vec![22.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1970.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        // --- Kịch bản 1: Shallow Piercing Hợp lệ (Nằm an toàn trong đệm gãy nông) ---
-        // Close = 1998.0, Low = 1990.0, High = 2002.0 => CLV = (2*1998 - 3992) / 12 = +4/12 = +0.333 >= 0.05
-        // delta_kama = (1998 - 2000) / 17.3205 = -0.1155 (>= -0.50) => APPROVED!
-        {
-            let mut opens = vec![2000.0; len];
-            let mut highs = vec![2005.0; len];
-            let mut lows = vec![1990.0; len];
-            let mut closes = vec![2000.0; len];
-            opens[i] = 1992.0;
-            highs[i] = 2002.0;
-            lows[i] = 1990.0;
-            closes[i] = 1998.0;
-
-            let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-            let tick = TickContext {
-                i,
-                equity: 1000.0,
-                data_view: &dv,
-                indicator_manager: &im,
-                trades: &tr,
-                last_closed_trade: None,
-                actions: &mut act,
-                position: Position::default(),
-            };
-            let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-            assert!(prop.is_some(), "Shallow Piercing delta_kama = -0.1155 in [-0.50, 2.0] PHẢI được phê duyệt!");
-        }
-
-        // --- Kịch bản 2: Breakdown Invalidation VETO (Xuyên thủng sâu quá ngưỡng cho phép) ---
-        // Close = 1985.0, Low = 1980.0, High = 1988.0 => CLV = (2*1985 - 3968) / 8 = +0.25 >= 0.05
-        // delta_kama = (1985 - 2000) / 17.3205 = -0.866 < -0.50 => VETO!
-        {
-            let mut opens = vec![2000.0; len];
-            let mut highs = vec![2005.0; len];
-            let mut lows = vec![1980.0; len];
-            let mut closes = vec![2000.0; len];
-            opens[i] = 1982.0;
-            highs[i] = 1988.0;
-            lows[i] = 1980.0;
-            closes[i] = 1985.0;
-
-            let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-            let tick = TickContext {
-                i,
-                equity: 1000.0,
-                data_view: &dv,
-                indicator_manager: &im,
-                trades: &tr,
-                last_closed_trade: None,
-                actions: &mut act,
-                position: Position::default(),
-            };
-            let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-            assert!(prop.is_none(), "Breakdown delta_kama = -0.866 < -0.50 PHẢI bị VETO chặn đứng!");
-        }
-
-        // --- Kịch bản 3: Parabolic Chasing VETO (Đu đỉnh quá xa trên KAMA) ---
-        // Close = 2040.0, Low = 2035.0, High = 2043.0 => CLV = (2*2040 - 4078) / 8 = +0.25 >= 0.05
-        // delta_kama = (2040 - 2000) / 17.3205 = +2.3094 > 2.0 => VETO!
-        {
-            let mut opens = vec![2000.0; len];
-            let mut highs = vec![2045.0; len];
-            let mut lows = vec![2000.0; len];
-            let mut closes = vec![2000.0; len];
-            opens[i] = 2036.0;
-            highs[i] = 2043.0;
-            lows[i] = 2035.0;
-            closes[i] = 2040.0;
-
-            let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-            let tick = TickContext {
-                i,
-                equity: 1000.0,
-                data_view: &dv,
-                indicator_manager: &im,
-                trades: &tr,
-                last_closed_trade: None,
-                actions: &mut act,
-                position: Position::default(),
-            };
-            let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-            assert!(prop.is_none(), "Parabolic chasing delta_kama = +2.31 > 2.0 PHẢI bị VETO chặn đứng!");
-        }
-
-        // --- Kịch bản 4: MTF Scale Invariance trên KAMA 4h ---
-        // Đổi KAMA sang 4h (240m), ATR 5m => scale = sqrt(240/5) = sqrt(48) ~ 6.9282
-        // kama_equiv_atr = 10.0 * 6.9282 = 69.282
-        // Invalidation floor = 2000.0 - 0.50 * 69.282 = 1965.36
-        // Thử giá Close = 1975.0 (cách KAMA -25.0):
-        // Nếu dùng ATR 5m không scale (10.0): delta = -25 / 10 = -2.5 < -0.50 => SẼ BỊ VETO SAI LẦM!
-        // Khi có MTF scale: delta_kama = -25 / 69.282 = -0.3608 in [-0.50, 2.0] => APPROVED!
-        {
-            let mut config_4h = config.clone();
-            config_4h.indicators.kama.timeframe = Timeframe::T4h;
-
-            let mut opens = vec![2000.0; len];
-            let mut highs = vec![2005.0; len];
-            let mut lows = vec![1970.0; len];
-            let mut closes = vec![2000.0; len];
-            opens[i] = 1972.0;
-            highs[i] = 1978.0;
-            lows[i] = 1970.0;
-            closes[i] = 1975.0; // CLV = (2*1975 - 3948) / 8 = +0.25 >= 0.05
-
-            let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-            let tick = TickContext {
-                i,
-                equity: 1000.0,
-                data_view: &dv,
-                indicator_manager: &im,
-                trades: &tr,
-                last_closed_trade: None,
-                actions: &mut act,
-                position: Position::default(),
-            };
-            let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config_4h);
-            assert!(prop.is_some(), "KAMA 4h MTF Equiv ATR scaling PHẢI bảo vệ pullback rộng -25 điểm (delta_kama = -0.36) không bị VETO oan!");
-        }
-    }
-
-    #[test]
-    fn test_trend_pb_allows_entry_in_strong_macro_uptrend() {
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2010.0; len];
-        let mut lows = vec![1998.0; len];
-        let mut closes = vec![2005.0; len];
-        // Nến nảy hồi thuận xu hướng: High = 2010, Low = 2000, Close = 2006
-        // CLV = (2 * 2006 - 2010 - 2000) / (2010 - 2000) = (4012 - 4010) / 10 = +0.20 >= min_clv (0.20)
-        opens[i] = 2002.0;
-        highs[i] = 2010.0;
-        lows[i] = 2000.0;
-        closes[i] = 2006.0;
-
-        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &dv,
-            indicator_manager: &im,
-            trades: &tr,
-            last_closed_trade: None,
-            actions: &mut act,
-            position: Position::default(),
-        };
-
-        let config = HeliosConfigV3::default(); // default max_boundary_z = 1.60
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        // Stoch uốn cong ngóc đầu lên từ đáy: prev = 20.0, curr = 25.0
-        let mut stoch_k = vec![30.0; len];
-        stoch_k[i - 1] = 20.0;
-        stoch_k[i] = 25.0;
-        sensors.stoch_trend_k = std::sync::Arc::new(stoch_k);
-        sensors.stoch_trend_d = std::sync::Arc::new(vec![22.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![52.0; len]);
-        // Z-score trong sóng tăng 4h mạnh tự nhiên đạt +1.20 (vượt trần cũ 0.80 nhưng dưới trần mới 1.60)
-        sensors.z_score = std::sync::Arc::new(vec![1.20; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.25; len]); // Uptrend mạnh
-
-        // 1. Khẳng định: TrendPB PHẢI cho phép mở Long trong sóng tăng mạnh khi Z = 1.20 <= 1.60
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Long khi nhịp hồi trong sóng tăng mạnh có Z = 1.20 <= 1.60!");
-        let p = prop.unwrap();
-        assert_eq!(p.signal_type, SignalType::Long);
-
-        // 2. Khẳng định: Khi Z-score vọt lên đỉnh Climax phân phối (+1.80 > 1.60), Boundary Guard PHẢI VETO
-        let mut sensors_climax = sensors.clone();
-        sensors_climax.z_score = std::sync::Arc::new(vec![1.80; len]);
-        let prop_climax = TrendPBScanner.scan(&tick, &sensors_climax, &matrix, &config);
-        assert!(prop_climax.is_none(), "Boundary Guard PHẢI chặn đứng đu đỉnh Climax khi Z = 1.80 > 1.60!");
-    }
-
-    #[test]
-    fn test_trend_pb_allows_short_entry_in_strong_macro_downtrend() {
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2002.0; len];
-        let mut lows = vec![1990.0; len];
-        let mut closes = vec![1995.0; len];
-        // Nến hồi lên rồi đè đầu cắm xuống thuận xu hướng giảm:
-        // High = 2000, Low = 1990, Close = 1994
-        // CLV = (2 * 1994 - 2000 - 1990) / (2000 - 1990) = (3988 - 3990) / 10 = -0.20 <= -min_clv (-0.20)
-        opens[i] = 1998.0;
-        highs[i] = 2000.0;
-        lows[i] = 1990.0;
-        closes[i] = 1994.0;
-
-        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &dv,
-            indicator_manager: &im,
-            trades: &tr,
-            last_closed_trade: None,
-            actions: &mut act,
-            position: Position::default(),
-        };
-
-        let config = HeliosConfigV3::default(); // default max_boundary_z = 1.60
-
-        let mut sensors = mock_pb_sensors_short(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        // Stoch uốn cong chúc đầu xuống từ đỉnh: prev = 80.0, curr = 75.0
-        let mut stoch_k = vec![70.0; len];
-        stoch_k[i - 1] = 80.0;
-        stoch_k[i] = 75.0;
-        sensors.stoch_trend_k = std::sync::Arc::new(stoch_k);
-        sensors.stoch_trend_d = std::sync::Arc::new(vec![78.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![48.0; len]);
-        // Z-score trong sóng giảm 4h mạnh tự nhiên đạt -1.20 (vượt trần âm cũ -0.80 nhưng trên trần mới -1.60)
-        sensors.z_score = std::sync::Arc::new(vec![-1.20; len]);
-        sensors.dow_ceiling = std::sync::Arc::new(vec![2005.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![-0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![-0.25; len]); // Downtrend mạnh
-
-        // 1. Khẳng định: TrendPB PHẢI cho phép mở Short trong sóng giảm mạnh khi Z = -1.20 >= -1.60
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Short khi nhịp hồi trong sóng giảm mạnh có Z = -1.20 >= -1.60!");
-        let p = prop.unwrap();
-        assert_eq!(p.signal_type, SignalType::Short);
-
-        // 2. Khẳng định: Khi Z-score sập sâu xuống đáy Climax hoảng loạn (-1.80 < -1.60), Boundary Guard PHẢI VETO
-        let mut sensors_climax = sensors.clone();
-        sensors_climax.z_score = std::sync::Arc::new(vec![-1.80; len]);
-        let prop_climax = TrendPBScanner.scan(&tick, &sensors_climax, &matrix, &config);
-        assert!(prop_climax.is_none(), "Boundary Guard PHẢI chặn đứng bán đuổi đáy Climax khi Z = -1.80 < -1.60!");
-    }
-
-    #[test]
-    fn test_trend_pb_allows_entry_in_squeeze_continuation_flag() {
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2010.0; len];
-        let mut lows = vec![1998.0; len];
-        let mut closes = vec![2005.0; len];
-        // Nến nảy hồi thuận xu hướng: High = 2010, Low = 2000, Close = 2006 >= kama_mid (2000.0)
-        // CLV = (2 * 2006 - 2010 - 2000) / (2010 - 2000) = (4012 - 4010) / 10 = +0.20 >= min_clv (0.20)
-        opens[i] = 2002.0;
-        highs[i] = 2010.0;
-        lows[i] = 2000.0;
-        closes[i] = 2006.0;
-
-        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &dv,
-            indicator_manager: &im,
-            trades: &tr,
-            last_closed_trade: None,
-            actions: &mut act,
-            position: Position::default(),
-        };
-
-        let config = HeliosConfigV3::default(); // default max_squeeze_intensity = 0.75, slope_thresh = 0.05
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        let mut stoch_k = vec![30.0; len];
-        stoch_k[i - 1] = 20.0;
-        stoch_k[i] = 25.0;
-        sensors.stoch_trend_k = std::sync::Arc::new(stoch_k);
-        sensors.stoch_trend_d = std::sync::Arc::new(vec![22.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![52.0; len]);
-        sensors.z_score = std::sync::Arc::new(vec![1.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        // Squeeze nén cực chặt 0.85 > max_squeeze_intensity (0.75)
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.85; len]);
-        // Độ dốc KAMA slope_atr = 0.15 >= 2 * 0.05 (thoả mãn ngoại lệ Cờ Tiếp Diễn)
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Long cho mô hình Cờ Tiếp Diễn dù Squeeze = 0.85 > 0.75!");
-        let p = prop.unwrap();
-        assert_eq!(p.signal_type, SignalType::Long);
-    }
-
-    #[test]
-    fn test_trend_pb_blocks_entry_in_squeeze_without_strong_slope() {
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2010.0; len];
-        let mut lows = vec![1998.0; len];
-        let mut closes = vec![2005.0; len];
-        opens[i] = 2002.0;
-        highs[i] = 2010.0;
-        lows[i] = 2000.0;
-        closes[i] = 2006.0;
-
-        let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &dv,
-            indicator_manager: &im,
-            trades: &tr,
-            last_closed_trade: None,
-            actions: &mut act,
-            position: Position::default(),
-        };
-
         let config = HeliosConfigV3::default();
 
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        let mut stoch_k = vec![30.0; len];
-        stoch_k[i - 1] = 20.0;
-        stoch_k[i] = 25.0;
-        sensors.stoch_trend_k = std::sync::Arc::new(stoch_k);
-        sensors.stoch_trend_d = std::sync::Arc::new(vec![22.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![52.0; len]);
-        sensors.z_score = std::sync::Arc::new(vec![1.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        // Squeeze nén cực chặt 0.85 > 0.75
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.85; len]);
-        // Độ dốc KAMA slope_atr = 0.07 < 2 * 0.05 (chưa đủ gấp đôi để xem là cờ tiếp diễn)
-        matrix.directional_force = std::sync::Arc::new(vec![0.07; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB PHẢI chặn đứng vị thế khi Squeeze = 0.85 > 0.75 mà độ dốc KAMA chưa đủ mạnh (Chop Zone)!");
-    }
-
-    #[test]
-    fn test_trend_pb_sl_buffer_supports_up_to_2_0_atr() {
-        // 🛡️ [TODO-AUDIT-NEW-184]: Kiểm chứng clamp struct_sl_buffer_atr đã nới lên 2.0 ATR (không còn bị bóp nghẹt ở 1.20 ATR)
-        let len = 50;
-        let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2010.0; len];
-        let lows = vec![1990.0; len];
-        let closes = vec![2008.0; len];
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
+        // 1. Long Pullback (Kiểu 1 lùi về gần KAMA)
+        let mut inp_long = CandleMockInput::uniform(len, 2000.0, 2006.0, 1998.0, 2005.0, 1000.0);
+        // Nến i: CLV = (2*2005 - 2006 - 1998)/(2006 - 1998) = 6/8 = 0.75 >= 0.20, close >= prev_low
+        inp_long.lows[i - 1] = 1996.0;
+        inp_long.lows[i] = 1998.0;
+        let (dv, im, mut act, tr) = build_tick_components(inp_long);
         let tick = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act,
             position: Position::default(),
         };
+        let sensors = base_sensors(len, 2000.0, 4.0, 0.5, 800.0);
+        let matrix = base_matrix(len, 0.15);
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 2.00; // Đệm 2.0 ATR
+        let prop_long = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(prop_long.is_some(), "Phải phát tín hiệu Long ở nhịp hồi sát KAMA");
+        let p_long = prop_long.unwrap();
+        assert_eq!(p_long.signal_type, SignalType::Long);
+        assert_eq!(p_long.scanner_id, ScannerId::TrendPullback);
+        assert!(p_long.suggested_tp.is_none(), "TrendPullback phải ủy quyền TP cho Trailing Stop (TP = None)");
 
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]); // ATR = 5.0 -> Buffer = 10.0
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
+        // 2. Long Sideways Pause (Kiểu 2: giá nghỉ đi ngang cao hơn đáy nến trước, chờ KAMA dâng lên đón)
+        let mut inp_pause = CandleMockInput::uniform(len, 2003.0, 2007.0, 2001.0, 2006.0, 900.0);
+        inp_pause.lows[i - 1] = 1999.0;
+        inp_pause.opens[i - 1] = 2000.0;
+        inp_pause.closes[i - 1] = 2004.0; // Nến trước xanh nhẹ; Kiểu 2 vẫn hợp lệ vì gần KAMA
+        let (dv_p, im_p, mut act_p, tr_p) = build_tick_components(inp_pause);
+        let tick_p = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_p,
+            indicator_manager: &im_p,
+            trades: &tr_p,
+            last_closed_trade: None,
+            actions: &mut act_p,
+            position: Position::default(),
+        };
+        let prop_pause = TrendPBScanner.scan(&tick_p, &sensors, &matrix, &config);
+        assert!(prop_pause.is_some(), "Kiểu 2 (nghỉ đi ngang gần KAMA, không đếm màu nến i-1) phải được duyệt");
 
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
+        // 3. Short Symmetric Pullback
+        let mut inp_short = CandleMockInput::uniform(len, 2000.0, 2003.0, 1994.0, 1995.0, 1000.0);
+        inp_short.highs[i - 1] = 2004.0;
+        let (dv_s, im_s, mut act_s, tr_s) = build_tick_components(inp_short);
+        let tick_s = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_s,
+            indicator_manager: &im_s,
+            trades: &tr_s,
+            last_closed_trade: None,
+            actions: &mut act_s,
+            position: Position::default(),
+        };
+        let sensors_s = base_sensors(len, 2000.0, 4.0, -0.5, 800.0);
+        let matrix_s = base_matrix(len, -0.15);
+        let prop_short = TrendPBScanner.scan(&tick_s, &sensors_s, &matrix_s, &config);
+        assert!(prop_short.is_some(), "Short Pullback đối xứng phải phát tín hiệu");
+        let p_short = prop_short.unwrap();
+        assert_eq!(p_short.signal_type, SignalType::Short);
+        assert!(p_short.suggested_tp.is_none());
 
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some());
-        let sl = prop.unwrap().suggested_sl.unwrap();
-
-        // Low = 1990.0, Buffer = 5.0 * 2.0 = 10.0 -> SL phải là 1980.0 (nếu bị kẹp ở 1.20 cũ thì sẽ là 1990.0 - 6.0 = 1984.0)
-        assert!((sl - 1980.0).abs() < 1e-4, "SL phải hỗ trợ buffer tới 2.0 ATR (1980.0), thực tế: {}", sl);
+        // 4. Lực định hướng yếu hơn min_directional_force bị chặn
+        let matrix_weak = base_matrix(len, 0.02);
+        assert!(TrendPBScanner.scan(&tick, &sensors, &matrix_weak, &config).is_none());
     }
 
     #[test]
-    fn test_trend_pb_rejects_high_volume_distribution_retrace() {
+    fn test_trend_pb_bipolar_clv_allows_red_hammer_blocks_weak_close() {
         let len = 10;
         let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2010.0; len];
-        let lows = vec![1990.0; len];
-        let closes = vec![2008.0; len];
+        let config = HeliosConfigV3::default(); // min_clv = 0.20
+        let sensors = base_sensors(len, 1998.0, 5.0, 0.0, 1000.0);
+        let matrix = base_matrix(len, 0.20);
 
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
+        // 1. Nến Hammer thân đỏ rút chân mạnh: Open=2000, Close=1999.5, High=2001, Low=1995 -> CLV = +0.50 >= 0.20
+        let mut inp_hammer = CandleMockInput::uniform(len, 2000.0, 2005.0, 1995.0, 1999.0, 1000.0);
+        inp_hammer.opens[i] = 2000.0;
+        inp_hammer.highs[i] = 2001.0;
+        inp_hammer.lows[i] = 1995.0;
+        inp_hammer.closes[i] = 1999.5;
+        let (dv_h, im_h, mut act_h, tr_h) = build_tick_components(inp_hammer);
+        let tick_h = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
+            data_view: &dv_h,
+            indicator_manager: &im_h,
+            trades: &tr_h,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_h,
             position: Position::default(),
         };
+        assert!(
+            TrendPBScanner.scan(&tick_h, &sensors, &matrix, &config).is_some(),
+            "Nến Hammer thân đỏ CLV = +0.50 phải được phép vào Long"
+        );
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_cmf_trend = -0.10;
+        // 2. Nến đóng ở 20% dưới đáy: High=2006, Low=1996, Close=1998 -> (C-L)/span = 0.20 nhưng CLV lưỡng cực = -0.60 < 0.20!
+        let mut inp_weak = CandleMockInput::uniform(len, 2003.0, 2006.0, 1996.0, 2000.0, 1000.0);
+        inp_weak.highs[i] = 2006.0;
+        inp_weak.lows[i] = 1996.0;
+        inp_weak.closes[i] = 1998.0;
+        let (dv_w, im_w, mut act_w, tr_w) = build_tick_components(inp_weak);
+        let tick_w = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_w,
+            indicator_manager: &im_w,
+            trades: &tr_w,
+            last_closed_trade: None,
+            actions: &mut act_w,
+            position: Position::default(),
+        };
+        assert!(
+            TrendPBScanner.scan(&tick_w, &sensors, &matrix, &config).is_none(),
+            "Nến đóng cửa ở 20% dưới đáy (CLV lưỡng cực = -0.60) bắt buộc bị chặn"
+        );
 
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        // CMF rất âm (-0.35 < -0.10): Xả hàng volume lớn (Toxic Flow)
-        sensors.cmf_trend = std::sync::Arc::new(vec![-0.35; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "Trend_PB PHẢI chặn nhịp hồi xả hàng volume lớn (CMF < min_cmf_trend)!");
+        // 3. Nến Marubozu đỏ đặc ruột (CLV = -1.0) bị chặn
+        let mut inp_maru = CandleMockInput::uniform(len, 2005.0, 2005.0, 1990.0, 1990.0, 1000.0);
+        inp_maru.opens[i] = 2005.0;
+        inp_maru.highs[i] = 2005.0;
+        inp_maru.lows[i] = 1990.0;
+        inp_maru.closes[i] = 1990.0;
+        let (dv_m, im_m, mut act_m, tr_m) = build_tick_components(inp_maru);
+        let tick_m = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_m,
+            indicator_manager: &im_m,
+            trades: &tr_m,
+            last_closed_trade: None,
+            actions: &mut act_m,
+            position: Position::default(),
+        };
+        assert!(TrendPBScanner.scan(&tick_m, &sensors, &matrix, &config).is_none());
     }
 
     #[test]
-    fn test_trend_pb_accepts_volume_dry_up() {
+    fn test_trend_pb_blocks_falling_knife_violating_prev_bar_structure() {
         let len = 10;
         let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2010.0; len];
-        let lows = vec![1990.0; len];
-        let closes = vec![2008.0; len];
+        let config = HeliosConfigV3::default();
+        let sensors = base_sensors(len, 2000.0, 6.0, 0.0, 1000.0);
 
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
+        // Long: CLV tốt (+0.30 >= 0.20) và delta_kama nằm trong hộp, nhưng close = 1996.5 < prev_low = 1998.0 -> Dao rơi!
+        let mut inp_long = CandleMockInput::uniform(len, 2000.0, 2005.0, 1998.0, 2002.0, 1000.0);
+        inp_long.highs[i] = 2000.0;
+        inp_long.lows[i] = 1990.0;
+        inp_long.closes[i] = 1996.5; // CLV = (2*1996.5 - 3990)/10 = +0.30 >= 0.20, nhưng close < prev_low (1998.0)
+        let (dv_l, im_l, mut act_l, tr_l) = build_tick_components(inp_long);
+        let tick_l = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
+            data_view: &dv_l,
+            indicator_manager: &im_l,
+            trades: &tr_l,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_l,
             position: Position::default(),
         };
+        let matrix_l = base_matrix(len, 0.20);
+        assert!(
+            TrendPBScanner.scan(&tick_l, &sensors, &matrix_l, &config).is_none(),
+            "Phải chặn bắt dao rơi Long khi close < prev_low dù có râu dưới rút nhẹ"
+        );
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_cmf_trend = -0.10;
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        // CMF dương (+0.15 >= -0.10): Cạn cung lành mạnh (No-supply Pullback)
-        sensors.cmf_trend = std::sync::Arc::new(vec![0.15; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "Trend_PB PHẢI chấp thuận nhịp hồi cạn cung lành mạnh (CMF >= min_cmf_trend)!");
+        // Short: -CLV = +0.30 >= 0.20, nhưng close = 2005.5 > prev_high = 2004.0 -> Đâm thủng đỉnh nến trước!
+        let mut inp_short = CandleMockInput::uniform(len, 2000.0, 2004.0, 1996.0, 1998.0, 1000.0);
+        inp_short.highs[i] = 2012.0;
+        inp_short.lows[i] = 2002.0;
+        inp_short.closes[i] = 2005.5;
+        let (dv_s, im_s, mut act_s, tr_s) = build_tick_components(inp_short);
+        let tick_s = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_s,
+            indicator_manager: &im_s,
+            trades: &tr_s,
+            last_closed_trade: None,
+            actions: &mut act_s,
+            position: Position::default(),
+        };
+        let matrix_s = base_matrix(len, -0.20);
+        assert!(
+            TrendPBScanner.scan(&tick_s, &sensors, &matrix_s, &config).is_none(),
+            "Phải chặn Short khi close > prev_high"
+        );
     }
 
     #[test]
-    fn test_trend_pb_rejects_deep_retracement_exceeding_ratio() {
+    fn test_trend_pb_two_bar_structural_sl_and_buffer_up_to_2_50() {
         let len = 10;
         let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2010.0; len];
-        let lows = vec![1990.0; len];
-        // Giá hiện tại là 1995.0. Sóng đẩy từ 1980.0 lên 2060.0 (Impulse Range = 80.0)
-        // Retracement = (2060.0 - 1995.0) / 80.0 = 65.0 / 80.0 = 0.8125 > max_ratio (0.75)
-        let closes = vec![1995.0; len];
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.max_retracement_ratio = 0.75;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 5.0; // Mở rộng để không bị chặn bởi delta_kama
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 5.0;
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        // Cấu hình sóng đẩy: Floor 1980, Ceiling 2060 -> Range 80
-        sensors.impulse_floor = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.impulse_ceiling = std::sync::Arc::new(vec![2060.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "Trend_PB PHẢI chặn nhịp hồi quá sâu (retrace_ratio = 81.25% > 75%)!");
-    }
-
-    #[test]
-    fn test_trend_pb_rejects_flash_velocity_inversion() {
-        let len = 10;
-        let i = len - 1;
-        let opens = vec![2000.0; len];
-        let highs = vec![2010.0; len];
-        let lows = vec![1990.0; len];
-        let closes = vec![2008.0; len];
-
-        let (data_view, ind_mgr, mut actions, trades) = setup_mock_tick(opens, highs, lows, closes, i);
-        let tick = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &ind_mgr,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_wave_cmo = -0.10;
-
-        let mut sensors = mock_pb_sensors_long(len);
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-
-        // Vận tốc sóng bị đảo chiều âm cực mạnh (-0.45 < -0.10): Cú sập thác chớp nhoáng
-        sensors.cmo_trend_wave = std::sync::Arc::new(vec![-0.45; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "Trend_PB PHẢI chặn cú sập thác gia tốc giảm cực mạnh (wave_cmo < min_wave_cmo)!");
-    }
-
-    
-    #[test]
-    fn test_trend_pb_healthy_pullback_approved() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2008.0; len];
-        let mut lows = vec![1998.0; len];
-        let mut closes = vec![2006.0; len];
-        opens[i] = 2001.0;
-        highs[i] = 2008.0;
-        lows[i] = 1999.0;
-        closes[i] = 2006.0; // CLV = (2006-1999)/(2008-1999) = 7/9 = 0.778 >= 0.15
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
-        };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.rsi_max_cap = 70.0;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
         config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.50;
 
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]); // delta = (2006-2000)/10 = 0.6
-        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]); // Dốc lên
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]); // <= 40.0
-        sensors.rsi_trend = std::sync::Arc::new(vec![55.0; len]); // <= 70.0
-        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]); // 1995.0 <= close 2006.0 -> Giữ vững Dow Higher Low
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]); // cmo >= prev_cmo -> Động năng nảy lên
-        sensors.impulse_floor = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.impulse_ceiling = std::sync::Arc::new(vec![2030.0; len]);
-        sensors.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
-        sensors.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Long khi nhịp hồi KAMA lành mạnh và có lực cầu CLV!");
-        let p = prop.unwrap();
-        assert_eq!(p.signal_type, SignalType::Long);
-        assert!(p.raw_score >= 0.10);
-        assert!(p.suggested_sl.is_some());
-        let sl = p.suggested_sl.unwrap();
-        assert!(sl < 2006.0, "SL Long {} phải thấp hơn giá vào lệnh 2006.0", sl);
-    }
-
-    #[test]
-    fn test_trend_pb_breakdown_invalidation_blocked() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![1996.0; len];
-        let mut highs = vec![1997.0; len];
-        let mut lows = vec![1988.0; len];
-        let mut closes = vec![1990.0; len];
-        // CLV = (2*1990 - 1997 - 1980)/(1997-1980) = (3980 - 3977)/17 = 3/17 = 0.176 >= min_clv(0.05)
-        // Giá đóng cửa 1990.0 < KAMA (2000.0) - 0.5 * 17.32 = 1991.34 -> delta_kama = (1990 - 2000)/17.32 = -0.577 < -0.50!
-        opens[i] = 1985.0;
-        highs[i] = 1997.0;
-        lows[i] = 1980.0;
-        closes[i] = 1990.0;
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
+        // 1. Bảo vệ đáy cụm 2 nến (prev_low = 1990.0 < low[i] = 2000.0) & không bị hút về KAMA (1950.0)
+        let mut inp = CandleMockInput::uniform(len, 2001.0, 2006.0, 1998.0, 2004.0, 1000.0);
+        inp.lows[i - 1] = 1990.0;
+        inp.lows[i] = 2000.0;
+        inp.highs[i] = 2005.0;
+        inp.closes[i] = 2004.0;
+        let (dv, im, mut act, tr) = build_tick_components(inp);
+        let tick = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act,
             position: Position::default(),
         };
+        let mut sensors = base_sensors(len, 1996.0, 4.0, 0.2, 1000.0);
+        let matrix = base_matrix(len, 0.20);
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5; // Sàn: 2000 - 5 = 1995.0
+        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config).unwrap();
+        let sl = prop.suggested_sl.unwrap();
+        // low.min(prev_low) = 1990.0, buffer = 4.0 * 0.50 = 2.0 -> SL = 1988.0
+        assert!((sl - 1988.0).abs() < 1e-4, "SL phải neo tại đáy 2 nến 1988.0, nhận {}", sl);
 
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![20.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![40.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB PHẢI VETO triệt để khi giá sập gãy KAMA (delta < -invalidation_buffer)!");
+        // 2. Nâng struct_sl_buffer_atr tới mức trần DNA 2.50 ATR (không bị cắt cụt ở 2.00)
+        config.tactical_sniper.pullback.struct_sl_buffer_atr = 2.50;
+        sensors.atr_sl = Arc::new(vec![5.0; len]); // buffer = 5.0 * 2.50 = 12.5 -> 1990.0 - 12.5 = 1977.5
+        let prop_wide = TrendPBScanner.scan(&tick, &sensors, &matrix, &config).unwrap();
+        let sl_wide = prop_wide.suggested_sl.unwrap();
+        assert!(
+            (sl_wide - 1977.5).abs() < 1e-4,
+            "SL phải hỗ trợ buffer 2.50 ATR (1977.5), thực tế {}",
+            sl_wide
+        );
     }
 
     #[test]
-    fn test_trend_pb_parabolic_chasing_blocked() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
+    fn test_trend_pb_asymmetric_kama_zones_and_mtf_scale_invariance() {
+        let len = 10;
         let i = len - 1;
-        let mut opens = vec![2020.0; len];
-        let mut highs = vec![2030.0; len];
-        let mut lows = vec![2019.0; len];
-        let mut closes = vec![2025.0; len];
-        // CLV = (2*2028 - 2030 - 2019)/(2030-2019) = (4056 - 4049)/11 = 7/11 = 0.636 >= min_clv(0.05)
-        // Giá đóng cửa 2028.0 > KAMA (2000.0) + 2.0 * 10.0 = 2020.0 -> Bị chặn ĐÍCH DANH bởi max_pullback_dist_atr!
-        opens[i] = 2020.0;
-        highs[i] = 2030.0;
-        lows[i] = 2019.0;
-        closes[i] = 2028.0;
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
+        let mut config = HeliosConfigV3::default();
+        // Thiết lập cố tình inval_floor (1.20) > max_dist (0.50) để chứng minh không bị sat_proximity cắt về 0.0
+        config.indicators.kama.timeframe = Timeframe::T15m;
+        config.indicators.atr.timeframe = Timeframe::T5m; // sqrt(15/5) = sqrt(3)
+        config.tactical_sniper.pullback.max_pullback_dist_atr = 0.50;
+        config.tactical_sniper.pullback.invalidation_buffer_atr = 1.20;
 
-        let tick = ferro_trade::strategy::TickContext {
+        let inp = CandleMockInput::uniform(len, 2000.0, 2008.0, 1998.0, 2006.0, 1000.0);
+        let (dv, im, mut act, tr) = build_tick_components(inp);
+        let tick = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act,
             position: Position::default(),
         };
+        let atr = 10.0;
+        let kama_equiv_atr = atr * 3.0_f64.sqrt(); // ~17.3205
+        let matrix = base_matrix(len, 0.15);
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0; // Trần: 2000 + 20 = 2020.0
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
+        // 1. Nhúng dưới KAMA ở mức delta_kama = -0.80 (-1.20 <= -0.80 < -0.50)
+        // KAMA = close + 0.80 * kama_equiv_atr
+        let kama_above = 2006.0 + 0.80 * kama_equiv_atr;
+        let sensors_in = base_sensors(len, kama_above, atr, 0.0, 1000.0);
+        let prop = TrendPBScanner.scan(&tick, &sensors_in, &matrix, &config);
+        assert!(
+            prop.is_some(),
+            "Khi inval_floor (1.20) > max_dist (0.50) và delta_kama = -0.80, f_dist phải dùng inval_floor và phát tín hiệu"
+        );
 
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![35.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![55.0; len]);
+        // 2. Gãy sâu dưới -inval_floor (-1.25 < -1.20) -> Bị chặn
+        let kama_break = 2006.0 + 1.25 * kama_equiv_atr;
+        let sensors_break = base_sensors(len, kama_break, atr, 0.0, 1000.0);
+        assert!(TrendPBScanner.scan(&tick, &sensors_break, &matrix, &config).is_none());
 
-        let mut matrix = MarketMatrixV3::default();
-        matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB PHẢI VETO triệt để khi giá bay quá xa KAMA (delta > max_pullback_dist) chống mua đu đỉnh!");
+        // 3. Lơ lửng xa trên +max_dist (+0.55 > +0.50) -> Bị chặn
+        let kama_float = 2006.0 - 0.55 * kama_equiv_atr;
+        let sensors_float = base_sensors(len, kama_float, atr, 0.0, 1000.0);
+        assert!(TrendPBScanner.scan(&tick, &sensors_float, &matrix, &config).is_none());
     }
 
     #[test]
-    fn test_trend_pb_marubozu_knife_blocked() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
+    fn test_trend_pb_boundary_z_allows_strong_trend_blocks_climax() {
+        let len = 10;
         let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2015.0; len];
-        let mut lows = vec![2000.0; len];
-        let mut closes = vec![2001.0; len];
-        // Nến đỏ Marubozu cắm đầu cạn kiệt lực cầu: CLV = (2001 - 2000) / (2015 - 2000) = 1/15 = 0.067 < 0.15
-        opens[i] = 2015.0;
-        highs[i] = 2015.0;
-        lows[i] = 2000.0;
-        closes[i] = 2001.0;
+        let config = HeliosConfigV3::default(); // max_boundary_z = 1.60
 
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
+        // Long: Z = +1.20 PASS, Z = +1.80 VETO
+        let inp_l = CandleMockInput::uniform(len, 2000.0, 2008.0, 1998.0, 2006.0, 1000.0);
+        let (dv_l, im_l, mut act_l, tr_l) = build_tick_components(inp_l);
+        let tick_l = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_l,
+            indicator_manager: &im_l,
+            trades: &tr_l,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_l,
             position: Position::default(),
         };
+        let matrix_l = base_matrix(len, 0.25);
+        assert!(TrendPBScanner.scan(&tick_l, &base_sensors(len, 2000.0, 10.0, 1.20, 1000.0), &matrix_l, &config).is_some());
+        assert!(TrendPBScanner.scan(&tick_l, &base_sensors(len, 2000.0, 10.0, 1.80, 1000.0), &matrix_l, &config).is_none());
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.rsi_max_cap = 70.0;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![35.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB PHẢI VETO khi nến cắm đầu rơi tự do (CLV < 0.15)!");
-    }
-
-    #[test]
-    fn test_trend_pb_short_symmetric() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2002.0; len];
-        let mut lows = vec![1992.0; len];
-        let mut closes = vec![1994.0; len];
-        // Nến hồi lên test KAMA rồi rút râu cắm xuống: CLV = (2002 - 1994) / (2002 - 1992) = 8/10 = 0.80 >= 0.15
-        opens[i] = 1998.0;
-        highs[i] = 2002.0;
-        lows[i] = 1992.0;
-        closes[i] = 1994.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
+        // Short: Z = -1.20 PASS, Z = -1.80 VETO
+        let inp_s = CandleMockInput::uniform(len, 2000.0, 2002.0, 1992.0, 1994.0, 1000.0);
+        let (dv_s, im_s, mut act_s, tr_s) = build_tick_components(inp_s);
+        let tick_s = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_s,
+            indicator_manager: &im_s,
+            trades: &tr_s,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_s,
             position: Position::default(),
         };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.rsi_max_cap = 70.0;
-        config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.50;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]); // delta = (2000-1994)/10 = 0.6
-        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![35.0; len]); // Dốc xuống -> Short
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![70.0; len]); // >= 100 - 40 = 60
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]); // >= 100 - 70 = 30
-        sensors.dow_ceiling = std::sync::Arc::new(vec![2005.0; len]); // 2005.0 >= close 1994.0 -> Giữ vững Dow Lower High
-        sensors.cmo_micro = std::sync::Arc::new(vec![-0.10; len]); // cmo <= prev_cmo -> Động năng chúc xuống
-        sensors.impulse_floor = std::sync::Arc::new(vec![1970.0; len]);
-        sensors.impulse_ceiling = std::sync::Arc::new(vec![2020.0; len]);
-        sensors.cmo_trend_wave = std::sync::Arc::new(vec![-0.20; len]);
-        sensors.cmf_trend = std::sync::Arc::new(vec![-0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.trend_strength = std::sync::Arc::new(vec![0.40; len]);
-        matrix.directional_force = std::sync::Arc::new(vec![-0.15; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "TrendPB PHẢI cấp Proposal Short đối xứng khi trend giảm hồi phục!");
-        let p = prop.unwrap();
-        assert_eq!(p.signal_type, SignalType::Short);
-        assert!(p.raw_score >= 0.10);
-        assert!(p.suggested_sl.is_some());
-        let sl = p.suggested_sl.unwrap();
-        assert!(sl > 1994.0, "SL Short {} phải cao hơn giá vào lệnh 1994.0", sl);
+        let matrix_s = base_matrix(len, -0.25);
+        assert!(TrendPBScanner.scan(&tick_s, &base_sensors(len, 2000.0, 10.0, -1.20, 1000.0), &matrix_s, &config).is_some());
+        assert!(TrendPBScanner.scan(&tick_s, &base_sensors(len, 2000.0, 10.0, -1.80, 1000.0), &matrix_s, &config).is_none());
     }
 
     #[test]
-    fn test_trend_pb_boundary_guard_long_overbought_blocked() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
+    fn test_trend_pb_sub_cent_precision_and_safety_guards() {
+        let len = 10;
         let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2010.0; len];
-        let mut lows = vec![1998.0; len];
-        let mut closes = vec![2005.0; len];
-        opens[i] = 2000.0;
-        highs[i] = 2010.0;
-        lows[i] = 1998.0;
-        closes[i] = 2008.0; // CLV = (2*2008 - 2010 - 1998)/(2010-1998) = 8/12 = 0.67 > 0.15
+        let config = HeliosConfigV3::default();
+        let atr = 1e-7_f64;
 
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
+        // 1. Token giá siêu nhỏ ($0.000010 PEPE/SHIB): hợp lệ sát KAMA -> PASS chính xác
+        let inp_ok = CandleMockInput::uniform(len, 0.00001000, 0.00001015, 0.00000995, 0.00001010, 1e9);
+        let (dv_ok, im_ok, mut act_ok, tr_ok) = build_tick_components(inp_ok);
+        let tick_ok = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_ok,
+            indicator_manager: &im_ok,
+            trades: &tr_ok,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_ok,
             position: Position::default(),
         };
+        let sensors_ok = base_sensors(len, 0.00001000, atr, 0.3, 1e9);
+        let matrix_ok = base_matrix(len, 0.15);
+        let prop_ok = TrendPBScanner.scan(&tick_ok, &sensors_ok, &matrix_ok, &config);
+        assert!(prop_ok.is_some(), "Token $0.000010 với ATR = 1e-7 phải pass chính xác");
+        assert!(prop_ok.unwrap().suggested_sl.unwrap() < 0.00001010);
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.max_boundary_z = 0.50; // Ngưỡng chặn Z Long
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-        sensors.z_score = std::sync::Arc::new(vec![1.20; len]); // 🛡️ Z-Score vượt trần +0.50 (đu đỉnh phân phối)
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.30; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB Long PHẢI bị Boundary Guard chặn đứng khi Z_score (+1.20) > max_boundary_z (0.50)!");
-    }
-
-    #[test]
-    fn test_trend_pb_boundary_guard_short_oversold_blocked() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
-        let i = len - 1;
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2002.0; len];
-        let mut lows = vec![1990.0; len];
-        let mut closes = vec![1992.0; len];
-        opens[i] = 1998.0;
-        highs[i] = 2002.0;
-        lows[i] = 1990.0;
-        closes[i] = 1992.0; // CLV = (2*1992 - 2002 - 1990)/(2002-1990) = -8/12 = -0.67 < -0.15
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
+        // 2. Sập -5 ATR dưới KAMA ($0.0000090 vs KAMA $0.0000100) phải bị chặn (không bị .max(1e-5) bóp méo!)
+        let mut inp_crash = CandleMockInput::uniform(len, 0.0000090, 0.0000091, 0.0000088, 0.00000905, 1e9);
+        inp_crash.lows[i - 1] = 0.0000088;
+        let (dv_c, im_c, mut act_c, tr_c) = build_tick_components(inp_crash);
+        let tick_c = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_c,
+            indicator_manager: &im_c,
+            trades: &tr_c,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_c,
             position: Position::default(),
         };
+        assert!(
+            TrendPBScanner.scan(&tick_c, &sensors_ok, &matrix_ok, &config).is_none(),
+            "Cú sập -5 ATR dưới KAMA trên token $0.000010 bắt buộc bị chặn"
+        );
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.max_boundary_z = 0.50; // Ngưỡng chặn Z Short (-0.50)
+        // 3. Chặn tường minh matrix.directional_force[i] = NaN (tránh bị fallback nuốt thành 0.0)
+        let matrix_nan = base_matrix(len, f64::NAN);
+        assert!(TrendPBScanner.scan(&tick_ok, &sensors_ok, &matrix_nan, &config).is_none());
 
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![75.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-        sensors.z_score = std::sync::Arc::new(vec![-1.20; len]); // 🛡️ Z-Score sập sâu dưới -0.50 (bán đuổi đáy)
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![-0.15; len]);
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.30; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB Short PHẢI bị Boundary Guard chặn đứng khi Z_score (-1.20) < -max_boundary_z (-0.50)!");
-    }
-
-    #[test]
-    fn test_trend_pb_chop_zone_squeeze_blocked() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
-        let i = len - 1;
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2000.0; len]),
-            high: std::sync::Arc::new(vec![2010.0; len]),
-            low: std::sync::Arc::new(vec![1998.0; len]),
-            close: std::sync::Arc::new(vec![2005.0; len]),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
+        // 4. Cảm biến rỗng không panic & i == 0 trả về None
+        assert!(TrendPBScanner.scan(&tick_ok, &HeliosSensors::default(), &matrix_ok, &config).is_none());
+        let tick_zero = TickContext {
+            i: 0,
+            equity: 1000.0,
+            data_view: &dv_ok,
+            indicator_manager: &im_ok,
+            trades: &tr_ok,
+            last_closed_trade: None,
+            actions: &mut act_ok,
+            position: Position::default(),
         };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
+        assert!(TrendPBScanner.scan(&tick_zero, &sensors_ok, &matrix_ok, &config).is_none());
+
+        // 5. Nến chết 0-vol trên sàn hoạt động (vol_sma > 0) bị chặn; cạn cung (vol = 50 > 0) được phép
+        let mut inp_dead = CandleMockInput::uniform(len, 2000.0, 2008.0, 1998.0, 2006.0, 1000.0);
+        inp_dead.volumes[i] = 0.0;
+        let (dv_d, im_d, mut act_d, tr_d) = build_tick_components(inp_dead);
+        let tick_d = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_d,
+            indicator_manager: &im_d,
+            trades: &tr_d,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_d,
             position: Position::default(),
         };
+        let sensors_active = base_sensors(len, 2000.0, 5.0, 0.2, 1000.0);
+        assert!(TrendPBScanner.scan(&tick_d, &sensors_active, &matrix_ok, &config).is_none());
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.max_squeeze_intensity = 0.75; // Ngưỡng chặn Chop Zone
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-        sensors.z_score = std::sync::Arc::new(vec![0.20; len]); // Z nằm trong biên an toàn
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.15; len]);
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.88; len]); // 🧱 Thị trường bị bóp nghẽn trong Chop Zone
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB PHẢI bị chặn đứng khi thị trường đang co thắt nén chặt trong Chop Zone (squeeze 0.88 > 0.75)!");
-    }
-
-    
-    #[test]
-    fn test_trend_pb_vetoes_when_close_below_dow_floor() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-
-        let len = 50;
-        let i = len - 1;
-        let mut closes = vec![2000.0; len];
-        // Giá đóng cửa phá thủng Dow Floor 1995.0
-        closes[i] = 1993.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![1996.0; len]),
-            high: std::sync::Arc::new(vec![1998.0; len]),
-            low: std::sync::Arc::new(vec![1992.0; len]),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
+        let mut inp_dry = CandleMockInput::uniform(len, 2000.0, 2008.0, 1998.0, 2006.0, 1000.0);
+        inp_dry.volumes[i] = 50.0;
+        let (dv_dry, im_dry, mut act_dry, tr_dry) = build_tick_components(inp_dry);
+        let tick_dry = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_dry,
+            indicator_manager: &im_dry,
+            trades: &tr_dry,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_dry,
             position: Position::default(),
         };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        // Dow Floor = 1995.0, trong khi close = 1993.0 (vi phạm Dow Higher Low)
-        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.15; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB PHẢI VETO khi giá đóng cửa phá thủng Dow Floor!");
+        assert!(TrendPBScanner.scan(&tick_dry, &sensors_active, &matrix_ok, &config).is_some());
     }
 
     #[test]
-    fn test_trend_pb_passes_and_anchors_sl_below_dow_floor() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-
-        let len = 50;
+    fn test_trend_pb_orderflow_soft_penalty_and_forex_zero_vol_fairness() {
+        let len = 10;
         let i = len - 1;
-        let mut closes = vec![2000.0; len];
-        closes[i] = 2005.0;
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.pullback.min_activation_score = 0.50;
 
-        let mut opens = vec![2000.0; len];
-        opens[i] = 2000.0;
+        let matrix = base_matrix(len, 0.15);
 
-        let mut highs = vec![2008.0; len];
-        highs[i] = 2008.0;
-
-        let mut lows = vec![1995.0; len];
-        // Low nến 1m = 1995.0, trong khi Dow Floor trước đó ở 1990.0
-        lows[i] = 1995.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
+        // 1. Forex / Chứng khoán (vol = 0, vol_sma = 0, không có TakerBuyVolume -> flow_imb = NaN)
+        let inp_fx = CandleMockInput::uniform(len, 1.1000, 1.1020, 1.0990, 1.1014, 0.0);
+        let (dv_fx, im_fx, mut act_fx, tr_fx) = build_tick_components(inp_fx);
+        let tick_fx = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_fx,
+            indicator_manager: &im_fx,
+            trades: &tr_fx,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_fx,
             position: Position::default(),
         };
+        let sensors_fx = base_sensors(len, 1.1010, 0.0020, 0.2, 0.0);
+        let prop_fx = TrendPBScanner.scan(&tick_fx, &sensors_fx, &matrix, &config).unwrap();
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 1.00; // Đệm 1.0 ATR
-        config.tactical_sniper.pullback.min_clv = 0.05;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 -> Buffer = 10.0
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![30.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        // Dow Floor ở 1990.0, thấp hơn nến 1m Low 1995.0
-        sensors.dow_floor = std::sync::Arc::new(vec![1990.0; len]);
-        // CMO nảy lên: prev = 0.10, current = 0.20
-        let mut cmo = vec![0.10; len];
-        cmo[i] = 0.20;
-        sensors.cmo_micro = std::sync::Arc::new(cmo);
-        sensors.impulse_floor = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.impulse_ceiling = std::sync::Arc::new(vec![2030.0; len]);
-        sensors.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
-        sensors.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![0.20; len]);
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_some(), "TrendPB PHẢI kích hoạt khi cấu trúc Dow vững và CMO nảy lên!");
-        let sl = prop.unwrap().suggested_sl.unwrap();
-
-        // struct_floor = min(low: 1995.0, dow_floor: 1990.0) = 1990.0.
-        // SL = 1990.0 - buffer(10.0) = 1980.0 (không phải neo theo nến 1m là 1985.0)!
-        assert!((sl - 1980.0).abs() < 1e-4, "SL phải neo ngoài Dow Floor (1980.0), thực tế: {}", sl);
-    }
-
-    #[test]
-    fn test_trend_pb_short_vetoes_when_close_above_dow_ceiling() {
-        use helios::scanners::trend_pb::TrendPBScanner;
-
-        let len = 50;
-        let i = len - 1;
-        let mut closes = vec![2000.0; len];
-        // Giá đóng cửa bật vượt qua Dow Ceiling 2005.0
-        closes[i] = 2008.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2002.0; len]),
-            high: std::sync::Arc::new(vec![2010.0; len]),
-            low: std::sync::Arc::new(vec![2001.0; len]),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
+        // 2. Crypto trung tính 50/50 (TakerBuyVolume = 50% Volume -> flow_imb = 0.0) ở cùng tỷ lệ hình học
+        let mut inp_neu = CandleMockInput::uniform(len, 1.1000, 1.1020, 1.0990, 1.1014, 1000.0);
+        inp_neu.taker_buy_volumes = Some(vec![500.0; len]);
+        let (dv_n, im_n, mut act_n, tr_n) = build_tick_components(inp_neu);
+        let tick_n = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv_n,
+            indicator_manager: &im_n,
+            trades: &tr_n,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act_n,
             position: Position::default(),
         };
+        let sensors_crypto = base_sensors(len, 1.1010, 0.0020, 0.2, 1000.0);
+        let prop_neu = TrendPBScanner.scan(&tick_n, &sensors_crypto, &matrix, &config).unwrap();
+        assert!(
+            (prop_fx.raw_score - prop_neu.raw_score).abs() < 1e-12,
+            "Forex (flow NaN) phải ngang điểm tuyệt đối Crypto trung tính 50/50: fx={}, neu={}",
+            prop_fx.raw_score,
+            prop_neu.raw_score
+        );
 
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2015.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![70.0; len]); // Short pullback test
-        sensors.rsi_trend = std::sync::Arc::new(vec![50.0; len]);
-        // Dow Ceiling = 2005.0, trong khi close = 2008.0 (vi phạm Dow Lower High)
-        sensors.dow_ceiling = std::sync::Arc::new(vec![2005.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![-0.15; len]);
-
-        let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = std::sync::Arc::new(vec![-0.20; len]); // Downtrend
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "TrendPB Short PHẢI VETO khi giá đóng cửa phá thủng Dow Ceiling!");
-    }
-
-    #[test]
-    fn test_trend_pb_micro_5m_force_against_macro_kama_mid_does_not_bypass_squeeze() {
-        // 🧭 [TASK-FORENSIC-05 / A3]: Ngay cả khi DI (có thể ở 5m) vọt +0.30 >= 2x threshold,
-        // nếu giá đóng cửa vẫn nằm dưới KAMA Midline vĩ mô (15m..4h) thì KHÔNG được bật is_continuation_flag để xuyên Squeeze!
-        let len = 50;
-        let i = len - 1;
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2000.0; len]),
-            high: std::sync::Arc::new(vec![2010.0; len]),
-            low: std::sync::Arc::new(vec![1998.0; len]),
-            close: std::sync::Arc::new(vec![2008.0; len]),
-            volume: std::sync::Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
+        // 3. Crypto thuận dòng Taker mạnh (90% mua chủ động -> flow_imb = +0.80) -> tăng điểm mượt
+        let mut inp_bull = CandleMockInput::uniform(len, 1.1000, 1.1020, 1.0990, 1.1014, 1000.0);
+        inp_bull.taker_buy_volumes = Some(vec![900.0; len]);
+        let (dv_b, im_b, mut act_b, tr_b) = build_tick_components(inp_bull);
+        let tick_b = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_b,
+            indicator_manager: &im_b,
+            trades: &tr_b,
+            last_closed_trade: None,
+            actions: &mut act_b,
+            position: Position::default(),
         };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-        let tick = ferro_trade::strategy::TickContext {
-            i, equity: 1000.0, data_view: &data_view, indicator_manager: &indicator_manager,
-            trades: &trades, last_closed_trade: None, actions: &mut actions, position: Position::default(),
+        let prop_bull = TrendPBScanner.scan(&tick_b, &sensors_crypto, &matrix, &config).unwrap();
+        assert!(prop_bull.raw_score > prop_neu.raw_score);
+
+        // 4. Crypto Taker xả ngược mạnh (5% mua chủ động -> flow_imb = -0.90) -> phạt bình phương 0.01x -> dưới 0.50 -> VETO
+        let mut inp_trap = CandleMockInput::uniform(len, 1.1000, 1.1020, 1.0990, 1.1014, 1000.0);
+        inp_trap.taker_buy_volumes = Some(vec![50.0; len]);
+        let (dv_t, im_t, mut act_t, tr_t) = build_tick_components(inp_trap);
+        let tick_t = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_t,
+            indicator_manager: &im_t,
+            trades: &tr_t,
+            last_closed_trade: None,
+            actions: &mut act_t,
+            position: Position::default(),
         };
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.min_directional_force = 0.05;
-        config.tactical_sniper.pullback.max_squeeze_intensity = 0.75;
-        config.tactical_sniper.pullback.stoch_pullback_thresh = 40.0;
-        config.tactical_sniper.pullback.min_activation_score = 0.10;
-
-        let mut sensors = HeliosSensors::default();
-        sensors.kama_mid = std::sync::Arc::new(vec![2050.0; len]); // Macro KAMA nằm trên Close (2008 < 2050)!
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.stoch_trend_k = std::sync::Arc::new(vec![25.0; len]);
-        sensors.rsi_trend = std::sync::Arc::new(vec![45.0; len]);
-        sensors.dow_floor = std::sync::Arc::new(vec![1995.0; len]);
-        sensors.cmo_micro = std::sync::Arc::new(vec![0.10; len]);
-        sensors.impulse_floor = std::sync::Arc::new(vec![1990.0; len]);
-        sensors.impulse_ceiling = std::sync::Arc::new(vec![2030.0; len]);
-        sensors.cmo_trend_wave = std::sync::Arc::new(vec![0.20; len]);
-        sensors.cmf_trend = std::sync::Arc::new(vec![0.10; len]);
-        sensors.pdi = std::sync::Arc::new(vec![40.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![10.0; len]); // +0.30 >= 2 * 0.05
-
-        let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.90; len]); // Squeeze > 0.75
-
-        let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "Nhiễu DI dương +0.30 ngược phía macro KAMA Midline KHÔNG được bật continuation flag xuyên Squeeze!");
+        assert!(
+            TrendPBScanner.scan(&tick_t, &sensors_crypto, &matrix, &config).is_none(),
+            "Phạt mềm Orderflow ngược dòng phải kéo điểm xuống dưới min_activation_score"
+        );
     }
 }
