@@ -73,7 +73,6 @@ mod tests {
         sensors.natr = std::sync::Arc::new(vec![1.5; len]);
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]); // Raw Z-Score = -3.0
         sensors.vol_z_score = std::sync::Arc::new(vec![1.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![30.0; len]);
         sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
         sensors.adx = std::sync::Arc::new(vec![25.0; len]);
@@ -154,14 +153,12 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]); // Dưới 30.0 (quá bán thỏa mãn)
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.reversal.z_score_threshold = 2.5;
         config.tactical_sniper.reversal.min_activation_score = 0.50;
         config.tactical_sniper.reversal.min_reversal_clv = 0.20;
-        config.tactical_sniper.reversal.mfi_reversal_thresh = 30.0;
 
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
@@ -198,72 +195,60 @@ mod tests {
         assert_eq!(prop_hammer.unwrap().signal_type, SignalType::Long);
     }
 
+    /// 🛡️ Chặng 2D — Test 1: Bắt buộc kéo căng cực hạn |z_score| >= z_score_threshold (tách hẳn RangeOscillator)
     #[test]
-    fn test_reversal_rejects_poor_low_without_excess_wick() {
-        use helios::scanners::reversal::ReversalScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
+    fn test_reversal_requires_extreme_z_score_threshold() {
         let len = 50;
         let i = len - 1;
-
-        // KỊCH BẢN: Nến xanh tăng đóng cao nhưng đáy phẳng lì Poor Low (Open = Low = 1990, Close = 1996, High = 2000)
-        // Range = 10, CLV = (2*1996 - 2000 - 1990)/10 = +0.20 (thỏa mãn min_clv = 0.20)
-        // Nhưng Lower Wick = min(1990, 1996) - 1990 = 0.0 -> Wick Ratio = 0.0% < 20% -> PHẢI VETO!
-        let opens = vec![1990.0; len];
+        let opens = vec![2000.0; len];
         let highs = vec![2000.0; len];
-        let lows = vec![1990.0; len];
-        let closes_poor_low = vec![1996.0; len];
-        let volumes = vec![1000.0; len];
-        let datetimes = vec![0i64; len];
-
+        let lows = vec![1950.0; len];
+        let closes = vec![1995.0; len]; // CLV = +0.80
         let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(datetimes),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes_poor_low),
-            volume: std::sync::Arc::new(volumes),
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(opens),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![2000.0; len]),
             custom_columns: HashMap::new(),
         };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick_poor_low = ferro_trade::strategy::TickContext {
+        let dv = DataView::new(raw_cache);
+        let im = IndicatorManager::new();
+        let mut act = SmallVec::new();
+        let tr = Vec::new();
+        let tick = TickContext {
             i,
             equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
             last_closed_trade: None,
-            actions: &mut actions,
+            actions: &mut act,
             position: Position::default(),
         };
 
-        let mut sensors = HeliosSensors::default();
-        sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
-        sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
-        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-
         let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.reversal.z_score_threshold = 2.5;
-        config.tactical_sniper.reversal.min_activation_score = 0.50;
-        config.tactical_sniper.reversal.min_reversal_clv = 0.20;
-        config.tactical_sniper.reversal.min_excess_wick_ratio = 0.20;
-        config.tactical_sniper.reversal.mfi_reversal_thresh = 30.0;
+        config.tactical_sniper.reversal.z_score_threshold = 2.00;
 
+        let mut sensors = HeliosSensors::default();
+        sensors.kama_mid = Arc::new(vec![2100.0; len]);
+        sensors.atr_sl = Arc::new(vec![15.0; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+
+        // 1A: Chỉ nhúng nhẹ (z_score = -0.80, chưa đạt ngưỡng 2.00) -> PHẢI VETO để không giẫm chân RangeOscillator!
+        sensors.z_score = Arc::new(vec![-0.80; len]);
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
+        assert!(
+            ReversalScanner.scan(&tick, &sensors, &matrix, &config).is_none(),
+            "ClimaxReversal PHẢI VETO khi |z_score| < z_score_threshold!"
+        );
 
-        let prop = ReversalScanner.scan(&tick_poor_low, &sensors, &matrix, &config);
-        assert!(prop.is_none(), "ReversalScanner PHẢI từ chối nến Poor Low đáy phẳng lì không có râu nến từ chối!");
+        // 1B: Kéo căng đạt cực hạn (z_score = -2.20 <= -2.00) -> PHẢI DUYỆT Long!
+        sensors.z_score = Arc::new(vec![-2.20; len]);
+        let prop = ReversalScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(prop.is_some(), "ClimaxReversal PHẢI DUYỆT khi |z_score| >= z_score_threshold!");
+        assert_eq!(prop.unwrap().signal_type, SignalType::Long);
     }
 
     #[test]
@@ -317,13 +302,11 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![-2.5; len]);
         sensors.kama_mid = std::sync::Arc::new(vec![2040.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.reversal.min_reversal_displacement = 1.0; // Yêu cầu tối thiểu 1.0 * ATR = 15.0
         config.tactical_sniper.reversal.min_reversal_clv = 0.20;
-        config.tactical_sniper.reversal.mfi_reversal_thresh = 30.0;
 
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
@@ -332,72 +315,73 @@ mod tests {
         assert!(prop.is_none(), "ReversalScanner PHẢI từ chối khi khoảng cách tới KAMA không đủ lớn (Remaining Displacement Guard)!");
     }
 
+    /// 🛡️ Chặng 2D — Test 2: Nhận nến bật thân mạnh không râu (hết phạt oan Excess Wick), SL neo cụm 2 nến & thưởng Volume ở i-1
     #[test]
-    fn test_reversal_mfi_exhaustion_filter() {
-        use helios::scanners::reversal::ReversalScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
+    fn test_reversal_dual_bar_climax_sl_and_strong_body_reclaim() {
         let len = 50;
         let i = len - 1;
+        let mut opens = vec![2000.0; len];
+        let mut highs = vec![2005.0; len];
+        let mut lows = vec![1990.0; len];
+        let mut closes = vec![2000.0; len];
+        // Nến i-1: Xả sâu tạo đáy thật 1960 kèm Volume cao trào
+        opens[i - 1] = 2000.0; highs[i - 1] = 2000.0; lows[i - 1] = 1960.0; closes[i - 1] = 1965.0;
+        // Nến i: Bật tăng thân đặc không râu dưới (open = low = 1966, close = 1990, high = 1992 -> CLV = +0.846, lower_wick = 0%)
+        opens[i] = 1966.0; highs[i] = 1992.0; lows[i] = 1966.0; closes[i] = 1990.0;
 
-        let opens = vec![2000.0; len];
-        let highs = vec![2000.0; len];
-        let lows = vec![1950.0; len];
-        let closes = vec![1995.0; len]; // CLV = 0.80
-        let volumes = vec![1000.0; len];
-        let datetimes = vec![0i64; len];
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(datetimes),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(volumes),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &data_view,
-            indicator_manager: &indicator_manager,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut actions,
-            position: Position::default(),
+        let make_dv = |prev_vol: f64| {
+            let mut vols = vec![1000.0; len];
+            vols[i - 1] = prev_vol;
+            vols[i] = 1000.0;
+            DataView::new(RawDataCache {
+                datetime: Arc::new(vec![0i64; len]),
+                open: Arc::new(opens.clone()),
+                high: Arc::new(highs.clone()),
+                low: Arc::new(lows.clone()),
+                close: Arc::new(closes.clone()),
+                volume: Arc::new(vols),
+                custom_columns: HashMap::new(),
+            })
         };
 
+        let config = HeliosConfigV3::default();
         let mut sensors = HeliosSensors::default();
-        sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
-        sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.reversal.mfi_reversal_thresh = 30.0;
-        config.tactical_sniper.reversal.min_reversal_clv = 0.20;
-
-        // Trường hợp 1: MFI = 45.0 > 30.0 (chưa kiệt sức bán) -> Phải từ chối!
-        sensors.mfi = std::sync::Arc::new(vec![45.0; len]);
+        sensors.z_score = Arc::new(vec![-2.5; len]);
+        sensors.kama_mid = Arc::new(vec![2090.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
-        let prop_fail = ReversalScanner.scan(&tick, &sensors, &matrix, &config);
-        assert!(prop_fail.is_none(), "ReversalScanner PHẢI từ chối khi MFI > mfi_reversal_thresh!");
+        let im = IndicatorManager::new();
+        let tr = Vec::new();
 
-        // Trường hợp 2: MFI = 20.0 <= 30.0 (kiệt sức bán chuẩn xác) -> Kích hoạt!
-        sensors.mfi = std::sync::Arc::new(vec![20.0; len]);
-        let matrix_pass = MarketMatrixV3::from_sensors(&config, &sensors);
-        let prop_pass = ReversalScanner.scan(&tick, &sensors, &matrix_pass, &config);
-        assert!(prop_pass.is_some(), "ReversalScanner PHẢI kích hoạt khi MFI kiệt sức <= mfi_reversal_thresh!");
+        // A. Nến i-1 nổ volume 3x -> PASS, SL phải neo < prev_low (1960), điểm cao hơn khi không nổ volume
+        let dv_climax = make_dv(3000.0);
+        let mut act1 = SmallVec::new();
+        let tick_climax = TickContext {
+            i, equity: 1000.0, data_view: &dv_climax, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act1, position: Position::default(),
+        };
+        let p_climax = ReversalScanner.scan(&tick_climax, &sensors, &matrix, &config)
+            .expect("Nến bật thân xanh mạnh (râu 0%) sau đáy i-1 PHẢI được duyệt!");
+        assert_eq!(p_climax.signal_type, SignalType::Long);
+        let sl = p_climax.suggested_sl.expect("Phải có SL");
+        assert!(sl < 1960.0, "SL ({}) PHẢI neo dưới đáy thật của cả cụm 2 nến (prev_low = 1960.0)!", sl);
+
+        // B. Không nổ volume (prev_vol = 1000 = 1.0x) -> vẫn PASS nhưng điểm thấp hơn cú nổ Volume ở i-1
+        let dv_normal = make_dv(1000.0);
+        let mut act2 = SmallVec::new();
+        let tick_normal = TickContext {
+            i, equity: 1000.0, data_view: &dv_normal, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act2, position: Position::default(),
+        };
+        let p_normal = ReversalScanner.scan(&tick_normal, &sensors, &matrix, &config)
+            .expect("Nến bật thân xanh volume bình thường vẫn PASS!");
+        assert!(
+            p_climax.raw_score > p_normal.raw_score,
+            "Volume cao trào ở nến i-1 ({}) phải cộng thưởng điểm cao hơn volume thường ({})!",
+            p_climax.raw_score,
+            p_normal.raw_score
+        );
     }
 
     #[test]
@@ -442,7 +426,6 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![f64::NAN; len]); // NaN Z-Score
         sensors.kama_mid = std::sync::Arc::new(vec![2040.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let config = HeliosConfigV3::default();
@@ -469,16 +452,12 @@ mod tests {
         config.tactical_sniper.reversal.z_score_threshold = 2.0;
         config.tactical_sniper.reversal.min_activation_score = 0.70;
         config.tactical_sniper.reversal.min_reversal_clv = 0.20;
-        config.tactical_sniper.reversal.mfi_reversal_thresh = 30.0;
         config.tactical_sniper.reversal.climax_vol_threshold = 1.50;
-        config.tactical_sniper.reversal.w_z_score = 0.35;
-        config.tactical_sniper.reversal.w_displacement = 0.35;
 
         let mut sensors = HeliosSensors::default();
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -511,14 +490,19 @@ mod tests {
         let prop_climax = ReversalScanner.scan(&tick_climax, &sensors, &matrix, &config);
         assert!(prop_climax.is_some(), "ReversalScanner PHẢI phê duyệt khi có nến rút chân kèm volume cao trào (Selling Climax)!");
 
-        // 2. KỊCH BẢN 2 (TODO-AUDIT-H-01): Volume teo tóp thiếu lực (vol = 100 << 1000) -> f_vol tiệm cận 0 -> Bị loại bỏ!
+        // 2. KỊCH BẢN 2 (Chặng 2D - Công bằng Universal): Volume thấp (vol = 100 << 1000) không thưởng thêm điểm cao trào
+        // nhưng KHÔNG phạt oan kéo tụt điểm như Hard Veto -> điểm của Climax Volume phải cao hơn hẳn Volume yếu!
         let dv_weak = make_tick(100.0);
         let tick_weak = ferro_trade::strategy::TickContext {
             i, equity: 1000.0, data_view: &dv_weak, indicator_manager: &indicator_manager,
             trades: &trades, last_closed_trade: None, actions: &mut actions_weak, position: Position::default(),
         };
-        let prop_weak = ReversalScanner.scan(&tick_weak, &sensors, &matrix, &config);
-        assert!(prop_weak.is_none(), "ReversalScanner PHẢI từ chối khi volume teo tóp thiếu lực (không có cao trào xả lũ)!");
+        let prop_weak = ReversalScanner.scan(&tick_weak, &sensors, &matrix, &config)
+            .expect("Volume thấp không phạt oan dưới ngưỡng khi lực căng & CLV vẫn đạt chuẩn!");
+        assert!(
+            prop_climax.unwrap().raw_score > prop_weak.raw_score,
+            "Volume cao trào PHẢI được chấm điểm cao hơn Volume yếu!"
+        );
 
         // 3. KỊCH BẢN 3: Warmup NaN trong vol_sma -> Fallback an toàn, không sinh panic
         let mut sensors_nan = sensors.clone();
@@ -564,201 +548,245 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let config = HeliosConfigV3::default();
 
-        // 1. Kịch bản A: Lực định hướng xả lũ (-0.50 < -0.40) -> Bắt buộc VETO!
+        // 1. Kịch bản A: Lực định hướng xả lũ (-0.50 < -0.25) -> Bắt buộc VETO!
         let mut matrix_adverse = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix_adverse.directional_force = std::sync::Arc::new(vec![-0.50; len]);
         let prop_adverse = ReversalScanner.scan(&tick, &sensors, &matrix_adverse, &config);
-        assert!(prop_adverse.is_none(), "ReversalScanner PHẢI từ chối Long khi lực định hướng xả lũ (-0.50 < -0.40)!");
+        assert!(prop_adverse.is_none(), "ReversalScanner PHẢI từ chối Long khi lực định hướng xả lũ (-0.50 < -0.25)!");
 
-        // 2. Kịch bản B: Lực định hướng nhẹ an toàn (-0.15 >= -0.40) -> Phê duyệt!
+        // 2. Kịch bản B: Lực định hướng nhẹ an toàn (-0.15 >= -0.25) -> Phê duyệt!
         let mut matrix_safe = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix_safe.directional_force = std::sync::Arc::new(vec![-0.15; len]);
         let prop_safe = ReversalScanner.scan(&tick, &sensors, &matrix_safe, &config);
-        assert!(prop_safe.is_some(), "ReversalScanner PHẢI phê duyệt khi lực định hướng nhẹ an toàn (-0.15 >= -0.40)!");
+        assert!(prop_safe.is_some(), "ReversalScanner PHẢI phê duyệt khi lực định hướng nhẹ an toàn (-0.15 >= -0.25)!");
     }
 
+    /// 🛡️ Chặng 2D — Test 3: Công bằng tuyệt đối Forex (vol=0, flow=NaN) == Crypto trung tính (vol=1x, flow=0) + Soft Penalty ngược dòng
     #[test]
-    fn test_reversal_chaos_index_storm_rejection() {
-        use helios::scanners::reversal::ReversalScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
+    fn test_reversal_forex_zero_vol_fairness_and_crypto_orderflow_soft_penalty() {
         let len = 50;
         let i = len - 1;
+        let opens = vec![2000.0; len];
+        let highs = vec![2000.0; len];
+        let lows = vec![1950.0; len];
+        let closes = vec![1985.0; len]; // CLV = (3970 - 3950)/50 = +0.40 >= 0.20
 
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2000.0; len]),
-            high: std::sync::Arc::new(vec![2000.0; len]),
-            low: std::sync::Arc::new(vec![1950.0; len]),
-            close: std::sync::Arc::new(vec![1995.0; len]),
-            volume: std::sync::Arc::new(vec![2500.0; len]),
+        let make_dv = |vol: f64| {
+            DataView::new(RawDataCache {
+                datetime: Arc::new(vec![0i64; len]),
+                open: Arc::new(opens.clone()),
+                high: Arc::new(highs.clone()),
+                low: Arc::new(lows.clone()),
+                close: Arc::new(closes.clone()),
+                volume: Arc::new(vec![vol; len]),
+                custom_columns: HashMap::new(),
+            })
+        };
+
+        let config = HeliosConfigV3::default();
+        let im = IndicatorManager::new();
+        let tr = Vec::new();
+        let mut base_sensors = HeliosSensors::default();
+        base_sensors.z_score = Arc::new(vec![-2.5; len]);
+        base_sensors.kama_mid = Arc::new(vec![2100.0; len]);
+        base_sensors.atr_sl = Arc::new(vec![15.0; len]);
+        base_sensors.orderflow_initialized = true;
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        // A. Forex (volume = 0, vol_sma = 0, Orderflow = NaN) -> PHẢI PASS sạch
+        let mut s_forex = base_sensors.clone();
+        s_forex.vol_sma = Arc::new(vec![0.0; len]);
+        let dv_forex = make_dv(0.0);
+        let mut act1 = SmallVec::new();
+        let tick_forex = TickContext {
+            i, equity: 1000.0, data_view: &dv_forex, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act1, position: Position::default(),
+        };
+        let p_forex = ReversalScanner.scan(&tick_forex, &s_forex, &matrix, &config)
+            .expect("Forex (vol=0, flow=NaN) PHẢI PASS công bằng!");
+
+        // B. Crypto trung tính (vol = 1.0x SMA, flow = 0.0) -> PHẢI bằng điểm tuyệt đối Forex
+        let mut s_neutral = base_sensors.clone();
+        s_neutral.vol_sma = Arc::new(vec![1000.0; len]);
+        s_neutral.orderflow_imbalance = Arc::new(vec![0.0; len]);
+        let dv_crypto = make_dv(1000.0);
+        let mut act2 = SmallVec::new();
+        let tick_crypto = TickContext {
+            i, equity: 1000.0, data_view: &dv_crypto, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act2, position: Position::default(),
+        };
+        let p_neutral = ReversalScanner.scan(&tick_crypto, &s_neutral, &matrix, &config)
+            .expect("Crypto 50/50 PHẢI PASS!");
+        assert!(
+            (p_neutral.raw_score - p_forex.raw_score).abs() < 1e-12,
+            "Crypto trung tính ({}) phải bằng điểm tuyệt đối Forex ({})!",
+            p_neutral.raw_score,
+            p_forex.raw_score
+        );
+
+        // C. Crypto thuận dòng (flow = +0.80) -> tăng điểm mượt không bão hòa 1.00
+        let mut s_bull = s_neutral.clone();
+        s_bull.orderflow_imbalance = Arc::new(vec![0.80; len]);
+        let p_bull = ReversalScanner.scan(&tick_crypto, &s_bull, &matrix, &config).expect("Thuận dòng PASS!");
+        assert!(p_bull.raw_score > p_neutral.raw_score && p_bull.raw_score < 0.99);
+
+        // D. Crypto ngược dòng mạnh (flow = -0.60) -> phạt mềm bình phương (1 - 0.6)^2 = 0.16
+        let mut s_adverse = s_neutral.clone();
+        s_adverse.orderflow_imbalance = Arc::new(vec![-0.60; len]);
+        let p_adverse = ReversalScanner.scan(&tick_crypto, &s_adverse, &matrix, &config)
+            .expect("Ngược dòng -0.60 vẫn trên sàn 0.05!");
+        let expected = p_neutral.raw_score * 0.40_f64.powi(2);
+        assert!(
+            (p_adverse.raw_score - expected).abs() < 1e-12,
+            "Soft Penalty ngược dòng sai lệch: nhận {}, kỳ vọng {}",
+            p_adverse.raw_score,
+            expected
+        );
+    }
+
+    /// 🛡️ Chặng 2D — Test 4: Token giá siêu nhỏ ($0.000010), cảm biến rỗng không panic, dir_force=NaN, max_adverse=0.0 & 0-vol
+    #[test]
+    fn test_reversal_sub_cent_token_precision_and_safety_guards() {
+        let len = 50;
+        let i = len - 1;
+        // Đồng giá siêu nhỏ quanh $0.00001000 (nhỏ hơn rất nhiều ngưỡng 1e-5 / 1e-6 cũ)
+        let opens = vec![0.00001000; len];
+        let highs = vec![0.00001000; len];
+        let lows = vec![0.00000950; len];
+        let closes = vec![0.00000995; len]; // CLV = +0.80
+
+        let dv = DataView::new(RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(opens.clone()),
+            high: Arc::new(highs.clone()),
+            low: Arc::new(lows.clone()),
+            close: Arc::new(closes.clone()),
+            volume: Arc::new(vec![2000.0; len]),
             custom_columns: HashMap::new(),
+        });
+        let im = IndicatorManager::new();
+        let mut act = SmallVec::new();
+        let tr = Vec::new();
+        let tick = TickContext {
+            i, equity: 1000.0, data_view: &dv, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act, position: Position::default(),
         };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
-            i, equity: 1000.0, data_view: &data_view, indicator_manager: &indicator_manager,
-            trades: &trades, last_closed_trade: None, actions: &mut actions, position: Position::default(),
-        };
-
-        let mut sensors = HeliosSensors::default();
-        sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
-        sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
-        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let config = HeliosConfigV3::default();
 
-        // 1. Kịch bản A: Bão Whipsaw hỗn loạn (chaos_index = 0.85 > 0.65) -> Bắt buộc VETO!
-        let mut matrix_storm = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_storm.chaos_index = std::sync::Arc::new(vec![0.85; len]);
-        let prop_storm = ReversalScanner.scan(&tick, &sensors, &matrix_storm, &config);
-        assert!(prop_storm.is_none(), "ReversalScanner PHẢI từ chối khi thị trường bão Whipsaw (0.85 > 0.65)!");
+        // 4A. Cảm biến rỗng mặc định -> trả về None, TUYỆT ĐỐI không panic index out-of-bounds
+        assert!(
+            ReversalScanner.scan(&tick, &HeliosSensors::default(), &MarketMatrixV3::default(), &config).is_none(),
+            "Cảm biến rỗng không được panic!"
+        );
 
-        // 2. Kịch bản B: Môi trường ổn định (chaos_index = 0.30 <= 0.65) -> Phê duyệt!
-        let mut matrix_calm = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_calm.chaos_index = std::sync::Arc::new(vec![0.30; len]);
-        let prop_calm = ReversalScanner.scan(&tick, &sensors, &matrix_calm, &config);
-        assert!(prop_calm.is_some(), "ReversalScanner PHẢI phê duyệt khi môi trường ổn định (0.30 <= 0.65)!");
+        let mut sensors = HeliosSensors::default();
+        sensors.z_score = Arc::new(vec![-2.5; len]);
+        sensors.kama_mid = Arc::new(vec![0.00001100; len]); // disp = 0.00000105 = 7.0 ATR
+        sensors.atr_sl = Arc::new(vec![0.00000015; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        // 4B. Token $0.000010 bình thường -> PHẢI PASS với điểm cao (f_disp không bị 1e-5 bóp nát & sl_dist không bị 1e-6 giết)
+        let p_pepe = ReversalScanner.scan(&tick, &sensors, &matrix, &config)
+            .expect("Token giá siêu nhỏ $0.000010 PHẢI PASS sau khi sửa disp_atr & <= 1e-12!");
+        assert_eq!(p_pepe.signal_type, SignalType::Long);
+        assert!(p_pepe.raw_score > 0.70, "f_disp của token $0.000010 không được bị bóp nát (score = {})!", p_pepe.raw_score);
+
+        // 4C. matrix.directional_force[i] = NaN tường minh -> PHẢI VETO (không bị fallback nuốt thành 0.0)
+        let mut matrix_nan = MarketMatrixV3::default();
+        matrix_nan.directional_force = Arc::new(vec![f64::NAN; len]);
+        assert!(
+            ReversalScanner.scan(&tick, &sensors, &matrix_nan, &config).is_none(),
+            "ClimaxReversal PHẢI VETO khi directional_force là NaN tường minh!"
+        );
+
+        // 4D. Sửa bug ngược logic max_adverse_force = 0.0 -> phải chặn lực âm -0.05 (không tự nhảy lên 0.40)
+        let mut cfg_strict = HeliosConfigV3::default();
+        cfg_strict.tactical_sniper.reversal.max_adverse_force = 0.0;
+        let mut matrix_neg = MarketMatrixV3::default();
+        matrix_neg.directional_force = Arc::new(vec![-0.05; len]);
+        assert!(
+            ReversalScanner.scan(&tick, &sensors, &matrix_neg, &cfg_strict).is_none(),
+            "max_adverse_force = 0.0 PHẢI chặn mọi lực định hướng ngược chiều!"
+        );
+
+        // 4E. Nến chết volume = 0 trên sàn đang hoạt động (vol_sma = 1000 > 0) -> PHẢI VETO
+        let mut dead_vols = vec![1000.0; len];
+        dead_vols[i] = 0.0;
+        let dv_dead = DataView::new(RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(opens),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(dead_vols),
+            custom_columns: HashMap::new(),
+        });
+        let mut act_dead = SmallVec::new();
+        let tick_dead = TickContext {
+            i, equity: 1000.0, data_view: &dv_dead, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act_dead, position: Position::default(),
+        };
+        assert!(
+            ReversalScanner.scan(&tick_dead, &sensors, &matrix, &config).is_none(),
+            "ClimaxReversal PHẢI VETO nến chết volume = 0 trên sàn có thanh khoản!"
+        );
     }
 
+    /// 🛡️ Chặng 2D — Test 5: Ngưỡng R:R thích nghi qua DNA (0.50..2.50, không còn hardcode 1.20)
     #[test]
-    fn test_reversal_adx_hurricane_selling_rejection() {
-        // 🌪️ TODO-AUDIT-NEW-191 (REV-MACRO-GATE): Kiểm tra VETO Long khi KAMA âm nhẹ nhưng ADX vọt lên bão xả lũ
-        use helios::scanners::reversal::ReversalScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
+    fn test_reversal_adaptive_min_rr_ratio_dna() {
         let len = 50;
         let i = len - 1;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(vec![2000.0; len]),
-            high: std::sync::Arc::new(vec![2000.0; len]),
-            low: std::sync::Arc::new(vec![1950.0; len]),
-            close: std::sync::Arc::new(vec![1995.0; len]),
-            volume: std::sync::Arc::new(vec![2500.0; len]),
+        // Close = 1995, Low = 1950, ATR = 10, buffer = 5 -> SL = 1945 -> sl_dist = 50
+        // KAMA = 2045 -> tp_dist = 50 -> R:R thực tế = 1.00
+        let dv = DataView::new(RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![2000.0; len]),
+            high: Arc::new(vec![2000.0; len]),
+            low: Arc::new(vec![1950.0; len]),
+            close: Arc::new(vec![1995.0; len]),
+            volume: Arc::new(vec![2000.0; len]),
             custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
-            i, equity: 1000.0, data_view: &data_view, indicator_manager: &indicator_manager,
-            trades: &trades, last_closed_trade: None, actions: &mut actions, position: Position::default(),
+        });
+        let im = IndicatorManager::new();
+        let mut act = SmallVec::new();
+        let tr = Vec::new();
+        let tick = TickContext {
+            i, equity: 1000.0, data_view: &dv, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act, position: Position::default(),
         };
 
         let mut sensors = HeliosSensors::default();
-        sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
-        sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
-        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        // Bão ADX = 48.0 (vượt trần mặc định 35.0)
-        sensors.adx = std::sync::Arc::new(vec![48.0; len]);
+        sensors.z_score = Arc::new(vec![-2.5; len]);
+        sensors.kama_mid = Arc::new(vec![2045.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
-        let config = HeliosConfigV3::default();
+        // 5A: DNA đặt min_rr_ratio = 0.80 (tài sản Winrate cao) -> R:R = 1.00 PHẢI PASS!
+        let mut cfg_low = HeliosConfigV3::default();
+        cfg_low.tactical_sniper.reversal.min_rr_ratio = 0.80;
+        assert!(
+            ReversalScanner.scan(&tick, &sensors, &matrix, &cfg_low).is_some(),
+            "R:R = 1.00 PHẢI PASS khi DNA min_rr_ratio = 0.80!"
+        );
 
-        // KAMA chỉ hơi dốc nhẹ âm (-0.08 >= -0.20 thỏa mãn dốc), nhưng ADX = 48.0 >= 35.0 -> Bắt buộc VETO Long!
-        let mut matrix_storm = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_storm.directional_force = std::sync::Arc::new(vec![-0.08; len]);
-        let prop_storm = ReversalScanner.scan(&tick, &sensors, &matrix_storm, &config);
-        assert!(prop_storm.is_none(), "ReversalScanner PHẢI từ chối Long khi xu hướng giảm vĩ mô có bão ADX (48.0 >= 35.0)!");
-
-        // Khi bão ADX hạ nhiệt (22.0 < 35.0) với cùng độ dốc KAMA an toàn (-0.08) -> Phê duyệt!
-        let mut sensors_calm = sensors.clone();
-        sensors_calm.adx = std::sync::Arc::new(vec![22.0; len]);
-        let matrix_calm = MarketMatrixV3::from_sensors(&config, &sensors_calm);
-        let prop_calm = ReversalScanner.scan(&tick, &sensors_calm, &matrix_calm, &config);
-        assert!(prop_calm.is_some(), "ReversalScanner PHẢI phê duyệt khi bão ADX đã suy yếu (22.0 < 35.0)!");
-    }
-
-    #[test]
-    fn test_reversal_adx_hurricane_buying_rejection() {
-        // 🌪️ TODO-AUDIT-NEW-191 (REV-MACRO-GATE): Kiểm tra VETO Short khi KAMA dương nhẹ nhưng ADX vọt lên bão tăng vĩ mô
-        use helios::scanners::reversal::ReversalScanner;
-        use helios::arbiter::TacticalScanner;
-        use ferro_trade::data::{RawDataCache, DataView};
-        use ferro_trade::backtest::manager::IndicatorManager;
-        use ferro_trade::broker::position::Position;
-        use smallvec::SmallVec;
-        use std::collections::HashMap;
-
-        let len = 50;
-        let i = len - 1;
-
-        // Dựng nến Shooting Star đè đầu tạo Short Reversal: Open=2000, Low=2000, High=2050, Close=2005
-        // Range = 50, CLV = (2*2005 - 2050 - 2000)/50 = -40/50 = -0.80 <= -0.20
-        // Upper wick = (2050 - 2005)/50 = 45/50 = 0.90 >= 0.20
-        let mut opens = vec![2000.0; len];
-        let mut highs = vec![2000.0; len];
-        let mut lows = vec![2000.0; len];
-        let mut closes = vec![2000.0; len];
-        opens[i - 1] = 1950.0; highs[i - 1] = 2020.0; lows[i - 1] = 1950.0; closes[i - 1] = 2015.0;
-        opens[i] = 2010.0; highs[i] = 2050.0; lows[i] = 2000.0; closes[i] = 2005.0;
-
-        let raw_cache = RawDataCache {
-            datetime: std::sync::Arc::new(vec![0i64; len]),
-            open: std::sync::Arc::new(opens),
-            high: std::sync::Arc::new(highs),
-            low: std::sync::Arc::new(lows),
-            close: std::sync::Arc::new(closes),
-            volume: std::sync::Arc::new(vec![2500.0; len]),
-            custom_columns: HashMap::new(),
-        };
-        let data_view = DataView::new(raw_cache);
-        let indicator_manager = IndicatorManager::new();
-        let mut actions = SmallVec::new();
-        let trades = Vec::new();
-
-        let tick = ferro_trade::strategy::TickContext {
-            i, equity: 1000.0, data_view: &data_view, indicator_manager: &indicator_manager,
-            trades: &trades, last_closed_trade: None, actions: &mut actions, position: Position::default(),
-        };
-
-        let mut sensors = HeliosSensors::default();
-        sensors.z_score = std::sync::Arc::new(vec![3.0; len]); // Quá mua
-        sensors.kama_mid = std::sync::Arc::new(vec![1900.0; len]); // KAMA ở dưới (1900 < 2005)
-        sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![85.0; len]); // MFI >= 70.0 (quá tải)
-        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.adx = std::sync::Arc::new(vec![55.0; len]); // Bão tăng giá ADX = 55.0
-
-        let config = HeliosConfigV3::default();
-
-        // KAMA hơi dốc lên dương (+0.08 <= 0.20 thỏa mãn dốc), nhưng ADX = 55.0 >= 35.0 -> Bắt buộc VETO Short cản tàu!
-        let mut matrix_storm = MarketMatrixV3::from_sensors(&config, &sensors);
-        matrix_storm.directional_force = std::sync::Arc::new(vec![0.08; len]);
-        let prop_storm = ReversalScanner.scan(&tick, &sensors, &matrix_storm, &config);
-        assert!(prop_storm.is_none(), "ReversalScanner PHẢI từ chối Short cản tàu khi xu hướng tăng vĩ mô có bão ADX (55.0 >= 35.0)!");
-
-        // Khi bão ADX hạ nhiệt (20.0 < 35.0) với cùng độ dốc KAMA an toàn (+0.08) -> Phê duyệt Short!
-        let mut sensors_calm = sensors.clone();
-        sensors_calm.adx = std::sync::Arc::new(vec![20.0; len]);
-        let matrix_calm = MarketMatrixV3::from_sensors(&config, &sensors_calm);
-        let prop_calm = ReversalScanner.scan(&tick, &sensors_calm, &matrix_calm, &config);
-        assert!(prop_calm.is_some(), "ReversalScanner PHẢI phê duyệt Short khi bão ADX đã suy yếu (20.0 < 35.0)!");
+        // 5B: DNA đặt min_rr_ratio = 1.50 (tài sản biến động mạnh) -> R:R = 1.00 PHẢI VETO!
+        let mut cfg_high = HeliosConfigV3::default();
+        cfg_high.tactical_sniper.reversal.min_rr_ratio = 1.50;
+        assert!(
+            ReversalScanner.scan(&tick, &sensors, &matrix, &cfg_high).is_none(),
+            "R:R = 1.00 PHẢI VETO khi DNA min_rr_ratio = 1.50!"
+        );
     }
 
     #[test]
@@ -796,7 +824,6 @@ mod tests {
         let mut sensors = HeliosSensors::default();
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let config = HeliosConfigV3::default();
@@ -863,7 +890,6 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
-        sensors.mfi = std::sync::Arc::new(vec![25.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
 
         let config = HeliosConfigV3::default();

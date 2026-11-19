@@ -43,7 +43,6 @@ fn test_volume_zscore_differentiation_from_price() {
 
     sensors.z_score = std::sync::Arc::new(vec![0.0; len]); // Giá không hề biến động
     sensors.vol_z_score = std::sync::Arc::new(vec![3.5; len]); // Volume nổ 3.5 sigma!
-    sensors.mfi = std::sync::Arc::new(vec![80.0; len]);
     sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![25.0; len]);
@@ -159,10 +158,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_mom_w_break = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_breakout"));
     let has_mom_w_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_volume"));
     let has_rsi_mom = defs.iter().any(|(name, _)| name.contains("indicators.rsi_momentum"));
+    let has_rsi_rev = defs.iter().any(|(name, _)| name.contains("indicators.rsi_reversal"));
+    let has_ind_mfi = defs.iter().any(|(name, _)| name.contains("indicators.mfi"));
     let has_rev_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_reversal_clv"));
+    let has_rev_wick = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_excess_wick_ratio"));
     let has_rev_mfi = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.mfi_reversal_thresh"));
     let has_rev_w_z = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.w_z_score"));
     let has_rev_w_disp = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.w_displacement"));
+    let has_rev_adx = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_adx"));
+    let has_rev_rr = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_rr_ratio"));
     let has_rev_climax_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.climax_vol_threshold"));
     let has_rev_exhaust_vol = defs.iter().any(|(name, _)| name.contains("exhaustion_vol_drop"));
     let has_range = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range"));
@@ -203,11 +207,16 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
     assert!(!has_mom_w_vol, "defs KHÔNG được chứa tactical_sniper.momentum.w_volume sau Chặng 2A!");
     assert!(!has_rsi_mom, "defs KHÔNG được chứa indicators.rsi_momentum sau Chặng 2A!");
+    assert!(!has_rsi_rev, "defs KHÔNG được chứa gen ma indicators.rsi_reversal sau Chặng 2D!");
+    assert!(!has_ind_mfi, "defs KHÔNG được chứa gen ma indicators.mfi sau Chặng 2D!");
     assert!(has_rev_clv, "defs phải chứa tactical_sniper.reversal.min_reversal_clv!");
-    assert!(has_rev_mfi, "defs phải chứa tactical_sniper.reversal.mfi_reversal_thresh!");
-    assert!(has_rev_w_z, "defs phải chứa tactical_sniper.reversal.w_z_score!");
-    assert!(has_rev_w_disp, "defs phải chứa tactical_sniper.reversal.w_displacement!");
-    assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_threshold theo TODO-AUDIT-H-01!");
+    assert!(!has_rev_wick, "defs KHÔNG được chứa tactical_sniper.reversal.min_excess_wick_ratio sau Chặng 2D!");
+    assert!(!has_rev_mfi, "defs KHÔNG được chứa tactical_sniper.reversal.mfi_reversal_thresh sau Chặng 2D!");
+    assert!(!has_rev_w_z, "defs KHÔNG được chứa tactical_sniper.reversal.w_z_score sau Chặng 2D!");
+    assert!(!has_rev_w_disp, "defs KHÔNG được chứa tactical_sniper.reversal.w_displacement sau Chặng 2D!");
+    assert!(!has_rev_adx, "defs KHÔNG được chứa tactical_sniper.reversal.max_adverse_adx sau Chặng 2D!");
+    assert!(has_rev_rr, "defs phải chứa gen thích nghi tactical_sniper.reversal.min_rr_ratio sau Chặng 2D!");
+    assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_threshold!");
     assert!(!has_rev_exhaust_vol, "defs KHÔNG được chứa exhaustion_vol_drop theo TODO-AUDIT-H-01!");
     assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
@@ -234,32 +243,39 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_cb_vacuum, "defs phải chứa circuit_breaker.vacuum_atr_threshold!");
     assert!(has_cb_freeze, "defs phải chứa circuit_breaker.freeze_bars!");
 
-    // 🌪️ TODO-AUDIT-NEW-191 (REV-MACRO-GATE): 2 gen Cổng Chặn Sức Mạnh Xu Hướng Vĩ Mô Cho Reversal
-    let rev_force_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_force"));
-    assert!(rev_force_def.is_some(), "defs phải chứa tactical_sniper.reversal.max_adverse_force!");
-    let (_, rev_force_attr) = rev_force_def.unwrap();
-    match rev_force_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.02).abs() < 1e-12, "max_adverse_force min phải là 0.02");
-            assert!((max - 0.60).abs() < 1e-12, "max_adverse_force max phải là 0.60");
-            assert_eq!(*step, Some(0.02), "max_adverse_force step phải là Some(0.02)");
+    // Chặng 2D: Xác minh bảng dải & step 11-20 bước của 8 gen TacticalReversalParams
+    let expected_rev_genes: [(&str, f64, f64, f64); 8] = [
+        ("tactical_sniper.reversal.max_initial_sl_pct", 0.04, 0.15, 0.01),
+        ("tactical_sniper.reversal.z_score_threshold", 1.50, 4.50, 0.25),
+        ("tactical_sniper.reversal.min_reversal_displacement", 0.50, 5.00, 0.25),
+        ("tactical_sniper.reversal.climax_vol_threshold", 1.25, 4.25, 0.25),
+        ("tactical_sniper.reversal.wick_sl_buffer_atr", 0.10, 2.50, 0.20),
+        ("tactical_sniper.reversal.min_reversal_clv", 0.10, 0.90, 0.05),
+        ("tactical_sniper.reversal.max_adverse_force", 0.00, 0.50, 0.025),
+        ("tactical_sniper.reversal.min_rr_ratio", 0.50, 2.50, 0.10),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_rev_genes {
+        let def = defs
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
+        match def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
+                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
+                assert!(
+                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
+                    "{} step phải là Some({}), thực tế {:?}",
+                    suffix,
+                    exp_step,
+                    step
+                );
+            }
+            _ => panic!("{} phải là ParamDefinition::Range", suffix),
         }
-        _ => panic!("max_adverse_force phải là ParamDefinition::Range"),
     }
 
-    let rev_adx_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_adx"));
-    assert!(rev_adx_def.is_some(), "defs phải chứa tactical_sniper.reversal.max_adverse_adx!");
-    let (_, rev_adx_attr) = rev_adx_def.unwrap();
-    match rev_adx_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 15.0).abs() < 1e-12, "max_adverse_adx min phải là 15.0");
-            assert!((max - 75.0).abs() < 1e-12, "max_adverse_adx max phải là 75.0");
-            assert_eq!(*step, Some(5.0), "max_adverse_adx step phải là Some(5.0)");
-        }
-        _ => panic!("max_adverse_adx phải là ParamDefinition::Range"),
-    }
-
-    assert_eq!(width, 129, "DNA_WIDTH phải là 129 chiều sau Chặng 2C (+1 gen tactical_sniper.range.max_squeeze_intensity)!");
+    assert_eq!(width, 121, "DNA_WIDTH phải là 121 chiều sau Chặng 2D (dọn 4 gen ma rsi_reversal/mfi + rút reversal 12->8 gen)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -429,7 +445,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
 
     let ind = &cfg.indicators;
     assert!(ind.natr.period > 0, "natr.period must be > 0");
-    assert!(ind.mfi.period > 0, "mfi.period must be > 0");
     assert!(ind.vol_ma.period > 0, "vol_ma.period must be > 0");
     assert!(ind.kama.short_period > 0, "kama.short_period must be > 0");
     assert!(ind.kama.long_period > 0, "kama.long_period must be > 0");

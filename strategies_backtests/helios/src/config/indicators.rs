@@ -14,8 +14,6 @@ pub struct IndicatorsConfig {
     // CẢM BIẾN RSI ĐỘC LẬP PER-PLAYBOOK
     #[dna(nest)]
     pub rsi_trend: RsiParams,
-    #[dna(nest)]
-    pub rsi_reversal: RsiParams,
     // [V3.3 TINH GIẢN DNA] Tắt gen cảm biến RSI riêng của Anomaly (giảm 2 gen)
     // #[dna(nest)]
     pub rsi_anomaly: RsiParams,
@@ -40,8 +38,6 @@ pub struct IndicatorsConfig {
     #[dna(nest)]
     #[serde(default)]
     pub micro_natr: MicroNAtrParams,
-    #[dna(nest)]
-    pub mfi: MfiParams,
     #[dna(nest)]
     pub vol_ma: VolMaParams,
 
@@ -312,24 +308,6 @@ impl Default for MicroNAtrParams {
         Self {
             period: 14,
             timeframe: Timeframe::T1m,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct MfiParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub period: usize,
-    #[dna(subset = "5m, 15m, 1h, 4h")]
-    pub timeframe: Timeframe,
-}
-
-impl Default for MfiParams {
-    fn default() -> Self {
-        Self {
-            period: 14,
-            timeframe: Timeframe::T15m,
         }
     }
 }

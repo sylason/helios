@@ -62,7 +62,6 @@ mod tests {
         assert!(config.indicators.kama.long_period > 0);
         assert!(config.indicators.adx.period > 0);
         assert!(config.indicators.rsi_trend.period > 0);
-        assert!(config.indicators.rsi_reversal.period > 0);
         assert!(config.indicators.bbands.period > 0);
         assert!(config.indicators.keltner.period > 0);
         assert!(config.indicators.macd.fast > 0);
@@ -71,7 +70,6 @@ mod tests {
         assert!(config.indicators.stoch_trend.period > 0);
         assert!(config.indicators.atr.period > 0);
         assert!(config.indicators.natr.period > 0);
-        assert!(config.indicators.mfi.period > 0);
         assert!(config.indicators.vol_ma.period > 0);
         assert!(config.indicators.price_z_score.lookback > 0);
         assert!(config.indicators.vol_z_score.lookback > 0);

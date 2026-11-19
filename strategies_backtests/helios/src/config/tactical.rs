@@ -277,97 +277,62 @@ impl Default for TacticalRangeParams {
     }
 }
 
-/// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt đỉnh/đáy kiệt sức Parabol)
+/// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt Đỉnh/Đáy Kiệt Sức Cực Hạn — Phương Án D+)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalReversalParams {
-    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
+    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
     #[dna(min = 0.04, max = 0.15, step = 0.01)]
     pub max_initial_sl_pct: f64,
 
-    /// Độ lệch chuẩn giá cực đại Z-Score (0.5 -> 5.0 sigma, Step 0.2 -> 23 nấc)
-    #[dna(min = 0.5, max = 5.0, step = 0.2)]
+    /// 2. Độ lệch chuẩn giá cực hạn Z-Score tách hẳn vùng thường (1.50 -> 4.50 sigma, Step 0.25 -> 12 bước)
+    #[dna(min = 1.50, max = 4.50, step = 0.25)]
     pub z_score_threshold: f64,
 
-    /// Biên độ nến đảo chiều kiệt sức (0.5 -> 6.0 ATR, Step 0.25 -> 23 nấc)
-    #[dna(min = 0.5, max = 6.0, step = 0.25)]
+    /// 3. Khoảng cách tối thiểu về trục KAMA theo bội số ATR (0.50 -> 5.00 ATR, Step 0.25 -> 18 bước)
+    #[dna(min = 0.50, max = 5.00, step = 0.25)]
     pub min_reversal_displacement: f64,
 
-    /// Ngưỡng tỷ số khối lượng bùng nổ cao trào Climax Reversal (1.00 -> 3.50 x SMA, Step 0.10 -> 26 nấc)
-    #[dna(min = 1.00, max = 3.50, step = 0.10)]
+    /// 4. Ngưỡng tỷ số khối lượng bùng nổ cao trào cụm 2 nến 1m (1.25 -> 4.25 x SMA, Step 0.25 -> 12 bước)
+    #[dna(min = 1.25, max = 4.25, step = 0.25)]
     #[serde(default = "default_reversal_climax_vol_threshold")]
     pub climax_vol_threshold: f64,
 
-    /// Đệm ATR bảo vệ qua râu nến (0.2 -> 6.0 ATR, Step 0.2 -> 30 nấc)
-    #[dna(min = 0.20, max = 6.00, step = 0.20)]
+    /// 5. Đệm ATR bảo vệ ngoài cực trị cụm 2 nến (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
+    #[dna(min = 0.10, max = 2.50, step = 0.20)]
     pub wick_sl_buffer_atr: f64,
 
-    /// Ngưỡng kích hoạt mềm Climax Reversal (Sàn kỹ thuật 0.05)
-    #[serde(default = "default_min_activation_score")]
-    pub min_activation_score: f64,
-
-    /// 🎯 Ngưỡng lực nến rút chân/đè đầu CLV tối thiểu (0.05 -> 0.60, Step 0.05 -> 12 nấc)
-    #[dna(min = 0.05, max = 0.60, step = 0.05)]
+    /// 6. Ngưỡng lực nến rút chân/đè đầu CLV tối thiểu (0.10 -> 0.90, Step 0.05 -> 16 bước)
+    #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_reversal_min_clv")]
     pub min_reversal_clv: f64,
 
-    /// 🛡️ Ngưỡng tỷ lệ râu nến từ chối cực trị tối thiểu (Excess Wick: 0.10 -> 0.50, Step 0.05 -> 9 nấc)
-    #[dna(min = 0.10, max = 0.50, step = 0.05)]
-    #[serde(default = "default_reversal_min_excess_wick_ratio")]
-    pub min_excess_wick_ratio: f64,
-
-    /// 💧 Ngưỡng kiệt sức dòng tiền MFI (15.0 -> 45.0, Step 5.0 -> 7 nấc)
-    /// Long yêu cầu MFI <= thresh, Short yêu cầu MFI >= 100 - thresh
-    #[dna(min = 15.0, max = 45.0, step = 5.0)]
-    #[serde(default = "default_reversal_mfi_thresh")]
-    pub mfi_reversal_thresh: f64,
-
-    /// ⚖️ Trọng số thành phần Z-Score trong chấm điểm Reversal (0.10 -> 0.80, Step 0.05 -> 15 nấc)
-    #[dna(min = 0.10, max = 0.80, step = 0.05)]
-    #[serde(default = "default_reversal_w_z_score")]
-    pub w_z_score: f64,
-
-    /// ⚖️ Trọng số thành phần Displacement trong chấm điểm Reversal (0.10 -> 0.80, Step 0.05 -> 15 nấc)
-    #[dna(min = 0.10, max = 0.80, step = 0.05)]
-    #[serde(default = "default_reversal_w_displacement")]
-    pub w_displacement: f64,
-
-    /// 🎯 Ngưỡng tỷ lệ R:R tối thiểu (TP Dist / SL Dist >= 1.20)
-    #[serde(default = "default_reversal_min_rr_ratio")]
-    pub min_rr_ratio: f64,
-
-    /// 🌪️ REV-MACRO-GATE: Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi (0.02 -> 0.60, Step 0.02 -> 30 nấc, mặc định 0.40)
-    #[dna(min = 0.02, max = 0.60, step = 0.02)]
+    /// 7. Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi / cản tàu (0.00 -> 0.50, Step 0.025 -> 20 bước)
+    #[dna(min = 0.00, max = 0.50, step = 0.025)]
     #[serde(default = "default_reversal_max_adverse_force", alias = "max_adverse_kama_slope")]
     pub max_adverse_force: f64,
 
-    /// 🌪️ REV-MACRO-GATE: Cường độ xu hướng ADX nghịch chiều tối đa cấm cản đầu tàu (15.0 -> 75.0, Step 5.0 -> 13 nấc, mặc định 35.0)
-    #[dna(min = 15.0, max = 75.0, step = 5.0)]
-    #[serde(default = "default_reversal_max_adverse_adx")]
-    pub max_adverse_adx: f64,
+    /// 8. Tỷ lệ R:R hình học tối thiểu thích nghi theo tài sản khi nhắm về KAMA (0.50 -> 2.50, Step 0.10 -> 20 bước)
+    #[dna(min = 0.50, max = 2.50, step = 0.10)]
+    #[serde(default = "default_reversal_min_rr_ratio")]
+    pub min_rr_ratio: f64,
 
-    /// ⚡ Chỉ số bão hỗn loạn Whipsaw tối đa (mặc định 0.65)
-    #[serde(default = "default_reversal_max_chaos_index")]
-    pub max_chaos_index: f64,
+    /// 🛡️ Chốt chặn bất biến kỹ thuật: Ngưỡng kích hoạt mềm tối thiểu (Mặc định: 0.05)
+    #[serde(default = "default_min_activation_score")]
+    pub min_activation_score: f64,
 }
 
 impl Default for TacticalReversalParams {
     fn default() -> Self {
         Self {
             max_initial_sl_pct: 0.15,
-            z_score_threshold: 2.0,
-            min_reversal_displacement: 1.5,
+            z_score_threshold: 2.00,
+            min_reversal_displacement: 1.50,
             climax_vol_threshold: default_reversal_climax_vol_threshold(),
-            wick_sl_buffer_atr: 1.0,
-            min_activation_score: default_min_activation_score(),
+            wick_sl_buffer_atr: 0.50,
             min_reversal_clv: default_reversal_min_clv(),
-            min_excess_wick_ratio: default_reversal_min_excess_wick_ratio(),
-            mfi_reversal_thresh: default_reversal_mfi_thresh(),
-            w_z_score: default_reversal_w_z_score(),
-            w_displacement: default_reversal_w_displacement(),
-            min_rr_ratio: default_reversal_min_rr_ratio(),
             max_adverse_force: default_reversal_max_adverse_force(),
-            max_adverse_adx: default_reversal_max_adverse_adx(),
-            max_chaos_index: default_reversal_max_chaos_index(),
+            min_rr_ratio: default_reversal_min_rr_ratio(),
+            min_activation_score: default_min_activation_score(),
         }
     }
 }
@@ -624,34 +589,10 @@ fn default_reversal_min_clv() -> f64 {
     0.20
 }
 
-fn default_reversal_min_excess_wick_ratio() -> f64 {
-    0.20
-}
-
-fn default_reversal_mfi_thresh() -> f64 {
-    30.0
-}
-
-fn default_reversal_w_z_score() -> f64 {
-    0.40
-}
-
-fn default_reversal_w_displacement() -> f64 {
-    0.40
-}
-
 fn default_reversal_min_rr_ratio() -> f64 {
     1.20
 }
 
 fn default_reversal_max_adverse_force() -> f64 {
-    0.40
-}
-
-fn default_reversal_max_adverse_adx() -> f64 {
-    35.0
-}
-
-fn default_reversal_max_chaos_index() -> f64 {
-    0.65
+    0.25
 }

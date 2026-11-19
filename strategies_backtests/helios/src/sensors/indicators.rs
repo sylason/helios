@@ -42,7 +42,6 @@ pub struct HeliosSensors {
     pub micro_natr: Arc<Vec<f64>>,
     pub chaos_ratio: Arc<Vec<f64>>,
     pub efficiency_ratio: Arc<Vec<f64>>,
-    pub mfi: Arc<Vec<f64>>,
     pub z_score: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
     
@@ -64,7 +63,6 @@ pub struct HeliosSensors {
 
     // --- Dedicated Per-Playbook RSI Sensors ---
     pub rsi_trend: Arc<Vec<f64>>,
-    pub rsi_reversal: Arc<Vec<f64>>,
     pub rsi_anomaly: Arc<Vec<f64>>,
     
     // --- Dedicated Per-Playbook Stochastic Sensors ---

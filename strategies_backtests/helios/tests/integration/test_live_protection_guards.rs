@@ -295,7 +295,6 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.natr = std::sync::Arc::new(vec![1.5; len]);
     sensors.z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![1.0; len]);
-    sensors.mfi = std::sync::Arc::new(vec![50.0; len]);
     sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]);
@@ -415,9 +414,6 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]); // Z-score volume bùng nổ dương
-    let mut mfi_abs = vec![30.0; len];
-    mfi_abs[i] = 32.0;
-    sensors.mfi = std::sync::Arc::new(mfi_abs);
     
     let raw_cache_abs = RawDataCache {
         datetime: std::sync::Arc::new(vec![0i64; len]),
@@ -503,7 +499,6 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.micro_natr = std::sync::Arc::new(vec![1.0; len]);
     sensors.z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![0.0; len]);
-    sensors.mfi = std::sync::Arc::new(vec![50.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![25.0; len]);
     sensors.pdi = std::sync::Arc::new(vec![20.0; len]);

@@ -20,22 +20,22 @@ impl SensorManager {
     pub fn init_sensors(ctx: &mut InitContext, ind: &IndicatorsConfig) -> HeliosSensors {
         // 🛡️ [TODO-AUDIT-NEW-57 / H-MOD-07]: Khử bỏ Silent Abort, áp dụng Fail-Fast dứt khoát
         let is_zero_period = ind.natr.period == 0 || ind.micro_natr.period == 0 ||
-            ind.mfi.period == 0 || ind.kama.short_period == 0 || ind.kama.long_period == 0 ||
+            ind.kama.short_period == 0 || ind.kama.long_period == 0 ||
             ind.adx.period == 0 || ind.bbands.period == 0 || ind.bbands_momentum.period == 0 || ind.atr.period == 0 ||
             ind.vol_ma.period == 0 ||
             ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0 ||
-            ind.rsi_trend.period == 0 || ind.rsi_reversal.period == 0 ||
+            ind.rsi_trend.period == 0 ||
             ind.stoch_trend.period == 0 || ind.stoch_trend.k_period == 0 || ind.stoch_trend.d_period == 0 ||
             ind.dow_structure.period == 0 || ind.cmo_micro.period == 0;
 
         if is_zero_period {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
-                NATR: {}, MicroNATR: {}, MFI: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, \
-                PriceZ: {}, VolZ: {}, RSI: (T:{},R:{}), StochTrend: ({},{},{})",
-                ind.natr.period, ind.micro_natr.period, ind.mfi.period, ind.kama.short_period, ind.kama.long_period,
+                NATR: {}, MicroNATR: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, \
+                PriceZ: {}, VolZ: {}, RSI_Trend: {}, StochTrend: ({},{},{})",
+                ind.natr.period, ind.micro_natr.period, ind.kama.short_period, ind.kama.long_period,
                 ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period,
-                ind.price_z_score.lookback, ind.vol_z_score.lookback, ind.rsi_trend.period, ind.rsi_reversal.period,
+                ind.price_z_score.lookback, ind.vol_z_score.lookback, ind.rsi_trend.period,
                 ind.stoch_trend.period, ind.stoch_trend.k_period, ind.stoch_trend.d_period
             );
             panic!("🚨 [HELIOS V3 FATAL] Critical indicator period is 0 in init(). Aborting to prevent silent zero-trade failure!");
@@ -64,8 +64,6 @@ impl SensorManager {
         s.micro_natr = ctx.natr(ind.micro_natr.timeframe, "NATR_Micro", ind.micro_natr.period);
         s.chaos_ratio = ctx.chaos_ratio(ind.natr.timeframe, "ChaosRatio", ind.natr.period);
         s.efficiency_ratio = ctx.efficiency_ratio(ind.kama.timeframe, "ER", ind.kama.short_period);
-
-        s.mfi = ctx.mfi(ind.mfi.timeframe, "MFI", ind.mfi.period);
 
         let (adx, pdi, mdi) = ctx.adx(ind.adx.timeframe, "ADX", ind.adx.period);
         s.adx = adx;
@@ -101,8 +99,6 @@ impl SensorManager {
 
         // DEDICATED PER-PLAYBOOK RSI SENSORS
         s.rsi_trend = ctx.rsi(ind.rsi_trend.timeframe, "RSI_Trend", ind.rsi_trend.period);
-
-        s.rsi_reversal = ctx.rsi(ind.rsi_reversal.timeframe, "RSI_Rev", ind.rsi_reversal.period);
 
         // DEDICATED PER-PLAYBOOK STOCHASTIC SENSORS
         let (st_t_k, st_t_d) = ctx.stoch(

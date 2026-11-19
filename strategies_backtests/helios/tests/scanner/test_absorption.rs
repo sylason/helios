@@ -160,9 +160,6 @@ mod tests {
         let mut slope = vec![-0.05; len];
         slope[i] = -0.02; // kama_deceleration = -0.02 - (-0.05) = +0.03 > 0.0
         matrix.directional_force = std::sync::Arc::new(slope);
-        let mut mfi = vec![28.0; len];
-        mfi[i] = 30.0; // curr_mfi <= 35.0 && curr_mfi > prev_mfi
-        sensors.mfi = std::sync::Arc::new(mfi);
 
         let scanner = AbsorptionScanner;
         let proposal = scanner.scan(&tick, &sensors, &matrix, &config);
@@ -233,9 +230,6 @@ mod tests {
         let mut slope_frict = vec![-0.05; len];
         slope_frict[i] = -0.02; // kama_deceleration = +0.03 > 0.0
         matrix.directional_force = std::sync::Arc::new(slope_frict);
-        let mut mfi_frict = vec![28.0; len];
-        mfi_frict[i] = 30.0; // curr_mfi <= 35.0 && curr_mfi > prev_mfi
-        sensors.mfi = std::sync::Arc::new(mfi_frict);
 
         let scanner = AbsorptionScanner;
 
@@ -361,10 +355,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
 
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i - 1] = 30.0;
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
@@ -430,10 +420,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
 
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i - 1] = 30.0;
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
@@ -501,10 +487,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
 
-        let mut mfi_vec = vec![70.0; len];
-        mfi_vec[i - 1] = 70.0;
-        mfi_vec[i] = 68.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
@@ -686,9 +668,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
@@ -760,9 +739,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
@@ -826,9 +802,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
@@ -890,9 +863,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
@@ -959,9 +929,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![70.0; len];
-        mfi_vec[i] = 68.0; // curr_mfi >= 65.0 && curr_mfi < prev_mfi (70 -> 68)
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
@@ -1033,9 +1000,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![30.0; len];
-        mfi_vec[i] = 32.0;
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);
@@ -1104,9 +1068,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
-        let mut mfi_vec = vec![70.0; len];
-        mfi_vec[i] = 68.0; // curr_mfi >= 65.0 && curr_mfi < prev_mfi (70 -> 68)
-        sensors.mfi = std::sync::Arc::new(mfi_vec);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![1.2; len]);

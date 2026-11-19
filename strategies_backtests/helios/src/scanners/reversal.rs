@@ -1,35 +1,31 @@
-//! # CLIMAX REVERSAL SCANNER (REVERSAL)
+//! # CLIMAX REVERSAL SCANNER (PHƯƠNG ÁN D+ — KISS • UNIVERSAL • 8 DNA)
 //!
 //! ## 1. Mục đích:
-//! Bắt các điểm kiệt sức của sóng giá sau những cú đẩy cực hạn (Climax Run / Capitulation Dump).
-//! Khi giá bị kéo căng quá mức khỏi giá trị cân bằng và thanh khoản bị cạn kiệt, Scanner này
-//! tìm kiếm cơ hội đảo chiều hồi quy về đường trung vị KAMA (KAMA Midline).
+//! Bắt các cú hồi quy về đường cân bằng `KAMA` ngay khi giá vừa bị kéo căng cực hạn (Climax Stretch /
+//! Capitulation Run) và xuất hiện lực hãm phanh quay đầu rõ rệt.
 //!
-//! ## 2. Logic Hoạt Động Cốt Lõi:
-//! - **Chỉ báo sử dụng:**
-//!   + `z_score`: Độ lệch chuẩn số học của giá so với trung bình (nhận diện độ căng dãn giá).
-//!   + `kama_mid`: Trục trung vị Kaufman biểu thị mức giá cân bằng dài hạn.
-//!   + `vol_ratio`: Đo lường tỷ lệ khối lượng thực tế so với SMA khối lượng 20 phiên.
-//!   + `mfi`: Đo lường sự kiệt sức của dòng tiền (quá bán / quá mua).
-//!   + `clv`: Close Location Value đo lường lực rút chân/đè đầu của nến đảo chiều.
-//!   + `atr_sl`: Chuẩn hóa khoảng cách ly giác (Displacement) và đệm Stop Loss.
-//! - **Chốt chặn Bảo vệ Cứng (Hard Gates):**
-//!   + Remaining Displacement Guard: abs(close - kama_mid) >= min_reversal_displacement * current_atr.
-//!   + CLV Guard (Anti-Falling Knife): Long yêu cầu CLV >= min_clv; Short yêu cầu CLV <= -min_clv.
-//!   + MFI Exhaustion Filter: Long yêu cầu MFI <= mfi_thresh; Short yêu cầu MFI >= 100 - mfi_thresh.
-//! - **Cơ chế Chấm Điểm 3 Thành Phần (Convex Normalization):**
-//!   Score = norm_w_z * f_z + norm_w_disp * f_disp + norm_w_vol * f_vol
-//! - **Thiết lập Vị thế:**
-//!   + Long: Khi z_score < 0.0, close < kama_mid, CLV >= min_clv, MFI <= mfi_thresh. SL: low - wick_buffer, TP: Some(kama_mid).
-//!   + Short: Khi z_score > 0.0, close > kama_mid, CLV <= -min_clv, MFI >= 100 - mfi_thresh. SL: high + wick_buffer, TP: Some(kama_mid).
+//! ## 2. Luồng xử lý 4 bước (0 số ma thuật, Universal cho Crypto / Forex / Chứng khoán):
+//! - **Bước 1 (An toàn số học & chống nến chết):** Đọc cảm biến qua `.get(i)` chống panic; chặn `NaN/Inf`,
+//!   nến phẳng (`<= 1e-12` an toàn cho token `$0.000010`), guard `prev_low/prev_high` hữu hạn, và chỉ chặn
+//!   nến chết `volume <= 0` khi dữ liệu đang có thanh khoản hoạt động (`vol_sma > 0`).
+//! - **Bước 2 (Đúng bản chất Cao Trào Cực Hạn):** Bắt buộc đồng thời kéo căng cực độ
+//!   `|z_score| >= z_score_threshold` (`1.50..4.50` tách hẳn vùng thường của `RangeOscillator`) VÀ còn đủ
+//!   dư địa hồi về `KAMA` (`disp_atr = |close - kama_mid| / atr >= min_reversal_displacement`).
+//! - **Bước 3 (Hãm phanh sắc nét & Không cản tàu):** Đòi hỏi lực rút chân/đè đầu `clv_dir >= min_reversal_clv`
+//!   (nhận cả nến rút râu lẫn nến bật thân mạnh không râu) và chặn đi ngược trục lực định hướng vĩ mô
+//!   `directional_force` (chặn thẳng `matrix.directional_force[i] = NaN` tường minh).
+//! - **Bước 4 (Điểm 2 trụ 50/50 + `Orderflow` + Thưởng Volume cụm 2 nến 1m + SL 2 nến & `R:R` DNA):**
+//!   Trụ 1 đo độ kéo căng (`f_stretch`); Trụ 2 kết hợp `CLV` + `Orderflow` ($O(1)$ từ `init()`, công bằng
+//!   Crypto/Forex) + thưởng phần vượt Volume đỉnh cụm 2 nến `(i-1, i)` khung `1m`, nhân phạt mềm `(1 + flow_dir)^2`
+//!   khi Taker ngược dòng. Neo SL ngoài cực trị cụm 2 nến, TP tại `kama_mid`, lọc hình học `R:R >= min_rr_ratio` (DNA).
 
-use ferro_trade::strategy::TickContext;
-use crate::sensors::HeliosSensors;
-use crate::matrix::MarketMatrixV3;
-use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
+use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
 use crate::config::HeliosConfigV3;
-use crate::sensors::normalizer::{sat_unbounded, convex_combine};
+use crate::matrix::MarketMatrixV3;
 use crate::risk::RiskManager;
+use crate::sensors::normalizer::sat_unbounded;
+use crate::sensors::HeliosSensors;
+use ferro_trade::strategy::TickContext;
 
 pub struct ReversalScanner;
 
@@ -42,164 +38,193 @@ impl TacticalScanner for ReversalScanner {
         Box::new(ReversalScanner)
     }
 
-    fn scan(&self, tick: &TickContext, sensors: &HeliosSensors, matrix: &MarketMatrixV3, config: &HeliosConfigV3) -> Option<Proposal> {
+    fn scan(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+    ) -> Option<Proposal> {
         let i = tick.i;
         if i == 0 {
             return None;
         }
 
+        // =========================================================================
+        // BƯỚC 1: GUARD SỐ HỌC AN TOÀN, CHỐNG PANIC & CHỐNG NẾN CHẾT THANH KHOẢN
+        // =========================================================================
+        let opens = tick.opens();
+        let highs = tick.highs();
+        let lows = tick.lows();
+        let closes = tick.closes();
+        let vols = tick.volumes();
+
+        let prev_idx = i - 1;
+        let open = opens[i];
+        let high = highs[i];
+        let low = lows[i];
+        let close = closes[i];
+        let prev_low = lows[prev_idx];
+        let prev_high = highs[prev_idx];
+        let candle_range = high - low;
+
+        let z_score = sensors.z_score.get(i).copied().unwrap_or(f64::NAN);
+        let kama_mid = sensors.kama_mid.get(i).copied().unwrap_or(f64::NAN);
+        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+
+        // Chốt <= 1e-12 thay cho .max(1e-5) / 1e-6 để bảo toàn độ chính xác cho token giá siêu nhỏ ($0.000010)
+        if !open.is_finite()
+            || !high.is_finite()
+            || !low.is_finite()
+            || !close.is_finite()
+            || !prev_low.is_finite()
+            || !prev_high.is_finite()
+            || prev_low <= 1e-12
+            || prev_high <= 1e-12
+            || close <= 1e-12
+            || !candle_range.is_finite()
+            || candle_range <= 1e-12
+            || !z_score.is_finite()
+            || !kama_mid.is_finite()
+            || !current_atr.is_finite()
+            || current_atr <= 0.0
+        {
+            return None;
+        }
+
+        // Thanh khoản đa thị trường: chạy mượt trên Forex (volume = 0, vol_sma = 0), chỉ chặn nến chết 0-vol trên sàn hoạt động
+        let current_vol = vols[i];
+        let prev_vol = vols[prev_idx];
+        let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
+        if !current_vol.is_finite()
+            || (current_vol <= 0.0 && vol_sma.is_finite() && vol_sma > 0.0)
+        {
+            return None;
+        }
+
+        // =========================================================================
+        // BƯỚC 2: ĐÚNG BẢN CHẤT "CAO TRÀO CỰC HẠN" (KÉO CĂNG Z-SCORE & XA KAMA)
+        // =========================================================================
         let rev_cfg = &config.tactical_sniper.reversal;
-        let dir_force = matrix.directional_force_or(i, sensors);
-        let chaos_val = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
-        let adx = sensors.adx.get(i).copied().unwrap_or(0.0);
-        let max_force = if rev_cfg.max_adverse_force <= 0.0 { 0.40 } else { rev_cfg.max_adverse_force.clamp(0.02, 0.60) };
-        let max_adx = if rev_cfg.max_adverse_adx <= 0.0 { 35.0 } else { rev_cfg.max_adverse_adx.clamp(15.0, 75.0) };
-        let max_chaos = if rev_cfg.max_chaos_index <= 0.0 { 0.65 } else { rev_cfg.max_chaos_index };
+        let z_thresh = rev_cfg.z_score_threshold.clamp(1.50, 4.50);
+        let min_disp = rev_cfg.min_reversal_displacement.clamp(0.50, 5.00);
 
-        // 🛡️ Task REV-51: Chốt chặn bão hỗn loạn Whipsaw
-        if chaos_val > max_chaos {
-            return None;
-        }
-        
-        let z_score = sensors.z_score[i];
-        let kama_mid = sensors.kama_mid[i];
-        let current_atr = sensors.atr_sl[i];
-        let high_price = tick.highs()[i];
-        let low_price = tick.lows()[i];
-        let close_price = tick.closes()[i];
-        let vol_current = tick.volumes()[i];
-        let vol_sma_raw = sensors.vol_sma.get(i).copied().unwrap_or(vol_current);
-        let vol_sma = if vol_sma_raw.is_nan() || vol_sma_raw <= 0.0 { vol_current } else { vol_sma_raw };
-        let mfi = sensors.mfi.get(i).copied().unwrap_or(50.0);
-
-        // 🛡️ Task REV-01: Vá Lỗ Hổng Bảo Vệ NaN & Dữ liệu không hợp lệ
-        if z_score.is_nan() || kama_mid.is_nan() || current_atr.is_nan() || current_atr <= 0.0 || mfi.is_nan() {
+        // Quy đổi khoảng cách về tỷ số phi thứ nguyên theo ATR trước khi chuẩn hóa (tránh bug max(1e-5) trên PEPE/SHIB)
+        let disp_atr = (close - kama_mid).abs() / current_atr;
+        if !disp_atr.is_finite() || disp_atr < min_disp {
             return None;
         }
 
-        // 🛡️ Task REV-05: Chốt Chặn Khoảng Cách Hồi Quy Tối Thiểu (Remaining Displacement Guard)
-        // Giá nến đóng cửa phải còn cách KAMA Midline một khoảng tối thiểu để đảm bảo tiềm năng sóng hồi
-        let displacement = (close_price - kama_mid).abs();
-        let min_disp = if rev_cfg.min_reversal_displacement <= 0.0 { 0.50 } else { rev_cfg.min_reversal_displacement.max(0.1) };
-        let min_disp_dist = min_disp * current_atr;
-        if displacement < min_disp_dist {
-            return None;
-        }
-
-        // 🛡️ Task REV-03: Chốt Chặn Nến Xác Nhận Đảo Chiều (Anti-Falling Knife CLV Guard)
-        // Tính Close Location Value phi thứ nguyên [-1.0, +1.0]
-        let open_price = tick.opens()[i];
-        let candle_range = (high_price - low_price).max(1e-5);
-        let clv = (2.0 * close_price - high_price - low_price) / candle_range;
-        let min_clv = if rev_cfg.min_reversal_clv <= 0.0 { 0.20 } else { rev_cfg.min_reversal_clv.clamp(0.05, 0.90) };
-        let min_wick_ratio = if rev_cfg.min_excess_wick_ratio <= 0.0 { 0.20 } else { rev_cfg.min_excess_wick_ratio.clamp(0.05, 0.60) };
-
-        // 🛡️ Task REV-190 (REV-EXCESS-WICK-GATE): Đo chiều dài râu nến từ chối cực trị (Excess Wick)
-        let lower_wick_ratio = (open_price.min(close_price) - low_price).max(0.0) / candle_range;
-        let upper_wick_ratio = (high_price - open_price.max(close_price)).max(0.0) / candle_range;
-
-        // 🛡️ Task REV-04: Bộ Lọc Dòng Tiền Kiệt Sức MFI (Money Flow Exhaustion Filter)
-        let mfi_thresh = if rev_cfg.mfi_reversal_thresh <= 0.0 { 30.0 } else { rev_cfg.mfi_reversal_thresh.clamp(10.0, 50.0) };
-
-        // Xác định hướng tín hiệu và kiểm tra đồng thời CLV + Excess Wick + MFI + KAMA Slope + Dual Macro Hurdle (ADX) + Dual-bar
-        let signal_type = if z_score < 0.0 && close_price < kama_mid {
-            // Long Reversal: Cần nến rút chân (CLV >= min_clv), râu dưới từ chối rõ rệt (lower_wick_ratio >= min_wick_ratio),
-            // dòng tiền bán kiệt sức (MFI <= mfi_thresh), không rơi tự do (dir_force >= -max_force),
-            // và không bắt dao rơi trong bão xả lũ vĩ mô (dir_force < 0 && adx >= max_adx).
-            if clv < min_clv || lower_wick_ratio < min_wick_ratio || mfi > mfi_thresh 
-                || dir_force < -max_force || (dir_force < 0.0 && adx >= max_adx) 
-            {
-                return None;
-            }
-
-            // 🛡️ Task REV-51: Chốt chặn xác nhận đa nến (Dual-bar Wyckoff Spring Confirmation)
-            let prev_high = tick.highs()[i - 1];
-            let prev_low = tick.lows()[i - 1];
-            let prev_mid = 0.5 * (prev_high + prev_low);
-            let price_absorbed = close_price >= open_price || close_price > prev_mid;
-            let floor_held = low_price >= prev_low || clv >= min_clv;
-            if !price_absorbed || !floor_held {
-                return None;
-            }
-
-            SignalType::Long
-        } else if z_score > 0.0 && close_price > kama_mid {
-            // Short Reversal: Cần nến đè đầu (CLV <= -min_clv), râu trên từ chối rõ rệt (upper_wick_ratio >= min_wick_ratio),
-            // dòng tiền mua quá tải (MFI >= 100 - mfi_thresh), không phóng đứng (dir_force <= max_force),
-            // và không cản đầu tàu trong bão tăng vĩ mô (dir_force > 0 && adx >= max_adx).
-            if clv > -min_clv || upper_wick_ratio < min_wick_ratio || mfi < (100.0 - mfi_thresh) 
-                || dir_force > max_force || (dir_force > 0.0 && adx >= max_adx) 
-            {
-                return None;
-            }
-
-            // 🛡️ Task REV-51: Chốt chặn xác nhận đa nến (Dual-bar Wyckoff Upthrust Confirmation)
-            let prev_high = tick.highs()[i - 1];
-            let prev_low = tick.lows()[i - 1];
-            let prev_mid = 0.5 * (prev_high + prev_low);
-            let price_rejected = close_price <= open_price || close_price < prev_mid;
-            let ceiling_held = high_price <= prev_high || clv <= -min_clv;
-            if !price_rejected || !ceiling_held {
-                return None;
-            }
-
-            SignalType::Short
+        let is_long = if z_score <= -z_thresh && close < kama_mid {
+            true
+        } else if z_score >= z_thresh && close > kama_mid {
+            false
         } else {
             return None;
         };
 
-        // 📊 Task REV-04, REV-07 & TODO-AUDIT-H-01: Chấm Điểm Mềm 3 Thành Phần với Trọng Số Lồi (Convex Normalization)
-        let z_thresh = if rev_cfg.z_score_threshold <= 0.0 { 2.0 } else { rev_cfg.z_score_threshold.max(0.1) };
-        let vol_thresh = if rev_cfg.climax_vol_threshold <= 0.0 { 1.50 } else { rev_cfg.climax_vol_threshold.max(0.50) };
-
-        let f_z = sat_unbounded(z_score.abs(), z_thresh);
-        let f_disp = sat_unbounded(displacement, min_disp_dist);
-        let vol_ratio = if vol_sma > 0.0 { vol_current / vol_sma.max(1e-5) } else { 1.0 };
-        let f_vol = sat_unbounded(vol_ratio, vol_thresh);
-
-        // Trọng số lồi (Convex Weights)
-        let w_z = if rev_cfg.w_z_score <= 0.0 { 0.40 } else { rev_cfg.w_z_score.clamp(0.10, 0.80) };
-        let w_disp = if rev_cfg.w_displacement <= 0.0 { 0.40 } else { rev_cfg.w_displacement.clamp(0.10, 0.80) };
-        let w_vol = (1.0 - w_z - w_disp).max(0.05);
-
-        let score = convex_combine(&[f_z, f_disp, f_vol], &[w_z, w_disp, w_vol]);
-        let min_score = rev_cfg.min_activation_score;
-
-        // Kiểm tra an toàn kép cho điểm số
-        if score.is_nan() || score < min_score {
+        // =========================================================================
+        // BƯỚC 3: HÃM PHANH SẮC NÉT (CLV) & CHỐNG CẢN TÀU (DIRECTIONAL FORCE)
+        // =========================================================================
+        let clv = ((2.0 * close - high - low) / candle_range).clamp(-1.0, 1.0);
+        let clv_dir = if is_long { clv } else { -clv };
+        let min_clv = rev_cfg.min_reversal_clv.clamp(0.10, 0.90);
+        if clv_dir < min_clv {
             return None;
         }
 
-        let wick_buffer_mult = if rev_cfg.wick_sl_buffer_atr <= 0.0 { 0.50 } else { rev_cfg.wick_sl_buffer_atr.max(0.10) };
-        let wick_buffer = current_atr * wick_buffer_mult;
-        let suggested_tp = Some(kama_mid);
+        // Chặn trực tiếp nếu matrix.directional_force[i] tường minh là NaN/Inf (tránh bị fallback nuốt thành 0.0)
+        if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
+            return None;
+        }
+        let dir_force = matrix.directional_force_or(i, sensors);
+        if !dir_force.is_finite() {
+            return None;
+        }
+        let max_adverse = rev_cfg.max_adverse_force.clamp(0.00, 0.50);
+        if (is_long && dir_force < -max_adverse) || (!is_long && dir_force > max_adverse) {
+            return None;
+        }
 
-        let raw_sl = match signal_type {
-            SignalType::Long => low_price - wick_buffer,
-            SignalType::Short => high_price + wick_buffer,
+        // =========================================================================
+        // BƯỚC 4: CHẤM ĐIỂM 2 TRỤ + ORDERFLOW + THƯỞNG VOLUME 1M + SL 2 NẾN & R:R DNA
+        // =========================================================================
+        // Trụ 1 (50%): Độ căng cực hạn (Z-Score & khoảng cách tới trục cân bằng KAMA theo ATR)
+        let f_stretch = 0.5 * (sat_unbounded(z_score.abs(), z_thresh) + sat_unbounded(disp_atr, min_disp));
+
+        // Trụ 2 (50%): Lực quay đầu CLV + Orderflow O(1) từ init() (công bằng tuyệt đối Crypto 50/50 == Forex NaN)
+        let flow_imb = sensors.orderflow_imbalance_or(i, tick);
+        let (f_conv, flow_penalty) = if flow_imb.is_finite() {
+            let flow_dir = if is_long { flow_imb } else { -flow_imb };
+            let conv = clv_dir + 0.5 * (1.0 - clv_dir) * flow_dir.clamp(0.0, 1.0);
+            let pen = if flow_dir < 0.0 {
+                (1.0 + flow_dir).clamp(0.0, 1.0).powi(2)
+            } else {
+                1.0
+            };
+            (conv, pen)
+        } else {
+            (clv_dir, 1.0)
         };
+
+        // Thưởng phần vượt Volume cao trào trên cụm 2 nến (i-1, i) khung 1m:
+        // Volume <= 1.0x hoặc Forex (vol_sma = 0) giữ nguyên f_conv (0 phạt oan); Volume bùng nổ cộng thưởng mượt
+        let vol_thresh = rev_cfg.climax_vol_threshold.clamp(1.25, 4.25);
+        let safe_prev_vol = if prev_vol.is_finite() && prev_vol >= 0.0 {
+            prev_vol
+        } else {
+            0.0
+        };
+        let f_reversal = if vol_sma.is_finite() && vol_sma > 0.0 {
+            let peak_ratio = current_vol.max(safe_prev_vol) / vol_sma;
+            if peak_ratio > 1.0 {
+                let vol_bonus = sat_unbounded(peak_ratio - 1.0, vol_thresh - 1.0);
+                f_conv + 0.5 * (1.0 - f_conv) * vol_bonus
+            } else {
+                f_conv
+            }
+        } else {
+            f_conv
+        };
+
+        let raw_score = ((0.5 * f_stretch + 0.5 * f_reversal) * flow_penalty).clamp(0.0, 1.0);
+        if raw_score < rev_cfg.min_activation_score {
+            return None;
+        }
+
+        // Neo SL ngoài cực trị của cả cụm 2 nến (i và i - 1) để không bị quét khi đảo chiều 2 nến
+        let wick_buffer = current_atr * rev_cfg.wick_sl_buffer_atr.clamp(0.10, 2.50);
+        let (signal_type, raw_sl) = if is_long {
+            (SignalType::Long, low.min(prev_low) - wick_buffer)
+        } else {
+            (SignalType::Short, high.max(prev_high) + wick_buffer)
+        };
+        // TODO(Risk): Thay sàn cố định 0.0015 bằng bất biến động thích nghi Forex/Crypto ở chặng Risk
         let sanitized_sl = RiskManager::sanitize_structural_sl(
-            signal_type == SignalType::Long,
-            close_price,
+            is_long,
+            close,
             raw_sl,
             0.0015,
             wick_buffer,
         );
 
-        // 🛡️ Task REV-51: Cổng Kiểm Tra Kỳ Vọng Toán Học R:R Tối Thiểu (R:R Hurdle Gate)
-        let tp_dist = (kama_mid - close_price).abs();
-        let sl_dist = (close_price - sanitized_sl).abs();
-        let min_rr = if rev_cfg.min_rr_ratio <= 0.0 { 1.20 } else { rev_cfg.min_rr_ratio };
-        if sl_dist <= 1e-6 || (tp_dist / sl_dist) < min_rr {
+        // NOTE: Giữ kiểm tra hình học R:R thích nghi (DNA) vì Arbiter::ev_hurdle chỉ kiểm tra |TP - Price| / Price
+        let min_rr = rev_cfg.min_rr_ratio.clamp(0.50, 2.50);
+        let tp_dist = if is_long { kama_mid - close } else { close - kama_mid };
+        let sl_dist = if is_long { close - sanitized_sl } else { sanitized_sl - close };
+        if !sl_dist.is_finite() || sl_dist <= 1e-12 || !tp_dist.is_finite() || tp_dist <= 0.0 {
+            return None;
+        }
+        if (tp_dist / sl_dist) < min_rr {
             return None;
         }
 
         Some(Proposal {
             signal_type,
-            raw_score: score.min(1.0),
+            raw_score,
             scanner_id: self.id(),
             suggested_sl: Some(sanitized_sl),
-            suggested_tp,
+            suggested_tp: Some(kama_mid),
         })
     }
 }

@@ -26,7 +26,6 @@ fn test_orthogonal_matrix_nan_resilience() {
     sensors.adx = Arc::new(vec![f64::NAN; len]);
     sensors.pdi = Arc::new(vec![f64::NAN; len]);
     sensors.mdi = Arc::new(vec![f64::NAN; len]);
-    sensors.mfi = Arc::new(vec![f64::NAN; len]);
     sensors.chaos_ratio = Arc::new(vec![f64::NAN; len]);
     sensors.efficiency_ratio = Arc::new(vec![f64::NAN; len]);
     sensors.z_score = Arc::new(vec![f64::NAN; len]);
@@ -71,7 +70,6 @@ fn test_whipsaw_discrimination_chaos_index() {
     sensors.adx = Arc::new(vec![12.0; len]);
     sensors.pdi = Arc::new(vec![20.0; len]);
     sensors.mdi = Arc::new(vec![20.0; len]);
-    sensors.mfi = Arc::new(vec![50.0; len]);
     
     // Giả lập bối cảnh: 15 nến cuối bão Whipsaw bùng nổ (chaos_ratio = 3.5, z_score = 2.0, ER sụt giảm mạnh về 0.05)
     let mut chaos_vec = vec![0.8; len];
@@ -145,7 +143,6 @@ fn test_matrix_independence_no_zero_sum() {
     sensors.pdi = Arc::new(vec![45.0; len]); // DI+ > DI- (+0.30)
     sensors.mdi = Arc::new(vec![15.0; len]);
     sensors.vol_z_score = Arc::new(vec![2.5; len]); // Volume cũng bùng nổ cực mạnh!
-    sensors.mfi = Arc::new(vec![80.0; len]);
     sensors.kc_upper = Arc::new(vec![106.0; len]);
     sensors.kc_lower = Arc::new(vec![94.0; len]);
     sensors.bb_upper = Arc::new(vec![105.0; len]);
@@ -175,7 +172,6 @@ fn test_super_trend_low_chaos() {
     sensors.pdi = Arc::new(vec![35.0; len]);
     sensors.mdi = Arc::new(vec![15.0; len]);
     sensors.vol_z_score = Arc::new(vec![1.0; len]);
-    sensors.mfi = Arc::new(vec![50.0; len]);
     sensors.kc_upper = Arc::new(vec![106.0; len]);
     sensors.kc_lower = Arc::new(vec![94.0; len]);
     sensors.bb_upper = Arc::new(vec![105.0; len]);
@@ -217,7 +213,6 @@ fn test_squeeze_continuous_no_half_stuck() {
     sensors.pdi = Arc::new(vec![20.0; len]);
     sensors.mdi = Arc::new(vec![20.0; len]);
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
-    sensors.mfi = Arc::new(vec![50.0; len]);
     sensors.chaos_ratio = Arc::new(vec![1.0; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.5; len]);
     sensors.z_score = Arc::new(vec![0.0; len]);

@@ -14,7 +14,6 @@ pub fn mock_sensors_default(len: usize, base_price: f64) -> HeliosSensors {
     s.natr = Arc::new(vec![1.5; len]);
     s.z_score = Arc::new(vec![0.0; len]);
     s.vol_z_score = Arc::new(vec![0.0; len]);
-    s.mfi = Arc::new(vec![50.0; len]);
     s.adx = Arc::new(vec![20.0; len]);
     s.pdi = Arc::new(vec![20.0; len]);
     s.mdi = Arc::new(vec![20.0; len]);

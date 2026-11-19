@@ -86,7 +86,12 @@ impl DecisionCardFormatter {
 
         let price_z = sensors.z_score.get(i).copied().unwrap_or(0.0);
         let vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(0.0);
-        let mfi = sensors.mfi.get(i).copied().unwrap_or(0.0);
+        let flow_imb = sensors.orderflow_imbalance_or(i, tick);
+        let flow_str = if flow_imb.is_finite() {
+            format!("{:+.2}", flow_imb)
+        } else {
+            "N/A".to_string()
+        };
         let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(0.0);
         let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(0.0);
         let micro_natr_pct = if price > 0.0 { (atr_sl / price) * 100.0 } else { 0.0 };
@@ -148,8 +153,8 @@ impl DecisionCardFormatter {
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 📊 SENSORS SNAPSHOT:                                                                                  ║".to_string());
         let sensor_l1 = format!(
-            "Price: {:.2} | Price_Z: {:+.2} | Vol_Z: {:+.2} | MFI: {:.1} | CLV: {:+.2}",
-            price, price_z, vol_z, mfi, clv
+            "Price: {:.2} | Price_Z: {:+.2} | Vol_Z: {:+.2} | Flow: {} | CLV: {:+.2}",
+            price, price_z, vol_z, flow_str, clv
         );
         let sensor_l2 = format!(
             "NATR (Regime): {:.2}% | NATR_Micro: {:.2}% | ATR_SL: {:.4}",
@@ -226,7 +231,12 @@ impl DecisionCardFormatter {
         // Sensors snapshot
         let price_z = sensors.z_score.get(i).copied().unwrap_or(0.0);
         let vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(0.0);
-        let mfi = sensors.mfi.get(i).copied().unwrap_or(0.0);
+        let flow_imb = sensors.orderflow_imbalance_or(i, tick);
+        let flow_str = if flow_imb.is_finite() {
+            format!("{:+.2}", flow_imb)
+        } else {
+            "N/A".to_string()
+        };
         let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(0.0);
         let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(0.0);
         let micro_natr_pct = if price > 0.0 { (atr_sl / price) * 100.0 } else { 0.0 };
@@ -296,8 +306,8 @@ impl DecisionCardFormatter {
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 📊 SENSORS SNAPSHOT:                                                                                  ║".to_string());
         let sensor_l1 = format!(
-            "Price: {:.2} | Price_Z: {:+.2} | Vol_Z: {:+.2} | MFI: {:.1} | Lev: {:.0}x",
-            price, price_z, vol_z, mfi, leverage
+            "Price: {:.2} | Price_Z: {:+.2} | Vol_Z: {:+.2} | Flow: {} | Lev: {:.0}x",
+            price, price_z, vol_z, flow_str, leverage
         );
         let sensor_l2 = format!(
             "NATR (Regime): {:.2}% | NATR_Micro: {:.2}% | ATR_SL: {:.4}",
