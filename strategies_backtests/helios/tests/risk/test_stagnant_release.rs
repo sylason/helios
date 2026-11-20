@@ -1,347 +1,224 @@
 // strategies_backtests/helios/tests/risk/test_stagnant_release.rs
 #![allow(unused_imports, dead_code)]
 
-use std::sync::Arc;
 use std::collections::HashMap;
+use std::sync::Arc;
 use smallvec::SmallVec;
 
-use ferro_trade::strategy::TickContext;
-use ferro_trade::data::{DataView, RawDataCache};
 use ferro_trade::backtest::manager::IndicatorManager;
+use ferro_trade::broker::actions::Action;
+use ferro_trade::broker::policies::RiskPolicy;
 use ferro_trade::broker::position::Position;
 use ferro_trade::broker::trade::Trade;
-use ferro_trade::broker::actions::Action;
+use ferro_trade::data::{DataView, RawDataCache};
+use ferro_trade::strategy::TickContext;
 
-use helios::strategy::sensors::HeliosSensors;
-use helios::matrix::MarketMatrixV3;
 use helios::config::HeliosConfigV3;
-use helios::risk::{RiskManager, SlValidationResult};
-use helios::arbiter::{ScannerId, SignalType, Proposal};
+use helios::matrix::MarketMatrixV3;
+use helios::risk::RiskManager;
+use helios::strategy::sensors::HeliosSensors;
 
-
-#[test]
-fn test_stagnant_capital_release_logic() {
-    // 🛡️ TODO-RSK-02: Cơ chế duy nhất được phép đóng lệnh ngâm lâu là Stagnant Capital Release
-    let entry_price: f64 = 2500.0;
-    let max_stagnant_hold_bars: usize = 60;
-    let stagnant_min_profit_pct: f64 = 0.005; // Cần tối thiểu +0.5% lợi nhuận
-
-    // Trường hợp 1: Ngâm 40 bars (< 60 bars) -> Chưa đến hạn giải phóng
-    let bars_held_early = 40;
-    let current_close_underwater = 2495.0; // Âm -0.2%
-    let pnl_pct_underwater = (current_close_underwater - entry_price) / entry_price;
-    let should_release_early = max_stagnant_hold_bars > 0 
-        && bars_held_early >= max_stagnant_hold_bars 
-        && pnl_pct_underwater < stagnant_min_profit_pct;
-    assert!(!should_release_early, "Chưa đủ 60 bars thì không được phép đóng sớm");
-
-    // Trường hợp 2: Ngâm 65 bars (>= 60 bars) và PnL chưa đạt +0.5% -> Kích hoạt giải phóng vốn!
-    let bars_held_stagnant = 65;
-    let should_release_stagnant = max_stagnant_hold_bars > 0 
-        && bars_held_stagnant >= max_stagnant_hold_bars 
-        && pnl_pct_underwater < stagnant_min_profit_pct;
-    assert!(should_release_stagnant, "Đã ngâm 65 bars mà chưa đạt +0.5% lãi -> Phải kích hoạt Stagnant Capital Release!");
-
-    // Trường hợp 3: Ngâm 65 bars nhưng PnL đạt +1.2% (>= +0.5%) -> Tiếp tục giữ lệnh gồng lãi!
-    let current_close_profitable = 2530.0; // Lãi +1.2%
-    let pnl_pct_profitable = (current_close_profitable - entry_price) / entry_price;
-    let should_release_profitable = max_stagnant_hold_bars > 0 
-        && bars_held_stagnant >= max_stagnant_hold_bars 
-        && pnl_pct_profitable < stagnant_min_profit_pct;
-    assert!(!should_release_profitable, "Đã vượt mốc lợi nhuận tối thiểu +0.5% -> Được tiếp tục giữ lệnh!");
-}
-
-#[test]
-fn test_stagnant_exit_bypassed_when_position_in_strong_profit() {
-    // 🛡️ [TODO-AUDIT-NEW-167]: Kiểm chứng bỏ qua Stagnant Exit khi vị thế có lãi >= 5.0% ROE
-    let max_hold = 180;
-    let stagnant_min_profit_pct = 0.01; // 1% giá
-
-    // Kịch bản 1: Lệnh ngâm 200 nến (> max_hold) nhưng đang lãi 8% ROE -> TUYỆT ĐỐI KHÔNG ĐÓNG
-    let bars_held = 200;
-    let current_roe = 0.08;
-    let trade_price_pnl_pct = 0.004;
-    let is_in_strong_profit = current_roe >= 0.05 || trade_price_pnl_pct >= stagnant_min_profit_pct;
-    assert!(is_in_strong_profit, "Lệnh lãi 8% ROE PHẢI được đánh dấu là strong profit!");
-
-    let should_stagnant_exit = max_hold > 0 && bars_held >= max_hold && !is_in_strong_profit;
-    assert!(!should_stagnant_exit, "Lệnh lãi 8% ROE TUYỆT ĐỐI KHÔNG được kích hoạt Stagnant Exit!");
-
-    // Kịch bản 2: Lệnh ngâm 200 nến nhưng đang lỗ -2% ROE -> PHẢI đóng để giải phóng vốn
-    let loss_roe = -0.02;
-    let loss_price_pnl = -0.001;
-    let loss_is_strong = loss_roe >= 0.05 || loss_price_pnl >= stagnant_min_profit_pct;
-    assert!(!loss_is_strong);
-    let should_exit_loss = max_hold > 0 && bars_held >= max_hold && !loss_is_strong;
-    assert!(should_exit_loss, "Lệnh lỗ ngâm 200 nến PHẢI bị đóng để giải phóng vốn!");
-}
-
-#[test]
-fn test_momentum_post_trigger_fsm_behavior() {
-    use ferro_trade::data::{RawDataCache, DataView};
-    use ferro_trade::backtest::manager::IndicatorManager;
-    use ferro_trade::broker::position::Position;
-    use ferro_trade::broker::trade::Trade;
-    use ferro_trade::broker::actions::Action;
-    use smallvec::SmallVec;
-    use std::collections::HashMap;
-
-    let len = 10;
-    let entry_bar = 5;
-    let i = 6; // bars_held = 1 (Nến t+1 ngay sau kích hỏa)
-    let mut opens = vec![2000.0; len];
-    let mut highs = vec![2005.0; len];
-    let mut lows = vec![1995.0; len];
-    let mut closes = vec![2000.0; len];
-
-    // Nến kích hoạt t (entry_bar = 5): Open = 2000, High = 2020, Low = 1998, Close = 2018
-    opens[entry_bar] = 2000.0;
-    highs[entry_bar] = 2020.0;
-    lows[entry_bar] = 1998.0;
-    closes[entry_bar] = 2018.0;
-
-    // KỊCH BẢN 1: Bứt phá xịt (Failed Breakout)
-    // Nến t+1 (i = 6) đóng nến thủng chiến lũy Open_t (Close = 1995.0 < Open_t 2000.0) -> PHẢI THOÁT NGAY!
-    opens[i] = 2015.0;
-    highs[i] = 2016.0;
-    lows[i] = 1990.0;
-    closes[i] = 1995.0;
-
-    let raw_cache_1 = RawDataCache {
-        datetime: std::sync::Arc::new(vec![0i64; len]),
-        open: std::sync::Arc::new(opens.clone()),
-        high: std::sync::Arc::new(highs.clone()),
-        low: std::sync::Arc::new(lows.clone()),
-        close: std::sync::Arc::new(closes.clone()),
-        volume: std::sync::Arc::new(vec![1000.0; len]),
+fn make_cache(len: usize, high: f64, low: f64, close: f64) -> RawDataCache {
+    RawDataCache {
+        datetime: Arc::new((0..len).map(|k| (k as i64) * 60_000_000_000).collect()),
+        open: Arc::new(vec![close; len]),
+        high: Arc::new(vec![high; len]),
+        low: Arc::new(vec![low; len]),
+        close: Arc::new(vec![close; len]),
+        volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
-    };
-    let data_view_1 = DataView::new(raw_cache_1);
-    let indicator_manager = IndicatorManager::new();
-    let mut actions_1 = SmallVec::new();
-    let mut trade_1 = Trade::new(1, 1.0, 2018.0, entry_bar, None, Some("MOMENTUM_IGN".to_string()));
-    trade_1.sl_price = Some(1980.0);
-    let trades_1 = vec![trade_1];
-
-    let mut tick_1 = TickContext {
-        i,
-        equity: 1000.0,
-        data_view: &data_view_1,
-        indicator_manager: &indicator_manager,
-        trades: &trades_1,
-        last_closed_trade: None,
-        actions: &mut actions_1,
-        position: Position::default(),
-    };
-
-    let mut config = HeliosConfigV3::default();
-    config.risk_management.risk_base.taker_fee_rate = 0.0004;
-    config.risk_management.risk_base.slippage_allowance_pct = 0.0002;
-    let matrix = MarketMatrixV3::default();
-    let mut sensors = HeliosSensors::default();
-    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_1, &sensors, false);
-    // 🛡️ [TODO-STAB-01.B]: Loại bỏ Price Action đếm nến vi mô t+1 - KHÔNG tự ý cắt lỗ non bằng Market Order!
-    let has_early_close = actions_1.iter().any(|a| matches!(a, Action::ClosePosition { .. } | Action::CloseLongs { .. }));
-    assert!(!has_early_close, "Kịch bản 1: Phải để Trailing SL và Hard SL bảo vệ vị thế, cấm cắt lỗ non t+1!");
-
-    // KỊCH BẢN 2: Tiếp diễn thuận lợi (Follow-Through)
-    // Nến t+1 (i = 6) tạo đỉnh cao hơn (High = 2030 > High_t 2020) và đóng nến 2025 -> PHẢI DỜI SL LÊN HÒA VỐN!
-    highs[i] = 2030.0;
-    closes[i] = 2025.0;
-    let raw_cache_2 = RawDataCache {
-        datetime: std::sync::Arc::new(vec![0i64; len]),
-        open: std::sync::Arc::new(opens.clone()),
-        high: std::sync::Arc::new(highs.clone()),
-        low: std::sync::Arc::new(lows.clone()),
-        close: std::sync::Arc::new(closes.clone()),
-        volume: std::sync::Arc::new(vec![1000.0; len]),
-        custom_columns: HashMap::new(),
-    };
-    let data_view_2 = DataView::new(raw_cache_2);
-    let mut actions_2 = SmallVec::new();
-    let mut trade_2 = Trade::new(2, 1.0, 2018.0, entry_bar, None, Some("MOMENTUM_IGN".to_string()));
-    trade_2.sl_price = Some(1980.0);
-    trade_2.highest_favorable_price = 2030.0; // peak_val
-    let trades_2 = vec![trade_2];
-
-    let mut tick_2 = TickContext {
-        i,
-        equity: 1000.0,
-        data_view: &data_view_2,
-        indicator_manager: &indicator_manager,
-        trades: &trades_2,
-        last_closed_trade: None,
-        actions: &mut actions_2,
-        position: Position::default(),
-    };
-
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_2, &sensors, false);
-    assert!(!actions_2.is_empty(), "Kịch bản 2: Follow-Through PHẢI cập nhật dời SL lên hòa vốn sau phí!");
-    match &actions_2[0] {
-        Action::UpdateTradeSlTp { trade_id, new_sl_price, .. } => {
-            assert_eq!(*trade_id, 2);
-            let updated_sl = new_sl_price.expect("SL phải được gán");
-            // Phí sàn 2 chiều = 0.10% (0.04%*2 + 0.02% slippage + 0.03% cushion) -> min_be_price > 2018.0
-            assert!(updated_sl > 2018.0, "SL mới phải vượt giá Entry 2018.0 để bảo vệ phí sàn, thực tế: {}", updated_sl);
-        },
-        other => panic!("Kỳ vọng Action::UpdateTradeSlTp, thực tế: {:?}", other),
     }
+}
 
-    // KỊCH BẢN 3: Lệnh của Playbook khác (TREND_PB) không bị ảnh hưởng bởi Fade Exit
-    let mut actions_3 = SmallVec::new();
-    let mut trade_3 = Trade::new(3, 1.0, 2018.0, entry_bar, None, Some("TREND_PB".to_string()));
-    trade_3.sl_price = Some(1980.0);
-    let trades_3 = vec![trade_3];
-
-    let mut tick_3 = TickContext {
-        i,
-        equity: 1000.0,
-        data_view: &data_view_1, // Dùng lại data nến sập của Kịch bản 1
-        indicator_manager: &indicator_manager,
-        trades: &trades_3,
-        last_closed_trade: None,
-        actions: &mut actions_3,
-        position: Position::default(),
-    };
-
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_3, &sensors, false);
-    let has_close_action = actions_3.iter().any(|a| matches!(a, Action::ClosePosition { .. } | Action::CloseLongs { .. }));
-    assert!(!has_close_action, "Kịch bản 3: TREND_PB TUYỆT ĐỐI KHÔNG bị Fade Exit đóng lệnh ở nến t+1!");
+fn make_trade(
+    id: usize,
+    size: f64,
+    entry: f64,
+    init_sl: f64,
+    curr_sl: f64,
+    peak: f64,
+    entry_bar: usize,
+    peak_bar: usize,
+    tag: &str,
+) -> Trade {
+    let mut t = Trade::new(id, size, entry, entry_bar, None, Some(tag.to_string()));
+    t.policy = Some(RiskPolicy::FixedPrice {
+        sl_price: Some(init_sl),
+        tp_price: None,
+    });
+    t.sl_price = Some(curr_sl);
+    t.highest_favorable_price = peak;
+    t.peak_bar = peak_bar;
+    t.peak_timestamp = Some((peak_bar as i64) * 60_000);
+    t
 }
 
 #[test]
-fn test_momentum_impulse_stagnation_exit_behavior() {
-    use ferro_trade::data::{RawDataCache, DataView};
-    use ferro_trade::backtest::manager::IndicatorManager;
-    use ferro_trade::broker::position::Position;
-    use ferro_trade::broker::trade::Trade;
-    use ferro_trade::broker::actions::Action;
-    use smallvec::SmallVec;
-    use std::collections::HashMap;
+fn test_zombie_z3_plus_resets_on_new_peak_and_closes_stagnant_normal_trade() {
+    let len = 100;
+    let im = IndicatorManager::new();
+    let mut config = HeliosConfigV3::default();
+    config.risk_management.stop_management.max_stagnant_hold_bars = 60;
+    config.risk_management.stop_management.be_trigger_r = 1.20;
+    config.risk_management.stop_management.mega_trend_r = 3.50;
 
+    let mut sensors = HeliosSensors::default();
+    sensors.atr_sl = Arc::new(vec![2.0; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = Arc::new(vec![0.10; len]);
+
+    // 1. Lệnh giữ tổng 80 nến (> 60) NHƯNG vừa tạo đỉnh mới ở nến 70 (effective_stagnant_bars = 10 < 60)
+    //    -> Z3+ KHÔNG ĐƯỢC đóng lệnh!
+    let dv_fresh = DataView::new(make_cache(len, 103.0, 99.0, 102.0));
+    let mut actions_fresh = SmallVec::new();
+    let trade_fresh = make_trade(1, 1.0, 100.0, 95.0, 95.0, 104.0, 10, 80, "TREND_PB");
+    let trades_fresh = vec![trade_fresh];
+    let mut tick_fresh = TickContext {
+        i: 90,
+        equity: 1000.0,
+        data_view: &dv_fresh,
+        indicator_manager: &im,
+        trades: &trades_fresh,
+        last_closed_trade: None,
+        actions: &mut actions_fresh,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_fresh, &sensors, false);
+    assert!(
+        !actions_fresh.iter().any(|a| matches!(a, Action::ClosePosition { .. })),
+        "Z3+: Đỉnh vừa cập nhật cách 10 nến (< 60) tuyệt đối không được cắt Zombie!"
+    );
+
+    // 2. Lệnh thường đi ngang 65 nến kể từ đỉnh gần nhất (effective_stagnant_bars = 65 >= 60, peak_r = 0.8R < mega_trend_r)
+    //    -> Z3+ PHẢI giải phóng vốn (Action::ClosePosition)!
+    let mut actions_zombie = SmallVec::new();
+    let trade_zombie = make_trade(2, 1.0, 100.0, 95.0, 95.0, 104.0, 10, 25, "TREND_PB");
+    let trades_zombie = vec![trade_zombie];
+    let mut tick_zombie = TickContext {
+        i: 90,
+        equity: 1000.0,
+        data_view: &dv_fresh,
+        indicator_manager: &im,
+        trades: &trades_zombie,
+        last_closed_trade: None,
+        actions: &mut actions_zombie,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_zombie, &sensors, false);
+    assert!(
+        matches!(actions_zombie.first(), Some(Action::ClosePosition { .. })),
+        "Z3+: Lệnh thường đứng im 65 nến từ đỉnh (>= 60) PHẢI đóng để giải phóng vốn!"
+    );
+}
+
+#[test]
+fn test_zombie_z3_plus_spares_mega_trend_and_tightens_atr() {
+    let len = 100;
+    let im = IndicatorManager::new();
+    let mut config = HeliosConfigV3::default();
+    config.risk_management.stop_management.max_stagnant_hold_bars = 60;
+    config.risk_management.stop_management.be_trigger_r = 1.00;
+    config.risk_management.stop_management.mega_trend_r = 3.00;
+    config.risk_management.stop_management.mega_trend_lock_ratio = 0.50;
+    config.risk_management.stop_management.tsl_atr_tight = 1.00;
+    config.risk_management.stop_management.tsl_atr_loose = 4.00;
+
+    let mut sensors = HeliosSensors::default();
+    sensors.atr_sl = Arc::new(vec![2.0; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = Arc::new(vec![0.10; len]);
+
+    // Siêu Sóng (entry=100, 1R=5, peak=120 => 4.0R >= mega_trend_r 3.0R), đi ngang 65 nến quanh 119.0
+    // Z3+ PHẢI miễn tử (KHÔNG ClosePosition) và siết đệm ATR về tsl_atr_tight (120 - 1.0*2.0 = 118.0)!
+    let dv = DataView::new(make_cache(len, 119.5, 118.5, 119.0));
+    let mut actions = SmallVec::new();
+    let trade_mega = make_trade(3, 1.0, 100.0, 95.0, 110.0, 120.0, 10, 25, "TREND_PB");
+    let trades = vec![trade_mega];
+    let mut tick = TickContext {
+        i: 90,
+        equity: 1000.0,
+        data_view: &dv,
+        indicator_manager: &im,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick, &sensors, false);
+
+    assert!(!actions.iter().any(|a| matches!(a, Action::ClosePosition { .. })), "Siêu Sóng phải được miễn tử Z3+!");
+    match actions.first() {
+        Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => {
+            assert!((*sl - 118.0).abs() < 1e-6, "Siêu Sóng đi ngang phải siết về tsl_atr_tight = 118.0, nhận {}", sl);
+        }
+        other => panic!("Kỳ vọng UpdateTradeSlTp(118.0), nhận {:?}", other),
+    }
+}
+
+#[test]
+fn test_momentum_impulse_stagnation_uses_r_unit_not_roe() {
     let len = 30;
-    let entry_bar = 10;
-    let i = entry_bar + 4; // bars_held = 4
-
-    let opens = vec![2000.0; len];
-    let mut highs = vec![2020.0; len];
-    let mut lows = vec![1990.0; len];
-    let mut closes = vec![2015.0; len]; // entry_price = 2018.0
-
-    // KỊCH BẢN 1: Bứt phá xịt đi ngang 4 nến (bars_held = 4, effective_stagnant_bars = 4, ROE < +2.0%)
-    // Kể từ nến entry (10), các nến 11, 12, 13, 14 đi ngang, giá đóng cửa 2017.0 (lỗ nhẹ), đỉnh không vượt 2020.0
-    for bar in entry_bar..=i {
-        highs[bar] = 2020.0;
-        lows[bar] = 2010.0;
-        closes[bar] = 2017.0;
-    }
-
-    let raw_cache_1 = RawDataCache {
-        datetime: std::sync::Arc::new(vec![0i64; len]),
-        open: std::sync::Arc::new(opens.clone()),
-        high: std::sync::Arc::new(highs.clone()),
-        low: std::sync::Arc::new(lows.clone()),
-        close: std::sync::Arc::new(closes.clone()),
-        volume: std::sync::Arc::new(vec![1000.0; len]),
-        custom_columns: HashMap::new(),
-    };
-    let data_view_1 = DataView::new(raw_cache_1);
-    let indicator_manager = IndicatorManager::new();
-    let mut actions_1 = SmallVec::new();
-    let mut trade_1 = Trade::new(1, 1.0, 2018.0, entry_bar, None, Some("MOMENTUM_IGN".to_string()));
-    trade_1.sl_price = Some(1980.0);
-    trade_1.highest_favorable_price = 2020.0; // Đỉnh tại nến entry
-    trade_1.peak_bar = entry_bar;
-    let trades_1 = vec![trade_1];
-
-    let mut tick_1 = TickContext {
-        i,
-        equity: 1000.0,
-        data_view: &data_view_1,
-        indicator_manager: &indicator_manager,
-        trades: &trades_1,
-        last_closed_trade: None,
-        actions: &mut actions_1,
-        position: Position::default(),
-    };
-
+    let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
-    config.risk_management.risk_base.leverage = 20.0;
+    config.risk_management.risk_base.leverage = 1.0; // Spot 1x vẫn hoạt động giống 20x/500x!
     config.tactical_sniper.momentum.stagnation_exit_bars = 4;
-    config.tactical_sniper.momentum.stagnation_max_roe = 0.02;
+    config.tactical_sniper.momentum.stagnation_min_r = 0.25;
 
-    let matrix = MarketMatrixV3::default();
     let mut sensors = HeliosSensors::default();
-    sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.atr_sl = Arc::new(vec![2.0; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = Arc::new(vec![0.10; len]);
 
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_1, &sensors, false);
-    assert!(!actions_1.is_empty(), "Kịch bản 1: Bứt phá xịt sau 4 nến PHẢI kích hoạt Stagnation Exit đóng lệnh!");
-    match &actions_1[0] {
-        Action::ClosePosition { .. } | Action::CloseLongs { .. } => {},
-        other => panic!("Kỳ vọng Action::ClosePosition hoặc CloseLongs, thực tế: {:?}", other),
-    }
-
-    // KỊCH BẢN 2: Bùng nổ tiếp diễn có lãi (current_roe >= +2.0%)
-    // Giá đóng cửa 2025.0 tại đòn bẩy 20x -> ROE = (2025 - 2018)/2018 * 20 = +6.9% >= +2.0% -> KHÔNG ĐƯỢC ĐÓNG LỆNH!
-    closes[i] = 2025.0;
-    highs[i] = 2028.0;
-    let raw_cache_2 = RawDataCache {
-        datetime: std::sync::Arc::new(vec![0i64; len]),
-        open: std::sync::Arc::new(opens.clone()),
-        high: std::sync::Arc::new(highs.clone()),
-        low: std::sync::Arc::new(lows.clone()),
-        close: std::sync::Arc::new(closes.clone()),
-        volume: std::sync::Arc::new(vec![1000.0; len]),
-        custom_columns: HashMap::new(),
-    };
-    let data_view_2 = DataView::new(raw_cache_2);
-    let mut actions_2 = SmallVec::new();
-    let mut trade_2 = Trade::new(2, 1.0, 2018.0, entry_bar, None, Some("MOMENTUM_IGN".to_string()));
-    trade_2.sl_price = Some(1980.0);
-    trade_2.highest_favorable_price = 2028.0;
-    trade_2.peak_bar = i;
-    let trades_2 = vec![trade_2];
-
-    let mut tick_2 = TickContext {
-        i,
+    // 1. Fakeout sau 4 nến: entry=100, 1R=10 (sl=90), close=101.0 (+0.10R < 0.25R) -> ĐÓNG NGAY!
+    let dv_fail = DataView::new(make_cache(len, 102.0, 99.5, 101.0));
+    let mut actions_fail = SmallVec::new();
+    let t_fail = make_trade(1, 1.0, 100.0, 90.0, 90.0, 102.0, 10, 10, "MOMENTUM_IGN");
+    let trades_fail = vec![t_fail];
+    let mut tick_fail = TickContext {
+        i: 14,
         equity: 1000.0,
-        data_view: &data_view_2,
-        indicator_manager: &indicator_manager,
-        trades: &trades_2,
+        data_view: &dv_fail,
+        indicator_manager: &im,
+        trades: &trades_fail,
         last_closed_trade: None,
-        actions: &mut actions_2,
+        actions: &mut actions_fail,
         position: Position::default(),
     };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_fail, &sensors, false);
+    assert!(matches!(actions_fail.first(), Some(Action::ClosePosition { .. })));
 
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_2, &sensors, false);
-    let has_close_2 = actions_2.iter().any(|a| matches!(a, Action::ClosePosition { .. } | Action::CloseLongs { .. }));
-    assert!(!has_close_2, "Kịch bản 2: Bùng nổ có lãi vững chắc TUYỆT ĐỐI KHÔNG ĐƯỢC cắt lỗ Stagnation!");
-
-    // KỊCH BẢN 3: Lệnh của Playbook khác (TREND_PB) ở nến thứ 4 dậm chân tại chỗ
-    // Phải được hưởng không gian thở 180 nến, TUYỆT ĐỐI KHÔNG BỊ ĐÓNG SỚM!
-    let mut actions_3 = SmallVec::new();
-    let mut trade_3 = Trade::new(3, 1.0, 2018.0, entry_bar, None, Some("TREND_PB".to_string()));
-    trade_3.sl_price = Some(1980.0);
-    trade_3.highest_favorable_price = 2020.0;
-    trade_3.peak_bar = entry_bar;
-    let trades_3 = vec![trade_3];
-
-    let mut tick_3 = TickContext {
-        i,
+    // 2. Tiếp diễn >= 0.25R: close=103.0 (+0.30R >= 0.25R) -> GIỮ LỆNH!
+    let dv_ok = DataView::new(make_cache(len, 103.0, 100.0, 103.0));
+    let mut actions_ok = SmallVec::new();
+    let t_ok = make_trade(2, 1.0, 100.0, 90.0, 90.0, 103.0, 10, 10, "MOMENTUM_IGN");
+    let trades_ok = vec![t_ok];
+    let mut tick_ok = TickContext {
+        i: 14,
         equity: 1000.0,
-        data_view: &data_view_1, // Dùng lại data nến đi ngang của Kịch bản 1
-        indicator_manager: &indicator_manager,
-        trades: &trades_3,
+        data_view: &dv_ok,
+        indicator_manager: &im,
+        trades: &trades_ok,
         last_closed_trade: None,
-        actions: &mut actions_3,
+        actions: &mut actions_ok,
         position: Position::default(),
     };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_ok, &sensors, false);
+    assert!(!actions_ok.iter().any(|a| matches!(a, Action::ClosePosition { .. })));
 
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_3, &sensors, false);
-    let has_close_3 = actions_3.iter().any(|a| matches!(a, Action::ClosePosition { .. } | Action::CloseLongs { .. }));
-    assert!(!has_close_3, "Kịch bản 3: TREND_PB TUYỆT ĐỐI KHÔNG bị Stagnation Exit đóng lệnh ở nến thứ 4!");
+    // 3. Scanner khác (TREND_PB) ở nến thứ 4 với +0.10R -> KHÔNG bị Momentum Stagnation cắt!
+    let mut actions_pb = SmallVec::new();
+    let t_pb = make_trade(3, 1.0, 100.0, 90.0, 90.0, 102.0, 10, 10, "TREND_PB");
+    let trades_pb = vec![t_pb];
+    let mut tick_pb = TickContext {
+        i: 14,
+        equity: 1000.0,
+        data_view: &dv_fail,
+        indicator_manager: &im,
+        trades: &trades_pb,
+        last_closed_trade: None,
+        actions: &mut actions_pb,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_pb, &sensors, false);
+    assert!(!actions_pb.iter().any(|a| matches!(a, Action::ClosePosition { .. })));
 }
-
-

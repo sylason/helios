@@ -14,6 +14,7 @@ pub use sizing::*;
 pub use entry::*;
 pub use trailing::*;
 
+use ferro_trade::broker::trade::Trade;
 use ferro_trade::strategy::TickContext;
 use crate::arbiter::ArbiterDecision;
 use crate::config::{HeliosConfigV3, RiskBaseParams};
@@ -123,23 +124,31 @@ impl RiskManager {
     }
 
     #[inline]
-    pub fn calculate_tiered_profit_floor_roe(
-        peak_roe: f64,
-        friction_roe: f64,
-        net_be_roe: f64,
-        base_be_roe_trigger: f64,
-        mega_trend_min_lock_roe: f64,
+    pub fn resolve_one_r(
+        trade: &Trade,
+        current_atr: f64,
+        base_sl_atr: f64,
+        min_sl_dist: f64,
+    ) -> Option<f64> {
+        trailing::resolve_one_r(trade, current_atr, base_sl_atr, min_sl_dist)
+    }
+
+    #[inline]
+    pub fn calculate_profit_lock_dist(
+        peak_dist: f64,
+        one_r: f64,
+        net_be_dist: f64,
+        be_trigger_r: f64,
+        mega_trend_r: f64,
         mega_trend_lock_ratio: f64,
-        is_mega_trend: bool,
     ) -> f64 {
-        trailing::calculate_tiered_profit_floor_roe(
-            peak_roe,
-            friction_roe,
-            net_be_roe,
-            base_be_roe_trigger,
-            mega_trend_min_lock_roe,
+        trailing::calculate_profit_lock_dist(
+            peak_dist,
+            one_r,
+            net_be_dist,
+            be_trigger_r,
+            mega_trend_r,
             mega_trend_lock_ratio,
-            is_mega_trend,
         )
     }
 

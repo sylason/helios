@@ -102,114 +102,61 @@ impl Default for RiskBaseParams {
     }
 }
 
-/// 🛡️ CƠ CHẾ CẮT LỖ & TRAILING STOP THÍCH ỨNG
+/// 🛡️ CƠ CHẾ QUẢN LÝ LỆNH MỞ & TRAILING STOP V4 (7 GEN DNA TRỰC GIAO 100%)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct RiskStopParams {
-    /// 0. Khoảng Đệm ATR Tối Thiểu Khi Dời TSL Chống Râu Nến Liếm (0.4 -> 2.5 ATR, Step 0.10 -> 22 nấc)
-    #[dna(min = 0.4, max = 2.5, step = 0.10)]
-    #[serde(default = "default_tsl_buffer_floor_atr")]
-    pub tsl_buffer_floor_atr: f64,
+    // =========================================================================
+    // 1. KHÓA LÃI TRƠN PHI THỨ NGUYÊN THEO ĐƠN VỊ 1R (3 GEN)
+    // =========================================================================
+    /// 1. Ngưỡng R kích hoạt Hòa Vốn Ròng (Net BE) & bắt đầu khóa lãi (0.60 -> 1.80 R, Step 0.10 -> 12 bước)
+    #[dna(min = 0.60, max = 1.80, step = 0.10)]
+    #[serde(default = "default_be_trigger_r")]
+    pub be_trigger_r: f64,
 
-    /// 1.1 Trần Cắt Lỗ ROE Mặc Định Cho Lệnh Untagged / Adopted (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    #[serde(default = "default_sl_roe_cap")]
-    pub default_sl_roe_cap: f64,
-    
-    /// 2. Chu Kỳ Đếm Nến Đi Ngang Kể Từ Đỉnh Lợi Nhuận (15 nến -> 720 nến / 12 tiếng, Step 30 nến -> 24 nấc)
-    #[dna(min = 15.0, max = 360.0, step = 15.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub time_countdown_bars: usize,
+    /// 2. Ngưỡng R bước vào chế độ Siêu Sóng Mega Trend (2.50 -> 6.50 R, Step 0.25 -> 16 bước)
+    /// Tách biệt hoàn toàn khỏi `be_trigger_r` (max 1.80) để mẫu số nội suy >= 0.70, triệt tiêu chia cho 0.
+    #[dna(min = 2.50, max = 6.50, step = 0.25)]
+    #[serde(default = "default_mega_trend_r")]
+    pub mega_trend_r: f64,
 
-    /// 3. Hệ Số Lũy Thừa Siết SL Mỗi Chu Kỳ Đi Ngang (50% -> 98%, Step 2% -> 25 nấc)
-    #[dna(min = 0.50, max = 0.98, step = 0.02)]
-    pub tighten_step_multiplier: f64,
+    /// 3. Tỷ lệ khóa đỉnh lợi nhuận tối đa khi đạt Siêu Sóng (30% -> 75% đỉnh lãi, Step 5% -> 9 bước)
+    #[dna(min = 0.30, max = 0.75, step = 0.05)]
+    #[serde(default = "default_mega_trend_lock_ratio")]
+    pub mega_trend_lock_ratio: f64,
 
     // =========================================================================
-    // 4. KÍCH HOẠT HÒA VỐN ĐỘNG THEO 3 NHÓM REGIME SIMPLEX (DYNAMIC BREAK-EVEN)
+    // 2. BỘ 3 PHÂN TẦNG ATR TRAILING STOP THỨ BẬC BẤT BIẾN (TIGHT <= NORMAL <= LOOSE) (3 GEN)
     // =========================================================================
-    /// Ngưỡng ROE Cơ Sở Kích Hoạt Hòa Vốn Break-Even Fallback (3% -> 25% ROE, Step 1% -> 23 nấc)
-    #[dna(min = 0.03, max = 0.25, step = 0.01)]
-    pub base_be_roe_trigger: f64,
-
-    // --- 4.1 NHÓM XU HƯỚNG (TREND REGIME: TREND_PB) ---
-    /// Ngưỡng kích hoạt BE cho Trend (Lãi đạt 1.0 -> 4.5 ATR mới kéo SL, Step 0.10)
-    #[dna(min = 1.0, max = 4.5, step = 0.10)]
-    pub be_atr_trigger_trend: f64,
-    /// Khoảng đệm bảo vệ vốn dưới đỉnh cho Trend (Giữ khoảng cách 0.8 -> 3.0 ATR cho giá thở, Step 0.10)
-    #[dna(min = 0.8, max = 3.0, step = 0.10)]
-    pub be_buffer_atr_trend: f64,
-
-    // --- 4.1.1 NHÓM HẤP THỤ VI MÔ (ABSORPTION REGIME) ---
-    /// Ngưỡng kích hoạt BE cho Absorption (0.8 -> 3.0 ATR, Step 0.10)
-    #[dna(min = 0.8, max = 3.0, step = 0.10)]
-    pub be_atr_trigger_absorption: f64,
-    /// Khoảng đệm bảo vệ vốn cho Absorption (0.4 -> 2.0 ATR, Step 0.10)
-    #[dna(min = 0.4, max = 2.0, step = 0.10)]
-    pub be_buffer_atr_absorption: f64,
-
-    // --- 4.2 NHÓM ĐI NGANG (RANGE REGIME: RANGE_OSC, REVERSAL) ---
-    /// Ngưỡng kích hoạt BE cho Range (Sóng ngắn: 0.8 -> 3.0 ATR, Step 0.10)
-    #[dna(min = 0.8, max = 3.0, step = 0.10)]
-    pub be_atr_trigger_range: f64,
-    /// Khoảng đệm bảo vệ vốn cho Range (0.4 -> 2.0 ATR, Step 0.10)
-    #[dna(min = 0.4, max = 2.0, step = 0.10)]
-    pub be_buffer_atr_range: f64,
-
-    // --- 4.3 NHÓM BIẾN ĐỘNG / XUNG LỰC (MOMENTUM_IGN, ANOMALY) ---
-    /// Ngưỡng kích hoạt BE cho Xung lực (0.8 -> 3.5 ATR, Step 0.10)
-    #[dna(min = 0.8, max = 3.5, step = 0.10)]
-    pub be_atr_trigger_volatile: f64,
-    /// Khoảng đệm bảo vệ vốn cho Xung lực (0.5 -> 2.5 ATR, Step 0.10)
-    #[dna(min = 0.5, max = 2.5, step = 0.10)]
-    pub be_buffer_atr_volatile: f64,
-
-    // =========================================================================
-    // 5. BỘ 3 PHÂN TẦNG ATR TRAILING STOP THỨ BẬC BẤT BIẾN (TODO-AUDIT-NEW-60: TIGHT <= NORMAL <= LOOSE)
-    // =========================================================================
-    /// - Phân Tầng Siết Chặt: Dành cho thị trường Range / Reversal / Đỉnh sóng (0.40 -> 6.00 ATR, Step 0.10 -> 57 nấc)
-    #[dna(min = 0.40, max = 6.00, step = 0.10)]
+    /// 4. Phân tầng Siết Chặt: Bão Chaos / Siêu sóng đi ngang (0.50 -> 4.00 ATR, Step 0.25 -> 14 bước)
+    #[dna(min = 0.50, max = 4.00, step = 0.25)]
+    #[serde(default = "default_tsl_atr_tight")]
     pub tsl_atr_tight: f64,
 
-    /// - Phân Tầng Chuẩn: Dành cho xu hướng bậc thang Trend Pullback & Absorption (0.40 -> 6.00 ATR, Step 0.10 -> 57 nấc)
-    #[dna(min = 0.40, max = 6.00, step = 0.10)]
+    /// 5. Phân tầng Chuẩn: Xu hướng bậc thang Trend Pullback & Absorption (0.50 -> 5.00 ATR, Step 0.25 -> 18 bước)
+    #[dna(min = 0.50, max = 5.00, step = 0.25)]
+    #[serde(default = "default_tsl_atr_normal")]
     pub tsl_atr_normal: f64,
 
-    /// - Phân Tầng Nới Lỏng: Dành cho siêu sóng bùng nổ Momentum & Anomaly (0.40 -> 6.00 ATR, Step 0.10 -> 57 nấc)
-    #[dna(min = 0.40, max = 6.00, step = 0.10)]
+    /// 6. Phân tầng Nới Lỏng: Xung lực Momentum Ignition & Siêu Sóng (0.50 -> 6.00 ATR, Step 0.25 -> 22 bước)
+    #[dna(min = 0.50, max = 6.00, step = 0.25)]
+    #[serde(default = "default_tsl_atr_loose")]
     pub tsl_atr_loose: f64,
 
     // =========================================================================
-    // 6. CƠ CHẾ BẢO VỆ SIÊU SÓNG (MEGA TREND PROTECTION)
+    // 3. GIẢI PHÓNG LỆNH ZOMBIE ĐI NGANG Z3+ (1 GEN)
     // =========================================================================
-    /// Ngưỡng Lợi Nhuận Kích Hoạt Chế Độ Bảo Vệ Siêu Sóng (1.0% -> 20.0% giá, tương đương +20% -> +400% ROE trên 20x, Step 0.5% -> 39 nấc)
-    #[dna(min = 0.01, max = 0.20, step = 0.005)]
-    pub mega_trend_pnl_trigger: f64,
-
-    /// Số Chu Kỳ Tối Đa Được Hưởng Chế Độ Bảo Vệ Thả Diều (Tham số dự phòng: Mặc định 10 chu kỳ)
-    #[serde(default = "default_mega_trend_max_cycles", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub mega_trend_max_cycles: usize,
-
-    /// Tỷ Lệ Khóa Lợi Nhuận Đỉnh Sóng Khi Kích Hoạt Mega Trend (20% -> 80% đỉnh lãi, Step 5% -> 13 nấc)
-    #[dna(min = 0.20, max = 0.80, step = 0.05)]
-    pub mega_trend_lock_ratio: f64,
-
-    /// Mức ROE Sàn Tối Thiểu Được Khóa Khi Kích Hoạt Mega Trend (10% -> 50% ROE, Step 5% -> 9 nấc)
-    #[dna(min = 0.10, max = 0.50, step = 0.05)]
-    pub mega_trend_min_lock_roe: f64,
-
-    // =========================================================================
-    // 7. THAM SỐ PHỤ TRỢ & TÍCH LŨY & COOLDOWN
-    // =========================================================================
-    /// Thời Gian Ngâm Tối Đa Trước Khi Giải Phóng Vốn (30 nến -> 360 nến / 6 tiếng, Step 30 nến -> 12 nấc)
+    /// 7. Số nến tối đa đi ngang kể từ đỉnh gần nhất (30 -> 360 nến, Step 30 nến -> 11 bước)
     #[dna(min = 30.0, max = 360.0, step = 30.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(
+        default = "default_max_stagnant_hold_bars",
+        deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64"
+    )]
     pub max_stagnant_hold_bars: usize,
 
-    /// Lợi Nhuận Tối Thiểu Để Giữ Lệnh Ngâm Không Bị Đóng Sớm (0.2% -> 5.0% giá, Step 0.2% -> 25 nấc)
-    #[dna(min = 0.002, max = 0.050, step = 0.002)]
-    pub stagnant_min_profit_pct: f64,
-
-    /// Khoảng Cách Cắt Lỗ Ban Đầu Mặc Định Theo ATR (Bỏ khỏi DNA theo TODO-RSK-02)
+    // =========================================================================
+    // 4. THAM SỐ PHỤ TRỢ NON-DNA (FALLBACK SL & COOLDOWN BOT ENGINE -> CHẶNG 3C)
+    // =========================================================================
+    /// Khoảng Cách Cắt Lỗ Ban Đầu Mặc Định Theo ATR (Fallback khi Scanner không gửi SL hoặc vị thế adopted)
     #[dna(skip)]
     #[serde(default = "default_base_sl_atr")]
     pub base_sl_atr: f64,
@@ -232,35 +179,9 @@ pub struct RiskStopParams {
     #[serde(default = "default_be_tolerance_cooldown_bars")]
     pub be_tolerance_cooldown_bars: usize,
 
-    /// Khoảng Đệm Bù Phí Sàn 2 Chiều + Trượt Giá Khi Dời SL Hòa Vốn (Mặc định: 0.13% = 0.0013)
-    #[serde(default = "default_true_be_roundtrip_fee_pct")]
-    pub true_be_roundtrip_fee_pct: f64,
-
     /// Ngưỡng ROE Phân Định Lệnh Thua Nặng Cần Kích Hoạt Cầu Dao Đầy Đủ (Mặc định: -5.0% ROE)
     #[serde(default = "default_hard_loss_roe_threshold")]
     pub hard_loss_roe_threshold: f64,
-
-    /// Hệ Số ATR Bứt Phá Định Hướng (Dự phòng cho phân tích ngoại vi)
-    #[serde(default = "default_cooldown_breakout_atr_mult")]
-    pub cooldown_breakout_atr_mult: f64,
-
-    // =========================================================================
-    // 8. CƠ CHẾ CHỐT LỜI ĐỘNG LAI (HYBRID TRAILING TAKE PROFIT - FLAW-TSL.1)
-    // =========================================================================
-    /// Ngưỡng ROE Kích Hoạt Radar Thả Diều Bám Đỉnh Cho Trend Scanners (5% -> 50% ROE, Step 1% -> 46 nấc)
-    #[dna(min = 0.05, max = 0.50, step = 0.01)]
-    #[serde(default = "default_ttp_activation_roe")]
-    pub ttp_activation_roe: f64,
-
-    /// Khoảng Cách Quay Đầu Từ Đỉnh Theo ATR Để Chốt Lời Khóa Lãi (0.3 -> 2.5 ATR, Step 0.05 -> 45 nấc)
-    #[dna(min = 0.30, max = 2.50, step = 0.05)]
-    #[serde(default = "default_ttp_callback_atr")]
-    pub ttp_callback_atr: f64,
-
-    /// Sàn Bảo Vệ Lãi Tối Thiểu Khi Dải Bollinger Co Hẹp Chống Chốt Lỗ (0.1% -> 0.8% giá, Step 0.05% -> 15 nấc)
-    #[dna(min = 0.001, max = 0.008, step = 0.0005)]
-    #[serde(default = "default_dynamic_tp_min_gain_pct")]
-    pub dynamic_tp_min_gain_pct: f64,
 }
 
 impl RiskStopParams {
@@ -282,95 +203,33 @@ impl RiskStopParams {
 impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
-            tsl_buffer_floor_atr: default_tsl_buffer_floor_atr(),
-            default_sl_roe_cap: default_sl_roe_cap(),
-            time_countdown_bars: 120,
-            tighten_step_multiplier: 0.80,
-            base_be_roe_trigger: 0.10,
-            be_atr_trigger_trend: 2.0,
-            be_buffer_atr_trend: 1.0,
-            be_atr_trigger_absorption: 1.2,
-            be_buffer_atr_absorption: 0.8,
-            be_atr_trigger_range: 1.5,
-            be_buffer_atr_range: 0.8,
-            be_atr_trigger_volatile: 2.0,
-            be_buffer_atr_volatile: 1.0,
-            tsl_atr_tight: 1.5,
-            tsl_atr_normal: 2.5,
-            tsl_atr_loose: 3.5,
-            mega_trend_pnl_trigger: 0.05,
-            mega_trend_max_cycles: default_mega_trend_max_cycles(),
-            mega_trend_lock_ratio: 0.50,
-            mega_trend_min_lock_roe: 0.20,
-            max_stagnant_hold_bars: 180,
-            stagnant_min_profit_pct: 0.01,
+            be_trigger_r: default_be_trigger_r(),
+            mega_trend_r: default_mega_trend_r(),
+            mega_trend_lock_ratio: default_mega_trend_lock_ratio(),
+            tsl_atr_tight: default_tsl_atr_tight(),
+            tsl_atr_normal: default_tsl_atr_normal(),
+            tsl_atr_loose: default_tsl_atr_loose(),
+            max_stagnant_hold_bars: default_max_stagnant_hold_bars(),
             base_sl_atr: default_base_sl_atr(),
             enable_re_entry_cooldown: default_true(),
             re_entry_cooldown_bars: default_base_cooldown_bars(),
             max_cooldown_cap_bars: default_max_cooldown_cap_bars(),
             be_tolerance_cooldown_bars: default_be_tolerance_cooldown_bars(),
-            true_be_roundtrip_fee_pct: default_true_be_roundtrip_fee_pct(),
             hard_loss_roe_threshold: default_hard_loss_roe_threshold(),
-            cooldown_breakout_atr_mult: default_cooldown_breakout_atr_mult(),
-            ttp_activation_roe: default_ttp_activation_roe(),
-            ttp_callback_atr: default_ttp_callback_atr(),
-            dynamic_tp_min_gain_pct: default_dynamic_tp_min_gain_pct(),
         }
     }
 }
 
-fn default_cooldown_breakout_atr_mult() -> f64 {
-    1.5
-}
-
-fn default_sl_roe_cap() -> f64 {
-    0.15
-}
-
-fn default_ttp_activation_roe() -> f64 {
-    0.20
-}
-
-fn default_ttp_callback_atr() -> f64 {
-    0.80
-}
-
-fn default_dynamic_tp_min_gain_pct() -> f64 {
-    0.002
-}
-
-fn default_tsl_buffer_floor_atr() -> f64 {
-    1.0
-}
-
-fn default_mega_trend_max_cycles() -> usize {
-    10
-}
-
-fn default_true() -> bool {
-    true
-}
-
-fn default_base_cooldown_bars() -> usize {
-    15
-}
-
-fn default_max_cooldown_cap_bars() -> usize {
-    45
-}
-
-fn default_be_tolerance_cooldown_bars() -> usize {
-    3
-}
-
-fn default_true_be_roundtrip_fee_pct() -> f64 {
-    0.0013
-}
-
-fn default_hard_loss_roe_threshold() -> f64 {
-    -0.05
-}
-
-fn default_base_sl_atr() -> f64 {
-    2.0
-}
+fn default_be_trigger_r() -> f64 { 1.20 }
+fn default_mega_trend_r() -> f64 { 3.50 }
+fn default_mega_trend_lock_ratio() -> f64 { 0.55 }
+fn default_tsl_atr_tight() -> f64 { 1.50 }
+fn default_tsl_atr_normal() -> f64 { 2.50 }
+fn default_tsl_atr_loose() -> f64 { 3.50 }
+fn default_max_stagnant_hold_bars() -> usize { 180 }
+fn default_base_sl_atr() -> f64 { 2.0 }
+fn default_true() -> bool { true }
+fn default_base_cooldown_bars() -> usize { 15 }
+fn default_max_cooldown_cap_bars() -> usize { 45 }
+fn default_be_tolerance_cooldown_bars() -> usize { 3 }
+fn default_hard_loss_roe_threshold() -> f64 { -0.05 }

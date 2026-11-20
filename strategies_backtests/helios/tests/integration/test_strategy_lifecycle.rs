@@ -73,10 +73,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let defs = HeliosConfigV3::parameter_defs();
     assert!(!defs.iter().any(|(name, _)| name.contains("trend_lookback")), "defs không được chứa trend_lookback đã xóa bỏ!");
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
-    let has_be_trigger_abs = defs.iter().any(|(name, _)| name.contains("be_atr_trigger_absorption"));
-    let has_be_buffer_abs = defs.iter().any(|(name, _)| name.contains("be_buffer_atr_absorption"));
-    assert!(has_be_trigger_abs, "defs phải chứa be_atr_trigger_absorption theo TODO-STAB-01!");
-    assert!(has_be_buffer_abs, "defs phải chứa be_buffer_atr_absorption theo TODO-STAB-01!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
     let has_micro_natr_tf = defs.iter().any(|(name, _)| name.contains("indicators.micro_natr.timeframe"));
@@ -119,19 +115,31 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
         other => panic!("min_natr_threshold phải là ParamDefinition::Range, nhận {:?}", other),
     }
-    // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa dải DNA Trailing Stop phân tầng phủ rộng [0.40, 6.00], step 0.10 (56 bước đều)
-    for tsl_param in &["tsl_atr_tight", "tsl_atr_normal", "tsl_atr_loose"] {
-        let tsl_def = defs.iter().find(|(name, _)| name.contains(tsl_param)).map(|(_, d)| d);
-        match tsl_def {
-            Some(ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step }) => {
-                assert!((min - 0.40).abs() < 1e-12, "{}.min phải = 0.40, nhận {}", tsl_param, min);
-                assert!((max - 6.00).abs() < 1e-12, "{}.max phải = 6.00, nhận {}", tsl_param, max);
+    // 🛡️ Chặng 3B: Xác minh trọn bộ 7 gen DNA trực giao của RiskStopParams (chia hết step đều đặn)
+    let expected_risk_stop_genes: [(&str, f64, f64, f64); 7] = [
+        ("risk_management.stop_management.be_trigger_r", 0.60, 1.80, 0.10),
+        ("risk_management.stop_management.mega_trend_r", 2.50, 6.50, 0.25),
+        ("risk_management.stop_management.mega_trend_lock_ratio", 0.30, 0.75, 0.05),
+        ("risk_management.stop_management.tsl_atr_tight", 0.50, 4.00, 0.25),
+        ("risk_management.stop_management.tsl_atr_normal", 0.50, 5.00, 0.25),
+        ("risk_management.stop_management.tsl_atr_loose", 0.50, 6.00, 0.25),
+        ("risk_management.stop_management.max_stagnant_hold_bars", 30.0, 360.0, 30.0),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_risk_stop_genes {
+        let def = defs
+            .iter()
+            .find(|(name, _)| name.ends_with(suffix))
+            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
+        match &def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - exp_min).abs() < 1e-12, "{}.min phải là {}, nhận {}", suffix, exp_min, min);
+                assert!((*max - exp_max).abs() < 1e-12, "{}.max phải là {}, nhận {}", suffix, exp_max, max);
                 let s = step.expect("phải có step");
-                assert!((s - 0.10).abs() < 1e-12, "{}.step phải = 0.10, nhận {}", tsl_param, s);
-                let n_steps = (max - min) / s;
-                assert!((n_steps - n_steps.round()).abs() < 1e-9, "{}: Dải phải chia hết cho step (chống Discrete Binning Bias)", tsl_param);
+                assert!((s - exp_step).abs() < 1e-12, "{}.step phải là {}, nhận {}", suffix, exp_step, s);
+                let n_steps = (*max - *min) / s;
+                assert!((n_steps - n_steps.round()).abs() < 1e-9, "{}: Dải phải chia hết cho step", suffix);
             }
-            other => panic!("{} phải là ParamDefinition::Range, nhận {:?}", tsl_param, other),
+            other => panic!("{} phải là ParamDefinition::Range, nhận {:?}", suffix, other),
         }
     }
     assert!(has_pb_boundary_z, "defs phải chứa tactical_sniper.pullback.max_boundary_z!");
@@ -274,15 +282,28 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 91, "DNA_WIDTH phải là 91 chiều sau Chặng 3A (gỡ 5 max_initial_sl_pct + 1 min_initial_sl_pct)!");
+    assert_eq!(width, 74, "DNA_WIDTH phải là 74 chiều sau Chặng 3B (rút RiskStopParams 24 -> 7 gen sống trực giao)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
 
-    // Chặng 2E + 3A: Xác minh toàn bộ chỉ báo & gen thừa đã bị gỡ sạch khỏi không gian DNA
+    // Chặng 2E + 3A + 3B: Xác minh toàn bộ chỉ báo & gen thừa đã bị gỡ sạch khỏi không gian DNA
     for removed_key in &[
         "max_initial_sl_pct",
         "min_initial_sl_pct",
+        "tsl_buffer_floor_atr",
+        "default_sl_roe_cap",
+        "time_countdown_bars",
+        "tighten_step_multiplier",
+        "base_be_roe_trigger",
+        "be_atr_trigger_",
+        "be_buffer_atr_",
+        "mega_trend_pnl_trigger",
+        "mega_trend_min_lock_roe",
+        "stagnant_min_profit_pct",
+        "ttp_activation_roe",
+        "ttp_callback_atr",
+        "dynamic_tp_min_gain_pct",
         "indicators.rsi_trend",
         "indicators.stoch_trend",
         "indicators.dow_structure",

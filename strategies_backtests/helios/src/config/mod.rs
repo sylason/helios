@@ -75,7 +75,11 @@ mod tests {
         assert!(config.risk_management.risk_base.risk_per_trade_pct > 0.0);
         assert!(config.risk_management.risk_base.max_margin_pct > 0.0);
         assert!(config.risk_management.risk_base.defense_scale > 0.0);
-        assert!(config.risk_management.stop_management.time_countdown_bars > 0);
+        assert!(config.risk_management.stop_management.max_stagnant_hold_bars > 0);
+        assert!(
+            config.risk_management.stop_management.be_trigger_r
+                < config.risk_management.stop_management.mega_trend_r
+        );
     }
 
     #[test]
@@ -226,5 +230,49 @@ mod tests {
         assert!((parsed.max_margin_pct - 0.25).abs() < 1e-12);
         assert!((parsed.defense_scale - 1.0).abs() < 1e-12);
         assert_eq!(parsed.live_spread_pct, 0.0);
+    }
+
+    #[test]
+    fn test_legacy_risk_stop_params_json_backward_compatibility() {
+        let legacy_stop_json = serde_json::json!({
+            "tsl_buffer_floor_atr": 1.0,
+            "default_sl_roe_cap": 0.15,
+            "time_countdown_bars": 120,
+            "tighten_step_multiplier": 0.80,
+            "base_be_roe_trigger": 0.10,
+            "be_atr_trigger_trend": 2.0,
+            "be_buffer_atr_trend": 1.0,
+            "tsl_atr_tight": 1.25,
+            "tsl_atr_normal": 2.25,
+            "tsl_atr_loose": 3.75,
+            "mega_trend_pnl_trigger": 0.05,
+            "mega_trend_lock_ratio": 0.60,
+            "mega_trend_min_lock_roe": 0.20,
+            "max_stagnant_hold_bars": 240,
+            "stagnant_min_profit_pct": 0.01,
+            "ttp_activation_roe": 0.20,
+            "ttp_callback_atr": 0.80,
+            "dynamic_tp_min_gain_pct": 0.002
+        });
+        let parsed: RiskStopParams = serde_json::from_value(legacy_stop_json).unwrap();
+        assert_eq!(RiskStopParams::DNA_WIDTH, 7);
+        assert!((parsed.be_trigger_r - 1.20).abs() < 1e-12);
+        assert!((parsed.mega_trend_r - 3.50).abs() < 1e-12);
+        assert!((parsed.mega_trend_lock_ratio - 0.60).abs() < 1e-12);
+        assert!((parsed.tsl_atr_tight - 1.25).abs() < 1e-12);
+        assert!((parsed.tsl_atr_normal - 2.25).abs() < 1e-12);
+        assert!((parsed.tsl_atr_loose - 3.75).abs() < 1e-12);
+        assert_eq!(parsed.max_stagnant_hold_bars, 240);
+
+        for id in [
+            crate::types::ScannerId::TrendPullback,
+            crate::types::ScannerId::MomentumIgnition,
+            crate::types::ScannerId::RangeOscillator,
+            crate::types::ScannerId::ClimaxReversal,
+            crate::types::ScannerId::AbsorptionScout,
+        ] {
+            assert_eq!(crate::types::ScannerId::from_tag(id.as_str()), Some(id));
+        }
+        assert_eq!(crate::types::ScannerId::from_tag("UNKNOWN"), None);
     }
 }

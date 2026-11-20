@@ -109,14 +109,13 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_w_breakout")]
     pub w_breakout: f64,
 
-    // TODO(Chặng 3): 2 trường non-DNA dưới đây là số hardcode tạm giữ cho risk/trailing.rs; sẽ tái cấu trúc theo Timeframe & ATR ở Chặng 3.
     /// ⏳ [TODO-AUDIT-NEW-47] Thời gian sống tối đa của xung lực Momentum Ignition trước khi kích hoạt Stagnation Exit (Mặc định: 4 nến)
     #[serde(default = "default_momentum_stagnation_bars", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub stagnation_exit_bars: usize,
 
-    /// 🎯 [TODO-AUDIT-NEW-47] Ngưỡng ROE tối đa để kích hoạt Stagnation Exit khi bứt phá xịt (Mặc định: +2.0% ROE)
-    #[serde(default = "default_momentum_stagnation_max_roe")]
-    pub stagnation_max_roe: f64,
+    /// 🎯 Ngưỡng lãi R tối thiểu để giữ lệnh Momentum sau `stagnation_exit_bars` nến đứng im (Mặc định: 0.25R, phi thứ nguyên)
+    #[serde(default = "default_momentum_stagnation_min_r")]
+    pub stagnation_min_r: f64,
 
     /// 🌪️ [TODO-AUDIT-NEW-43] Ngưỡng nén biến động trước đó tối thiểu để cho phép bứt phá (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
@@ -144,7 +143,7 @@ impl Default for TacticalMomentumParams {
             max_adverse_force: default_momentum_max_adverse_force(),
             w_breakout: default_momentum_w_breakout(),
             stagnation_exit_bars: default_momentum_stagnation_bars(),
-            stagnation_max_roe: default_momentum_stagnation_max_roe(),
+            stagnation_min_r: default_momentum_stagnation_min_r(),
             squeeze_threshold: default_momentum_squeeze_threshold(),
             max_breakout_extension_atr: default_momentum_max_breakout_extension_atr(),
             min_ignition_range_atr: default_momentum_min_ignition_range_atr(),
@@ -396,8 +395,8 @@ fn default_momentum_stagnation_bars() -> usize {
     4
 }
 
-fn default_momentum_stagnation_max_roe() -> f64 {
-    0.02
+fn default_momentum_stagnation_min_r() -> f64 {
+    0.25
 }
 
 fn default_momentum_squeeze_threshold() -> f64 {

@@ -35,6 +35,18 @@ impl ScannerId {
             ScannerId::AbsorptionScout => "ABSORPTION",
         }
     }
+
+    /// Chuyển đổi chuỗi tag của Trade về enum `ScannerId` an toàn kiểu (Type-Safe)
+    pub fn from_tag(tag: &str) -> Option<Self> {
+        match tag {
+            "TREND_PB" => Some(ScannerId::TrendPullback),
+            "MOMENTUM_IGN" => Some(ScannerId::MomentumIgnition),
+            "RANGE_OSC" => Some(ScannerId::RangeOscillator),
+            "REVERSAL" => Some(ScannerId::ClimaxReversal),
+            "ABSORPTION" => Some(ScannerId::AbsorptionScout),
+            _ => None,
+        }
+    }
 }
 
 /// Lý do Cầu Dao Gatekeeper phủ quyết không cho phép mở vị thế

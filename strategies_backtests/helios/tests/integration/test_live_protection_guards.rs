@@ -196,17 +196,17 @@ fn test_tsl_hierarchy_enforcement_prevents_inversion() {
     let normal_idx = defs.iter().position(|(name, _)| name.contains("tsl_atr_normal")).unwrap();
     let loose_idx = defs.iter().position(|(name, _)| name.contains("tsl_atr_loose")).unwrap();
 
-    // Nạp giá trị nghịch lý thô: tight=5.0, normal=3.0, loose=1.0
-    dna[tight_idx] = 5.0;
-    dna[normal_idx] = 3.0;
+    // Nạp giá trị nghịch lý thô nằm gọn trong dải mới [0.50..4.00/5.00/6.00]: tight=3.5, normal=2.5, loose=1.0
+    dna[tight_idx] = 3.5;
+    dna[normal_idx] = 2.5;
     dna[loose_idx] = 1.0;
 
     strategy.update_from_dna(&dna);
     let stop_cfg = &strategy.config.risk_management.stop_management;
     assert!(stop_cfg.tsl_atr_tight <= stop_cfg.tsl_atr_normal, "Tight ({}) phải <= Normal ({})", stop_cfg.tsl_atr_tight, stop_cfg.tsl_atr_normal);
     assert!(stop_cfg.tsl_atr_normal <= stop_cfg.tsl_atr_loose, "Normal ({}) phải <= Loose ({})", stop_cfg.tsl_atr_normal, stop_cfg.tsl_atr_loose);
-    assert!((stop_cfg.tsl_atr_tight - 1.0).abs() < 0.15, "Tight phải là 1.0 sau khi sắp xếp, nhận {}", stop_cfg.tsl_atr_tight);
-    assert!((stop_cfg.tsl_atr_loose - 5.0).abs() < 0.15, "Loose phải là 5.0 sau khi sắp xếp, nhận {}", stop_cfg.tsl_atr_loose);
+    assert!((stop_cfg.tsl_atr_tight - 1.0).abs() < 0.25, "Tight phải là 1.0 sau khi sắp xếp, nhận {}", stop_cfg.tsl_atr_tight);
+    assert!((stop_cfg.tsl_atr_loose - 3.5).abs() < 0.25, "Loose phải là 3.5 sau khi sắp xếp, nhận {}", stop_cfg.tsl_atr_loose);
 }
 
 
