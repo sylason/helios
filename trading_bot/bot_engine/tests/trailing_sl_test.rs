@@ -10,8 +10,8 @@ fn get_mock_dna() -> Vec<f64> {
     use helios::config::HeliosConfigV3;
     let defs = HeliosConfigV3::parameter_defs();
     defs.into_iter().map(|(name, def)| {
-        if name.contains("time_countdown_bars") {
-            return 30.0; // Kích hoạt zombie decay sớm (<= 60 bars)
+        if name.contains("max_stagnant_hold_bars") {
+            return 180.0;
         }
         match def {
             ParamDefinition::Range { min, max, .. } => (min + max) / 2.0,
@@ -206,16 +206,26 @@ fn test_zombie_stagnant_decay() {
 
     let actions = HeliosBridge::evaluate_live_tick("ETHUSDT", &candles, 0, Some(&live_pos), &mut strategy, 1000.0, None);
 
-    let mut found_sl_update = false;
+    // Risk V4 (-2021 Guard): Đỉnh $1816 (1.6R >= be_trigger_r 1.2R) với ATR ~1.0 tạo SL bảo vệ (~$1813.75)
+    // cao hơn giá đóng cửa hiện tại ($1805.0). Thay vì gửi SL bất hợp lệ bị Binance từ chối (-2021),
+    // hệ thống PHẢI đóng lệnh chốt lời ngay lập tức (Action::ClosePosition) hoặc dời SL < current_close.
+    let mut found_protective_action = false;
     for action in actions {
-        if let Action::UpdateTradeSlTp { new_sl_price: Some(new_sl), .. } = action {
-            println!("✅ [TEST 4 PASS] Zombie Stagnant Decay SL: {:.2} (Siết SL khi ngâm 60 nến)", new_sl);
-            assert!(new_sl > 1790.0, "Zombie Decay phải dời SL ({}) lên cao hơn!", new_sl);
-            found_sl_update = true;
+        match action {
+            Action::ClosePosition { portion } => {
+                println!("✅ [TEST 4 PASS] Risk V4 -2021 Guard Closed Profit Safely! portion: {:.2}", portion);
+                assert_eq!(portion, 1.0);
+                found_protective_action = true;
+            }
+            Action::UpdateTradeSlTp { new_sl_price: Some(new_sl), .. } => {
+                assert!(new_sl > 1790.0 && new_sl < 1805.0, "SL mới ({}) phải > 1790.0 và < current_close 1805.0!", new_sl);
+                found_protective_action = true;
+            }
+            _ => {}
         }
     }
 
-    assert!(found_sl_update, "Zombie Decay phải phát lệnh dời SL!");
+    assert!(found_protective_action, "Phải phát lệnh bảo vệ (ClosePosition chống -2021 hoặc UpdateTradeSlTp hợp lệ)!");
 }
 
 #[test]
