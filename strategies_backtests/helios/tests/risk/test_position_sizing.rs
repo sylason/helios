@@ -1,691 +1,345 @@
 // strategies_backtests/helios/tests/risk/test_position_sizing.rs
 #![allow(unused_imports, dead_code)]
 
-use std::sync::Arc;
 use std::collections::HashMap;
+use std::sync::Arc;
 use smallvec::SmallVec;
 
-use ferro_trade::strategy::TickContext;
-use ferro_trade::data::{DataView, RawDataCache};
 use ferro_trade::backtest::manager::IndicatorManager;
 use ferro_trade::broker::position::Position;
-use ferro_trade::broker::trade::Trade;
-use ferro_trade::broker::actions::Action;
+use ferro_trade::data::{DataView, RawDataCache};
+use ferro_trade::strategy::TickContext;
 
-use helios::strategy::sensors::HeliosSensors;
+use helios::arbiter::{ArbiterDecision, AuctionCandidate, AuctionStatus, Proposal, ScannerId, SignalType};
+use helios::config::{HeliosConfigV3, RiskBaseParams};
 use helios::matrix::MarketMatrixV3;
-use helios::config::HeliosConfigV3;
 use helios::risk::{RiskManager, SlValidationResult};
-use helios::arbiter::{ScannerId, SignalType, Proposal};
+use helios::strategy::sensors::HeliosSensors;
+use helios::telemetry::DecisionCardFormatter;
 
+fn base_risk(lev: f64, mmr: f64) -> RiskBaseParams {
+    RiskBaseParams {
+        leverage: lev,
+        maintenance_margin_rate: mmr,
+        taker_fee_rate: 0.0004,
+        slippage_allowance_pct: 0.0002,
+        liquidation_buffer_ratio: 0.15,
+        risk_per_trade_pct: 0.015,
+        max_margin_pct: 0.25,
+        min_order_usd: 21.0,
+        live_spread_pct: 0.0,
+        exchange_min_sl_pct: 0.0,
+        max_notional_usd: 0.0,
+        max_effective_leverage: 0.0,
+        defense_scale: 1.0,
+    }
+}
 
 #[test]
-fn test_resolve_effective_mmr_tier_mapping() {
-    // 🛡️ [TODO-AUDIT-NEW-32]: Kiểm chứng nội suy Tier 1 chuẩn sàn Binance theo đòn bẩy khi mmr <= 0.0 hoặc NaN
+fn test_resolve_effective_mmr_multi_market() {
+    // 1. Tôn trọng 100% giá trị MMR tường minh
+    assert_eq!(RiskManager::resolve_effective_mmr(0.025, 40.0), 0.0250);
+    assert_eq!(RiskManager::resolve_effective_mmr(0.004, 100.0), 0.0040);
+
+    // 2. Spot / Cổ phiếu 1x không có thanh lý cưỡng bức
+    assert_eq!(RiskManager::resolve_effective_mmr(0.0, 1.0), 0.0);
+
+    // 3. Crypto Binance Futures Tier 1 (2x..125x)
     assert_eq!(RiskManager::resolve_effective_mmr(0.0, 125.0), 0.0040);
     assert_eq!(RiskManager::resolve_effective_mmr(0.0, 100.0), 0.0050);
     assert_eq!(RiskManager::resolve_effective_mmr(0.0, 50.0), 0.0065);
     assert_eq!(RiskManager::resolve_effective_mmr(0.0, 20.0), 0.0100);
     assert_eq!(RiskManager::resolve_effective_mmr(f64::NAN, 100.0), 0.0050);
     assert_eq!(RiskManager::resolve_effective_mmr(-1.0, 100.0), 0.0050);
+
+    // 4. Forex / CFD (200x..2000x): Stop-Out 50% -> 0.50 / leverage
+    assert!((RiskManager::resolve_effective_mmr(0.0, 500.0) - 0.0010).abs() < 1e-12);
+    assert!((RiskManager::resolve_effective_mmr(0.0, 2000.0) - 0.00025).abs() < 1e-12);
 }
 
 #[test]
-fn test_resolve_effective_mmr_preserves_explicit_custom_mmr() {
-    // 🛡️ [TODO-AUDIT-NEW-32]: Giữ nguyên cấu hình tường minh của người dùng / sàn chỉ định
-    // Altcoin rác có MMR 2.5% tại đòn bẩy 40x
-    assert_eq!(RiskManager::resolve_effective_mmr(0.025, 40.0), 0.0250);
-    // Cấu hình thủ công BTC 0.4% tại 100x
-    assert_eq!(RiskManager::resolve_effective_mmr(0.004, 100.0), 0.0040);
-    // Cấu hình 1.0% tại 20x
-    assert_eq!(RiskManager::resolve_effective_mmr(0.010, 20.0), 0.0100);
+fn test_effective_friction_and_min_sl_dist_single_source() {
+    let mut rb = base_risk(20.0, 0.01);
+    // 2 * 0.0004 + max(0.0002, 0.0) = 0.0010 (0.10%)
+    assert!((RiskManager::effective_friction(&rb) - 0.0010).abs() < 1e-12);
+    assert!((RiskManager::min_sl_dist_pct(&rb) - 0.0010).abs() < 1e-12);
+
+    // Live spread > slippage -> ưu tiên live_spread
+    rb.live_spread_pct = 0.0007;
+    assert!((RiskManager::effective_friction(&rb) - 0.0015).abs() < 1e-12);
+    assert!((RiskManager::min_sl_dist_pct(&rb) - 0.0015).abs() < 1e-12);
+
+    // Exchange Stop Level > friction -> nâng sàn SL tối thiểu
+    rb.exchange_min_sl_pct = 0.0025;
+    assert!((RiskManager::min_sl_dist_pct(&rb) - 0.0025).abs() < 1e-12);
+
+    // Sàn 0 phí + 0 spread + 0 stop level -> rơi về epsilon tối thiểu 1e-6 (không dùng 0.0015)
+    rb.taker_fee_rate = 0.0;
+    rb.slippage_allowance_pct = 0.0;
+    rb.live_spread_pct = 0.0;
+    rb.exchange_min_sl_pct = 0.0;
+    assert!((RiskManager::min_sl_dist_pct(&rb) - 1e-6).abs() < 1e-12);
 }
 
 #[test]
-fn test_validate_structural_sl_approves_high_leverage_btc_scalp() {
-    // 🛡️ [TODO-AUDIT-NEW-32]: Phá bỏ bẫy tê liệt đòn bẩy 100x
-    let entry_price = 60000.0;
-    let suggested_sl = 59940.0; // cách 60 giá = 0.10% giá (10% ROE tại 100x <= 15% ROE cap)
-    let max_roe_cap = 0.15;     // trần 15% ROE
-    let leverage = 100.0;
-    let mmr = 0.0040;           // MMR chuẩn Tier 1 của Binance cho BTC (hoặc 0.0)
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-    let min_initial_sl_pct = 0.0008;
-
-    let res = RiskManager::validate_structural_sl(
-        true,
-        entry_price,
-        suggested_sl,
-        max_roe_cap,
-        leverage,
-        mmr,
-        taker_fee,
-        buffer_ratio,
-        min_initial_sl_pct,
-    );
-
+fn test_validate_structural_sl_approves_100x_btc_and_500x_forex() {
+    // 1. BTC 100x Tier 1 (MMR 0.40%, friction 0.10% -> safe_liq = 0.425%):
+    //    SL cách 0.15% giá (> min_sl 0.10% và < safe_liq 0.425%) PHẢI được duyệt!
+    let btc_rb = base_risk(100.0, 0.0040);
+    let entry_btc = 60_000.0;
+    let sl_btc = entry_btc * (1.0 - 0.0015);
     assert_eq!(
-        res,
-        SlValidationResult::Acceptable,
-        "Lệnh BTC Scalp 100x với SL cách 0.10% PHẢI được chấp thuận thay vì bị LiquidationRiskVeto!"
+        RiskManager::validate_structural_sl(true, entry_btc, sl_btc, &btc_rb),
+        SlValidationResult::Acceptable
     );
 
-    // Kiểm tra trường hợp mmr = 0.0 (chưa nạp, tự động nội suy Tier 1 = 0.0050)
-    let res_auto = RiskManager::validate_structural_sl(
-        true,
-        entry_price,
-        suggested_sl,
-        max_roe_cap,
-        leverage,
-        0.0,
-        taker_fee,
-        buffer_ratio,
-        min_initial_sl_pct,
-    );
+    // 2. Forex 500x (MMR tự nội suy 0.10%, 0 fee, spread 0.01%):
+    //    raw_liq = 0.0020 - 0.0010 - 0.0001 = 0.0009; safe_liq = 0.000765 (0.0765% giá)
+    let mut fx_rb = base_risk(500.0, 0.0);
+    fx_rb.taker_fee_rate = 0.0;
+    fx_rb.slippage_allowance_pct = 0.0;
+    fx_rb.live_spread_pct = 0.0001;
+    fx_rb.min_order_usd = 0.0;
+    let safe_fx = RiskManager::calculate_safe_sl_distance(&fx_rb).expect("Forex 500x phải có safe_liq");
+    assert!((safe_fx - 0.000765).abs() < 1e-9);
+
+    let sl_fx = 1.1000 * (1.0 - 0.0004); // SL cách 0.04% (< 0.15% cứng cũ!) -> Acceptable!
     assert_eq!(
-        res_auto,
-        SlValidationResult::Acceptable,
-        "Lệnh BTC Scalp 100x với mmr = 0.0 (tự nội suy) PHẢI được chấp thuận!"
+        RiskManager::validate_structural_sl(true, 1.1000, sl_fx, &fx_rb),
+        SlValidationResult::Acceptable
     );
+
+    // 3. Forex 2000x (0 fee, spread 0.005% -> raw_liq = 0.0005 - 0.00025 - 0.00005 = 0.0002; safe_liq = 0.00017 > min_sl 0.00005)
+    let mut fx_2000 = fx_rb.clone();
+    fx_2000.leverage = 2000.0;
+    fx_2000.live_spread_pct = 0.00005;
+    let safe_2000 = RiskManager::calculate_safe_sl_distance(&fx_2000).expect("Forex 2000x spread thấp phải hợp lệ");
+    assert!((safe_2000 - 0.00017).abs() < 1e-9);
 }
 
 #[test]
-fn test_liquidation_guard_kamikaze_rejection_at_100x() {
-    let entry_price = 2000.0;
-    let leverage = 100.0;
-    let mmr = 0.010; // 1.0% MMR
-    let taker_fee = 0.0004; // 0.04% fee
-    let buffer_ratio = 0.15; // 15% buffer
-    let min_initial_sl_pct = 0.0015; // 0.15% min SL
-    let max_roe_cap = 0.15; // 15% ROE
+fn test_liquidation_guard_kamikaze_and_altcoin_high_mmr() {
+    let rb_100x_high_mmr = base_risk(100.0, 0.010);
+    assert!(RiskManager::calculate_safe_sl_distance(&rb_100x_high_mmr).is_none());
 
-    // Tại 100x: 1/100 = 1.0%. MMR = 1.0%, 2 * fee = 0.08%
-    // raw_liq = 1.0% - 1.0% - 0.08% = -0.08% <= 0!
-    let safe_cap = RiskManager::calculate_safe_sl_distance(
-        leverage, max_roe_cap, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert!(safe_cap.is_none(), "Tại 100x với MMR 1.0%, khoảng cách thanh lý âm -> Phải trả về None!");
+    let res = RiskManager::validate_structural_sl(true, 2000.0, 1998.0, &rb_100x_high_mmr);
+    assert!(matches!(res, SlValidationResult::LiquidationRiskVeto { safe_liq_dist_pct, .. } if safe_liq_dist_pct == 0.0));
 
-    // Kiểm tra thẩm định SL đề xuất (ví dụ SL cách 0.10% = 10% ROE)
-    let suggested_sl = entry_price * (1.0 - 0.0010);
-    let res = RiskManager::validate_structural_sl(
-        true, entry_price, suggested_sl, max_roe_cap, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    match res {
-        SlValidationResult::LiquidationRiskVeto { suggested_dist_pct, safe_liq_dist_pct, mmr: res_mmr } => {
-            assert!((suggested_dist_pct - 0.0010).abs() < 1e-6);
-            assert_eq!(safe_liq_dist_pct, 0.0);
-            assert!((res_mmr - 0.010).abs() < 1e-6);
-        }
-        _ => panic!("Phải trả về LiquidationRiskVeto cho kịch bản 100x Kamikaze!"),
-    }
-}
-
-#[test]
-fn test_liquidation_guard_safe_execution_at_20x() {
-    let entry_price = 2000.0;
-    let leverage = 20.0;
-    let mmr = 0.010; // 1.0% MMR
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-    let min_initial_sl_pct = 0.0015;
-    let max_roe_cap = 0.15; // 15% ROE = 0.75% giá
-
-    // raw_liq = 5.0% - 1.0% - 0.08% = 3.92%
-    // safe_liq = 3.92% * 0.85 = 3.332%
-    // effective_cap = min(0.75%, 3.332%) = 0.75%
-    let safe_cap = RiskManager::calculate_safe_sl_distance(
-        leverage, max_roe_cap, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    ).expect("20x an toàn phải tính được safe_cap");
-    assert!((safe_cap - 0.0075).abs() < 1e-5, "Trần an toàn tại 20x phải là 0.75% giá (15% ROE)");
-
-    // SL đề xuất 0.50% giá (10% ROE) -> Acceptable
-    let suggested_sl = entry_price * (1.0 - 0.0050);
-    let res = RiskManager::validate_structural_sl(
-        true, entry_price, suggested_sl, max_roe_cap, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res, SlValidationResult::Acceptable, "SL 10% ROE tại 20x phải được chấp thuận!");
-
-    // SL đề xuất 0.90% giá (18% ROE) -> StructuralRiskVeto (Vượt 15% ROE)
-    let suggested_sl_wide = entry_price * (1.0 - 0.0090);
-    let res_wide = RiskManager::validate_structural_sl(
-        true, entry_price, suggested_sl_wide, max_roe_cap, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    match res_wide {
-        SlValidationResult::StructuralRiskVeto { suggested_roe, max_roe } => {
-            assert!((suggested_roe - 0.18).abs() < 1e-4);
-            assert!((max_roe - 0.15).abs() < 1e-4);
-        }
-        _ => panic!("SL 18% ROE phải bị StructuralRiskVeto!"),
-    }
-}
-
-#[test]
-fn test_liquidation_guard_veto_high_mmr_altcoin() {
-    let entry_price = 2000.0;
-    let leverage = 40.0;
-    let mmr = 0.025; // 2.5% MMR (Altcoin rác)
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-    let min_initial_sl_pct = 0.0015;
-    let max_roe_cap = 0.15;
-
-    // raw_liq = 2.5% - 2.5% - 0.08% = -0.08% <= 0!
-    let safe_cap = RiskManager::calculate_safe_sl_distance(
-        leverage, max_roe_cap, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert!(safe_cap.is_none(), "Tại 40x với Altcoin MMR 2.5%, raw_liq <= 0 -> Phải trả về None!");
-
-    let suggested_sl = entry_price * (1.0 - 0.0020);
-    let res = RiskManager::validate_structural_sl(
-        true, entry_price, suggested_sl, max_roe_cap, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    match res {
-        SlValidationResult::LiquidationRiskVeto { .. } => {}
-        _ => panic!("Altcoin MMR 2.5% tại 40x phải bị LiquidationRiskVeto!"),
-    }
+    let rb_40x_alt = base_risk(40.0, 0.025);
+    assert!(RiskManager::calculate_safe_sl_distance(&rb_40x_alt).is_none());
+    assert!(!RiskManager::is_structural_sl_acceptable(true, 2000.0, 1996.0, &rb_40x_alt));
 }
 
 #[test]
 fn test_validate_structural_sl_directional_and_inverted() {
-    // 🛡️ [TODO-AUDIT-NEW-05]: Kiểm tra toàn diện tính định hướng có hướng và bắt lỗi Inverted Stop Loss
+    let rb = base_risk(20.0, 0.01);
     let price = 100.0;
-    let max_roe = 0.15;
-    let leverage = 20.0; // trần SL = 15% / 20 = 0.75% giá = 0.75 giá
-    let mmr = 0.01;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-    let min_initial_sl_pct = 0.0015;
 
-    // 1. Kịch bản LONG:
-    // 1.1. Inverted SL: SL > Price (ví dụ 105.0) -> InvertedPrice
-    let res_long_inv1 = RiskManager::validate_structural_sl(
-        true, price, 105.0, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res_long_inv1, SlValidationResult::InvertedPrice, "Long với SL > Price PHẢI trả về InvertedPrice!");
+    assert_eq!(RiskManager::validate_structural_sl(true, price, 105.0, &rb), SlValidationResult::InvertedPrice);
+    assert_eq!(RiskManager::validate_structural_sl(true, price, 100.0, &rb), SlValidationResult::InvertedPrice);
+    assert_eq!(RiskManager::validate_structural_sl(true, price, 99.0, &rb), SlValidationResult::Acceptable);
 
-    // 1.2. Inverted SL: SL == Price (100.0) -> InvertedPrice
-    let res_long_inv2 = RiskManager::validate_structural_sl(
-        true, price, 100.0, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res_long_inv2, SlValidationResult::InvertedPrice, "Long với SL == Price PHẢI trả về InvertedPrice!");
+    assert_eq!(RiskManager::validate_structural_sl(false, price, 95.0, &rb), SlValidationResult::InvertedPrice);
+    assert_eq!(RiskManager::validate_structural_sl(false, price, 100.0, &rb), SlValidationResult::InvertedPrice);
+    assert_eq!(RiskManager::validate_structural_sl(false, price, 101.0, &rb), SlValidationResult::Acceptable);
 
-    // 1.3. SL hợp lệ trong khoảng an toàn: SL = 99.50 (cách 0.5% = 10% ROE <= 15% ROE) -> Acceptable
-    let res_long_ok = RiskManager::validate_structural_sl(
-        true, price, 99.50, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res_long_ok, SlValidationResult::Acceptable, "Long với SL an toàn 99.50 PHẢI được chấp thuận!");
-
-    // 2. Kịch bản SHORT:
-    // 2.1. Inverted SL: SL < Price (ví dụ 95.0) -> InvertedPrice
-    let res_short_inv1 = RiskManager::validate_structural_sl(
-        false, price, 95.0, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res_short_inv1, SlValidationResult::InvertedPrice, "Short với SL < Price PHẢI trả về InvertedPrice!");
-
-    // 2.2. Inverted SL: SL == Price (100.0) -> InvertedPrice
-    let res_short_inv2 = RiskManager::validate_structural_sl(
-        false, price, 100.0, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res_short_inv2, SlValidationResult::InvertedPrice, "Short với SL == Price PHẢI trả về InvertedPrice!");
-
-    // 2.3. SL hợp lệ trong khoảng an toàn: SL = 100.50 (cách 0.5% = 10% ROE <= 15% ROE) -> Acceptable
-    let res_short_ok = RiskManager::validate_structural_sl(
-        false, price, 100.50, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct,
-    );
-    assert_eq!(res_short_ok, SlValidationResult::Acceptable, "Short với SL an toàn 100.50 PHẢI được chấp thuận!");
+    assert_eq!(RiskManager::validate_structural_sl(true, 0.0, 99.0, &rb), SlValidationResult::InvalidPrice);
+    assert_eq!(RiskManager::validate_structural_sl(true, price, f64::NAN, &rb), SlValidationResult::InvalidPrice);
 }
 
 #[test]
-fn test_sanitize_structural_sl_exhaustive() {
+fn test_sanitize_structural_sl_exhaustive_including_micro_token() {
     let entry_price = 100.0;
-    let min_dist = 0.002; // 0.20% giá = 0.20 giá
-    let fallback_buffer = 0.50; // 0.50 giá (theo ATR)
+    let min_dist = 0.002;
+    let fallback_buffer = 0.50;
 
-    // 1. Kịch bản LONG:
-    // 1.1. raw_sl hợp lệ và xa hơn min_dist: raw_sl = 99.0 < 99.80 -> Giữ nguyên 99.0
     assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 99.0, min_dist, fallback_buffer), 99.0);
-
-    // 1.2. raw_sl quá sát entry_price: raw_sl = 99.95 > 99.80 -> Nắn về max_allowed = 99.80
     assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 99.95, min_dist, fallback_buffer), 99.80);
-
-    // 1.3. raw_sl bằng đúng entry_price (Doji): raw_sl = 100.0 -> Fallback về entry - fallback_buffer = 99.50
     assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 100.0, min_dist, fallback_buffer), 99.50);
-
-    // 1.4. raw_sl ngược chiều (Inverted): raw_sl = 105.0 -> Fallback về 99.50
     assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 105.0, min_dist, fallback_buffer), 99.50);
-
-    // 1.5. raw_sl bị NaN hoặc âm: -> Fallback về 99.50
     assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, f64::NAN, min_dist, fallback_buffer), 99.50);
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, -10.0, min_dist, fallback_buffer), 99.50);
 
-    // 2. Kịch bản SHORT:
-    // 2.1. raw_sl hợp lệ và xa hơn min_dist: raw_sl = 101.0 > 100.20 -> Giữ nguyên 101.0
     assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 101.0, min_dist, fallback_buffer), 101.0);
-
-    // 2.2. raw_sl quá sát entry_price: raw_sl = 100.05 < 100.20 -> Nắn về min_allowed = 100.20
     assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 100.05, min_dist, fallback_buffer), 100.20);
-
-    // 2.3. raw_sl bằng đúng entry_price (Doji): raw_sl = 100.0 -> Fallback về entry + fallback_buffer = 100.50
     assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 100.0, min_dist, fallback_buffer), 100.50);
-
-    // 2.4. raw_sl ngược chiều (Inverted): raw_sl = 95.0 -> Fallback về 100.50
     assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 95.0, min_dist, fallback_buffer), 100.50);
 
-    // 2.5. raw_sl bị NaN hoặc âm: -> Fallback về 100.50
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, f64::NAN, min_dist, fallback_buffer), 100.50);
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, -10.0, min_dist, fallback_buffer), 100.50);
-
-    // 3. Fallback buffer bất thường (bằng 0 hoặc âm): Tự động nắn theo min_dist
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 105.0, min_dist, 0.0), 99.80);
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 95.0, min_dist, -1.0), 100.20);
+    // Token mệnh giá siêu nhỏ ($0.000010): không panic min > max hay bị ép sai sàn
+    let micro_price = 0.000010;
+    let micro_sl = RiskManager::sanitize_structural_sl(true, micro_price, 0.0000095, 0.001, 0.0000005);
+    assert!((micro_sl - 0.0000095).abs() < 1e-12);
 }
 
 #[test]
-fn test_clamp_sl_price_with_liquidation_guard() {
+fn test_clamp_sl_price_returns_none_on_kamikaze_and_bounds_safe() {
+    // 1. 20x Crypto: safe_liq = (0.05 - 0.01 - 0.001) * 0.85 = 0.03315
+    let rb = base_risk(20.0, 0.01);
     let price = 2000.0;
-    let raw_sl = 1950.0; // Khoảng cách 50 giá = 2.5% giá
-    let is_long = true;
-    let max_sl_roe_cap = 0.15;
-    let min_initial_sl_pct = 0.0015;
-    let leverage = 20.0;
-    let mmr = 0.010;
-    let taker_fee_rate = 0.0004;
-    let buffer_ratio = 0.15;
+    let clamped = RiskManager::clamp_sl_price(price, 1800.0, true, &rb).expect("20x hợp lệ");
+    let expected = price * (1.0 - 0.03315);
+    assert!((clamped - expected).abs() < 1e-6);
 
-    // Tại 20x: trần tối đa là 0.75% giá (15 giá -> SL xa nhất là 1985.0)
-    let clamped = RiskManager::clamp_sl_price(
-        price, raw_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee_rate, buffer_ratio,
-    );
-    assert!((clamped - 1985.0).abs() < 1e-4, "SL 1950.0 bị kẹp về trần an toàn 1985.0!");
+    // Quá sát entry (< min_sl 0.10%) bị đẩy ra min_sl
+    let clamped_min = RiskManager::clamp_sl_price(price, 1999.5, true, &rb).expect("20x hợp lệ");
+    assert!((clamped_min - price * (1.0 - 0.0010)).abs() < 1e-6);
+
+    // 2. Spot 1x: SL cách 10% giữ nguyên, SL > 99% bị kẹp về 99%
+    let spot = base_risk(1.0, 0.0);
+    assert_eq!(RiskManager::clamp_sl_price(100.0, 90.0, true, &spot), Some(90.0));
+    assert!((RiskManager::clamp_sl_price(100.0, 0.5, true, &spot).unwrap() - 1.0).abs() < 1e-9);
+
+    // 3. Kamikaze 100x MMR 1.0% -> PHẢI trả về None (không tự bịa SL!)
+    let kamikaze = base_risk(100.0, 0.01);
+    assert_eq!(RiskManager::clamp_sl_price(2000.0, 1998.0, true, &kamikaze), None);
 }
 
 #[test]
-#[allow(deprecated)]
-fn test_calculate_size_futures_min_notional_rejection() {
-    // Tài khoản bình thường $60: Margin $12, Notional $240 >= $21 -> Thành công
-    let size_normal = RiskManager::calculate_size(60.0, 0.20, 21.0, 20.0, 0.25);
-    assert!((size_normal - 0.20).abs() < 1e-6);
-
-    // Tài khoản bị đói vốn cực độ $3.00:
-    // Margin 20% = $0.60 -> Notional = $12 < $21.
-    // Nâng lên $21 -> Margin = $1.05. Nhưng cap 25% = $0.75 -> Notional thực tế = $15 < $21.
-    // Phải từ chối mở lệnh (trả về 0.0) thay vì gửi lệnh lỗi lên Binance!
-    let size_starved = RiskManager::calculate_size(3.0, 0.20, 21.0, 20.0, 0.25);
-    assert_eq!(size_starved, 0.0, "Tài khoản không đủ ký quỹ để đạt $21 Notional phải trả về 0.0!");
-}
-
-#[test]
-fn test_clamp_sl_price_spot_1x() {
-    let price = 100.0;
-    let is_long = true;
-    let max_sl_roe_cap = 0.15; // 15% ROE / 1x = 15% giá -> SL xa nhất là 85.0
-    let min_initial_sl_pct = 0.005; // 0.5% giá -> SL gần nhất là 99.5
-    let leverage = 1.0;
-    let mmr = 0.010;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-
-    let too_far_sl = 50.0;
-    let clamped = RiskManager::clamp_sl_price(
-        price, too_far_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    assert_eq!(clamped, 85.0, "Với đòn bẩy Spot 1x, ROE Cap 15% tương đương 15% khoảng cách giá");
-
-    let normal_sl = 90.0; // cách 10% giá
-    let clamped_normal = RiskManager::clamp_sl_price(
-        price, normal_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    assert_eq!(clamped_normal, 90.0, "SL hợp lệ phải được giữ nguyên");
-}
-
-#[test]
-fn test_clamp_sl_price_short_20x() {
-    let price = 2000.0;
-    let is_long = false;
-    let max_sl_roe_cap = 0.15; // 15% ROE / 20x = 0.75% giá = 15.0 giá -> SL xa nhất Short là 2015.0
-    let min_initial_sl_pct = 0.002; // 0.2% giá = 4.0 giá -> SL gần nhất Short là 2004.0
-    let leverage = 20.0;
-    let mmr = 0.010;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-
-    let too_far_short_sl = 2100.0; // cách 100 giá
-    let clamped = RiskManager::clamp_sl_price(
-        price, too_far_short_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    assert!((clamped - 2015.0).abs() < 1e-6, "Short SL quá xa phải bị kẹp bởi trần 15% ROE trên 20x (2015.0)");
-
-    let too_close_short_sl = 2001.0; // cách 1 giá < 4 giá sàn
-    let clamped_close = RiskManager::clamp_sl_price(
-        price, too_close_short_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    assert_eq!(clamped_close, 2004.0, "Short SL quá gần phải bị đẩy ra sàn an toàn 2004.0");
-}
-
-#[test]
-fn test_clamp_sl_price_extreme_100x() {
-    let price = 50000.0; // BTC
-    let is_long = true;
-    let small_roe_cap = 0.04; // 4% ROE / 100x = 0.04% giá (20 giá)
-    let min_initial_sl_pct = 0.0015; // 0.15% giá sàn (75 giá)
-    let leverage = 100.0;
-    let mmr = 0.004; // BTC MMR 0.4%
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-
-    let too_far_sl = 40000.0;
-    let clamped = RiskManager::clamp_sl_price(
-        price, too_far_sl, is_long, small_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    let expected_sl = price * (1.0 - 0.0004); // 50000 * 0.9996 = 49980.0
-    assert_eq!(clamped, expected_sl, "Đòn bẩy 100x cực đoan: Trần ROE 4% phải được bảo toàn tuyệt đối không bị đè bẹp");
-}
-
-#[test]
-fn test_clamp_sl_price_floor_guard_never_exceeds_roe_cap() {
-    let price = 2447.37;
-    let is_long = true;
-    let range_roe_cap = 0.15; // 15% ROE trần cho Range
-    let min_initial_sl_pct = 0.0355; // GA Optimizer chọn sàn spread 3.55% giá
-    let leverage = 20.0;
-    let mmr = 0.010;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-
-    let raw_sl = 2360.49; // SL cách tới 3.55% giá (71% ROE)
-    let clamped = RiskManager::clamp_sl_price(
-        price, raw_sl, is_long, range_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    
-    let expected_sl = price * (1.0 - 0.0075);
-    assert!((clamped - expected_sl).abs() < 1e-4, "SL bắt buộc phải bị chặn tại trần 15% ROE, không được dạt ra xa");
-    
-    let roe_loss = ((price - clamped) / price) * leverage;
-    assert!((roe_loss - 0.15).abs() < 1e-4, "Mức lỗ tối đa ROE phải đúng bằng 15%");
-}
-
-#[test]
-fn test_clamp_sl_price_hard_max_roe_guard() {
-    let price = 2000.0;
-    let is_long = true;
-    let crazy_roe_cap = 0.90; // Cố tình truyền vào 90% ROE (vượt trần GLOBAL_HARD_MAX_ROE = 70%)
-    let min_initial_sl_pct = 0.002;
-    let leverage = 20.0;
-    let mmr = 0.010;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-
-    let too_far_sl = 1800.0; // Khoảng cách 10% giá = 200% ROE
-    let clamped = RiskManager::clamp_sl_price(
-        price, too_far_sl, is_long, crazy_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    
-    // raw_liq_dist = 1/20 - 0.010 - 2*0.0004 = 0.0392
-    // safe_liq_dist = 0.0392 * 0.85 = 0.03332 (3.332% giá = 66.64% ROE < 70% ROE)
-    // SL xa nhất an toàn thanh lý = 2000 * (1 - 0.03332) = 1933.36
-    let expected_sl = price * (1.0 - 0.03332);
-    assert!((clamped - expected_sl).abs() < 1e-4, "Dù truyền vào 90% ROE, SL vẫn bị chặn cứng tại safe_liq_dist (1933.36) để né thanh lý!");
-}
-
-#[test]
-fn test_is_structural_sl_acceptable_math() {
-    let price = 2000.0;
-    let leverage = 20.0;
-    let max_roe = 0.15;
-    let mmr = 0.010;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-    let min_initial_sl_pct = 0.0015;
-
-    // 1. SL cách 10.0 giá = 0.5% giá = 10% ROE <= 15% ROE -> Chấp nhận
-    let safe_sl = 1990.0;
-    assert!(RiskManager::is_structural_sl_acceptable(
-        true, price, safe_sl, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct
-    ));
-
-    // 2. SL cách đúng 15.0 giá = 0.75% giá = 15% ROE -> Chấp nhận
-    let exact_sl = 1985.0;
-    assert!(RiskManager::is_structural_sl_acceptable(
-        true, price, exact_sl, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct
-    ));
-
-    // 3. SL cách 20.0 giá = 1.0% giá = 20% ROE > 15% ROE -> Từ chối (VETO)
-    let deep_sl = 1980.0;
-    assert!(!RiskManager::is_structural_sl_acceptable(
-        true, price, deep_sl, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct
-    ));
-
-    // 4. Edge cases NaN / 0
-    assert!(!RiskManager::is_structural_sl_acceptable(
-        true, 0.0, safe_sl, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct
-    ));
-    assert!(!RiskManager::is_structural_sl_acceptable(
-        true, price, f64::NAN, max_roe, leverage, mmr, taker_fee, buffer_ratio, min_initial_sl_pct
-    ));
-}
-
-#[test]
-fn test_fallback_hierarchy_untagged_trade_roe_cap() {
-    let mut config = HeliosConfigV3::default();
-    config.risk_management.stop_management.default_sl_roe_cap = 0.10; // 10% ROE
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.14; // 14% ROE
-
-    let tagged_roe = match Some("TREND_PB") {
-        Some("TREND_PB") => config.tactical_sniper.pullback.max_initial_sl_pct,
-        _ => config.risk_management.stop_management.default_sl_roe_cap,
-    };
-    assert_eq!(tagged_roe, 0.14, "Lệnh có tag TREND_PB phải nhận đúng ROE Cap của scanner đó");
-
-    let untagged_trade_tag: Option<&str> = None;
-    let fallback_roe = match untagged_trade_tag {
-        Some("TREND_PB") => config.tactical_sniper.pullback.max_initial_sl_pct,
-        _ => config.risk_management.stop_management.default_sl_roe_cap,
-    };
-    assert_eq!(fallback_roe, 0.10, "Lệnh không có tag phải tự động fallback về default_sl_roe_cap");
-}
-
-
-#[test]
-fn test_clamp_sl_price_and_initial_sl_bounds() {
-    let price = 2500.0;
-    let is_long = true;
-    let max_sl_roe_cap = 0.15; // 15% ROE
-    let min_initial_sl_pct = 0.002; // 0.2% giá
-    let leverage = 20.0;
-    let mmr = 0.010;
-    let taker_fee = 0.0004;
-    let buffer_ratio = 0.15;
-
-    // 1. SL quá xa (Trần khoảng cách giá = 15% ROE / 20x = 0.75% giá = 18.75 giá)
-    let too_far_sl = 2300.0; // cách 200 giá = 8%
-    let clamped = RiskManager::clamp_sl_price(
-        price, too_far_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    let expected_min_sl = price * (1.0 - 0.0075); // 2481.25
-    assert_eq!(clamped, expected_min_sl, "SL quá xa phải bị kẹp bởi trần ROE Cap 15% trên 20x (0.75% giá)");
-
-    // 2. SL quá gần (< 0.2% min_pct = 5 giá)
-    let too_close_sl = 2499.0; // cách 1 giá = 0.04%
-    let clamped_close = RiskManager::clamp_sl_price(
-        price, too_close_sl, is_long, max_sl_roe_cap, min_initial_sl_pct, leverage, mmr, taker_fee, buffer_ratio
-    );
-    let expected_max_sl = price * (1.0 - min_initial_sl_pct); // 2495.0
-    assert_eq!(clamped_close, expected_max_sl, "SL quá gần phải bị kẹp bởi sàn min_pct");
-
-    // 3. Universal Floor Guard khi đòn bẩy cao (50x, ROE Cap 4% -> 0.08% giá = 2 giá)
-    // Trần ROE 4% (0.08% giá) luôn được bảo toàn tuyệt đối, Sàn co lại còn 50% trần (0.04% giá = 1 giá)
-    let nuke_leverage = 50.0;
-    let small_roe_cap = 0.04; // 4% ROE / 50x = 0.08% giá (2.0 giá)
-    let clamped_nuke = RiskManager::clamp_sl_price(
-        price, too_far_sl, is_long, small_roe_cap, min_initial_sl_pct, nuke_leverage, mmr, taker_fee, buffer_ratio
-    );
-    let expected_nuke_sl = price * (1.0 - 0.0008); // 2500 - 2 = 2498.0
-    assert_eq!(clamped_nuke, expected_nuke_sl, "Universal Floor Guard bảo vệ trần ROE 4% (2498.0) tuyệt đối không bị đè bẹp thành 2495.0");
-}
-
-#[test]
-fn test_underwater_position_preserves_initial_structural_sl() {
-    // 🛡️ TODO-RSK-02: Khi vị thế đang âm (current_pnl <= 0.0), SL tuyệt đối không bị siết lũy thừa 0.8^n.
-    // Initial Structural SL do Scanner thiết lập (ví dụ 2480.0 cho Long entry 2500.0) phải được bảo toàn 100%.
-    let entry_price: f64 = 2500.0;
-    let initial_structural_sl: f64 = 2480.0; // Khoảng cách 20 giá = 0.8% giá = 16% ROE (đã clamp tại trần an toàn)
-    let current_close: f64 = 2490.0; // Vị thế đang âm: (2490 - 2500) = -10 giá
-    let current_pnl: f64 = current_close - entry_price;
-
-    assert!(current_pnl <= 0.0, "Vị thế đang âm (underwater)");
-
-    // Mô phỏng logic dòng 642-660 trong risk.rs:
-    // Khi current_pnl <= 0.0, khối if current_pnl > 0.0 không chạy.
-    // sl_to_send không được thay đổi, bảo toàn nguyên vẹn trade.sl_price.
-    let trade_sl_price = Some(initial_structural_sl);
-    let sl_to_send = if current_pnl > 0.0 {
-        // Trailing stop từ đỉnh khi có lãi danh nghĩa
-        Some(2495.0)
-    } else {
-        // Bảo toàn Initial Structural SL
-        trade_sl_price
-    };
-
-    assert_eq!(sl_to_send, Some(initial_structural_sl), "SL phải được bảo toàn nguyên vẹn 2480.0, không bị bóp nghẹt lên!");
-}
-
-#[test]
-#[allow(deprecated)]
-fn test_calculate_size_nan_resilience_and_cap() {
-    // 1. Trường hợp bình thường: vốn $100, risk 20%, đòn bẩy 20x -> order $400 >= $21 -> size = 20%
-    let size = RiskManager::calculate_size(100.0, 0.20, 21.0, 20.0, 0.25);
-    assert!((size - 0.20).abs() < 1e-9);
-
-    // 2. Trường hợp min order size $21.0 khi vốn nhỏ ($60, risk 10% -> margin $6 -> order $120 >= $21)
-    let size_small = RiskManager::calculate_size(60.0, 0.10, 21.0, 20.0, 0.25);
-    assert_eq!(size_small, 0.10);
-
-    // 3. Trường hợp order size < $21.0 được nâng lên sàn $21.0 (vốn $10, risk 5%, margin $0.5 -> order $10 < $21)
-    // order_size nâng lên $21 -> margin = 21/20 = 1.05 -> fraction = 1.05/10 = 0.105 <= cap 0.25
-    let size_min_bump = RiskManager::calculate_size(10.0, 0.05, 21.0, 20.0, 0.25);
-    assert!((size_min_bump - 0.105).abs() < 1e-9);
-
-    // 4. Kiểm chứng Epsilon Float Precision: nominal_value tiệm cận $21.0 từ phía dưới do sai số nhị phân không bị từ chối oan
-    let size_epsilon = RiskManager::calculate_size(60.0, 0.0175, 21.0, 20.0, 0.25);
-    assert!(size_epsilon > 0.0, "Không được từ chối oan lệnh hợp lệ do sai số làm tròn float");
-
-    // 5. 🛡️ BỘ CHỐT CHẶN IEEE 754 TOÀN DIỆN (TODO-MATH-03):
-    // Bắt buộc trả về 0.0 tuyệt đối khi bất kỳ tham số nào là NaN hoặc Inf, triệt tiêu bẫy cấp vốn ma 25%!
-    assert_eq!(RiskManager::calculate_size(f64::NAN, 0.20, 21.0, 20.0, 0.25), 0.0, "equity = NaN phải trả về 0.0");
-    assert_eq!(RiskManager::calculate_size(100.0, f64::NAN, 21.0, 20.0, 0.25), 0.0, "risk_pct = NaN phải trả về 0.0");
-    assert_eq!(RiskManager::calculate_size(100.0, 0.20, f64::NAN, 20.0, 0.25), 0.0, "min_order_usd = NaN phải trả về 0.0");
-    assert_eq!(RiskManager::calculate_size(100.0, 0.20, 21.0, f64::NAN, 0.25), 0.0, "leverage = NaN phải trả về 0.0");
-    
-    // Khi max_cap_fraction = NaN, fallback về trần an toàn 0.25 chứ không crash
-    let size_nan_cap = RiskManager::calculate_size(100.0, 0.30, 21.0, 20.0, f64::NAN);
-    assert_eq!(size_nan_cap, 0.25, "max_cap_fraction = NaN phải fallback về trần an toàn 0.25");
-
-    // Chốt chặn Infinity
-    assert_eq!(RiskManager::calculate_size(f64::INFINITY, 0.20, 21.0, 20.0, 0.25), 0.0, "+Inf equity phải trả về 0.0");
-    assert_eq!(RiskManager::calculate_size(f64::NEG_INFINITY, 0.20, 21.0, 20.0, 0.25), 0.0, "-Inf equity phải trả về 0.0");
-    assert_eq!(RiskManager::calculate_size(100.0, f64::INFINITY, 21.0, 20.0, 0.25), 0.0, "+Inf risk_pct phải trả về 0.0");
-    assert_eq!(RiskManager::calculate_size(100.0, 0.20, 21.0, f64::INFINITY, 0.25), 0.0, "+Inf leverage phải trả về 0.0");
-
-    // Chốt chặn Âm vốn & Zero
-    assert_eq!(RiskManager::calculate_size(0.0, 0.20, 21.0, 20.0, 0.25), 0.0);
-    assert_eq!(RiskManager::calculate_size(-50.0, 0.20, 21.0, 20.0, 0.25), 0.0);
-    assert_eq!(RiskManager::calculate_size(100.0, 0.0, 21.0, 20.0, 0.25), 0.0);
-    assert_eq!(RiskManager::calculate_size(100.0, -0.05, 21.0, 20.0, 0.25), 0.0);
-    assert_eq!(RiskManager::calculate_size(100.0, 0.20, 21.0, 0.0, 0.25), 0.0);
-    assert_eq!(RiskManager::calculate_size(100.0, 0.20, 21.0, -20.0, 0.25), 0.0);
-    assert_eq!(RiskManager::calculate_size(100.0, 0.20, 0.0, 20.0, 0.25), 0.0);
-}
-
-#[test]
-fn test_dynamic_risk_parity_sizing() {
+fn test_dynamic_risk_parity_after_friction_and_caps() {
     let equity = 1000.0;
-    let risk_pct = 0.02; // Mất $20 rủi ro
     let price = 100.0;
-    let lev = 20.0;
-    let min_order = 21.0;
-    let max_cap = 0.25;
+    let mut rb = base_risk(20.0, 0.01);
+    rb.risk_per_trade_pct = 0.02; // Rủi ro ròng mục tiêu $20 (sau phí)
+    rb.max_margin_pct = 0.25;     // Tối đa 25% ký quỹ = $250 margin = $5000 notional
+    rb.min_order_usd = 21.0;
 
-    // Kịch bản A: SL hẹp 1% (SL = $99) -> size_fraction = 0.02 / (0.01 * 20) = 0.10
-    // Ký quỹ = 10% * 1000 = $100 -> Vị thế = $2000 -> Lỗ 1% = $20
-    let size_a = RiskManager::calculate_dynamic_size(equity, risk_pct, price, 99.0, lev, min_order, max_cap);
-    assert!((size_a - 0.10).abs() < 1e-4, "Size A phải là 0.10, nhận được: {}", size_a);
+    // Kịch bản A: SL cách 0.90%, friction = 0.10% -> total_risk_dist = 1.00%
+    // target_notional = $20 / 0.01 = $2000 -> margin = $100 -> size_fraction = 0.10
+    let size_a = RiskManager::calculate_dynamic_size(equity, price, 99.10, &rb);
+    assert!((size_a - 0.10).abs() < 1e-9, "Size A phải là 0.10, nhận {}", size_a);
+    let actual_loss_a = (equity * size_a * rb.leverage) * (0.009 + 0.001);
+    assert!((actual_loss_a - 20.0).abs() < 1e-9);
 
-    // Kịch bản B: SL rộng 5% (SL = $95) -> size_fraction = 0.02 / (0.05 * 20) = 0.02
-    // Ký quỹ = 2% * 1000 = $20 -> Vị thế = $400 -> Lỗ 5% = $20
-    let size_b = RiskManager::calculate_dynamic_size(equity, risk_pct, price, 95.0, lev, min_order, max_cap);
-    assert!((size_b - 0.02).abs() < 1e-4, "Size B phải là 0.02, nhận được: {}", size_b);
+    // Kịch bản B: live_spread tăng mạnh làm friction tăng -> size tự co lại để giữ $20 rủi ro ròng
+    rb.live_spread_pct = 0.0012; // friction = 2*0.0004 + 0.0012 = 0.0020; total = 0.0110
+    let size_b = RiskManager::calculate_dynamic_size(equity, price, 99.10, &rb);
+    assert!(size_b < size_a);
+    let actual_loss_b = (equity * size_b * rb.leverage) * (0.009 + 0.002);
+    assert!((actual_loss_b - 20.0).abs() < 1e-9);
 
-    // Kịch bản C: SL cực hẹp 0.01% -> sl_dist_pct bị ép sàn 0.001 (0.1%)
-    // size_fraction = 0.02 / (0.001 * 20) = 1.0 -> Kẹp trần max_cap 0.25
-    let size_c = RiskManager::calculate_dynamic_size(equity, risk_pct, price, 99.99, lev, min_order, max_cap);
-    assert_eq!(size_c, 0.25, "Size C phải bị kẹp trần an toàn ở 0.25");
+    // Kịch bản C: Spot 1x với max_margin_pct = 1.0 PHẢI bị khóa cứng <= 0.99 (tránh bug ferro_trade unit vs fraction)
+    let mut spot_rb = base_risk(1.0, 0.0);
+    spot_rb.max_margin_pct = 1.0;
+    spot_rb.risk_per_trade_pct = 0.50;
+    spot_rb.min_order_usd = 0.0;
+    let spot_size = RiskManager::calculate_dynamic_size(1000.0, 100.0, 99.0, &spot_rb);
+    assert!(spot_size <= 0.99 + 1e-12 && spot_size > 0.98, "Spot size phải <= 0.99, thực tế {}", spot_size);
 
-    // Kịch bản D: SL cực xa 50% -> size_fraction = 0.02 / (0.50 * 20) = 0.002
-    // Vị thế = 1000 * 0.002 * 20 = $40 >= $21 -> Hợp lệ
-    let size_d = RiskManager::calculate_dynamic_size(equity, risk_pct, price, 50.0, lev, min_order, max_cap);
-    assert!((size_d - 0.002).abs() < 1e-5);
+    // Kịch bản D: Forex 500x với min_order_usd = 0.0 và SL 0.04% (không bị .max(0.001) bóp méo!)
+    let mut fx_rb = base_risk(500.0, 0.0);
+    fx_rb.taker_fee_rate = 0.0;
+    fx_rb.slippage_allowance_pct = 0.0;
+    fx_rb.live_spread_pct = 0.0001; // 0.01%
+    fx_rb.min_order_usd = 0.0;
+    fx_rb.max_margin_pct = 0.50;
+    fx_rb.risk_per_trade_pct = 0.01; // $10 trên $1000; total = 0.04% + 0.01% = 0.05% -> notional = $20,000 -> lev eff 20x -> margin $40 (0.04)
+    let fx_size = RiskManager::calculate_dynamic_size(1000.0, 1.0, 0.9996, &fx_rb);
+    assert!((fx_size - 0.04).abs() < 1e-6, "Forex size phải là 0.04, nhận {}", fx_size);
 
-    // Kịch bản E: Tài khoản nhỏ không đủ $21 min notional
-    // Equity = $10, size = 0.02 / (0.05 * 20) = 0.02 -> Vị thế = 10 * 0.02 * 20 = $4 < $21 -> 0.0
-    let size_e = RiskManager::calculate_dynamic_size(10.0, risk_pct, price, 95.0, lev, min_order, max_cap);
-    assert_eq!(size_e, 0.0, "Tài khoản không đủ min notional phải trả về 0.0");
+    // Kịch bản E: Trần max_effective_leverage & max_notional_usd & defense_scale
+    let mut capped = base_risk(20.0, 0.01);
+    capped.risk_per_trade_pct = 0.05;
+    capped.max_margin_pct = 0.50;
+    capped.max_effective_leverage = 2.0; // Max notional $2000 trên $1000 -> size 0.10
+    assert!((RiskManager::calculate_dynamic_size(1000.0, 100.0, 99.5, &capped) - 0.10).abs() < 1e-9);
+    capped.max_notional_usd = 1000.0; // Giới hạn tiếp về $1000 -> size 0.05
+    assert!((RiskManager::calculate_dynamic_size(1000.0, 100.0, 99.5, &capped) - 0.05).abs() < 1e-9);
 
-    // Kịch bản F: NaN resilience
-    assert_eq!(RiskManager::calculate_dynamic_size(f64::NAN, risk_pct, price, 95.0, lev, min_order, max_cap), 0.0);
-    assert_eq!(RiskManager::calculate_dynamic_size(equity, f64::NAN, price, 95.0, lev, min_order, max_cap), 0.0);
-    assert_eq!(RiskManager::calculate_dynamic_size(equity, risk_pct, f64::NAN, 95.0, lev, min_order, max_cap), 0.0);
-    assert_eq!(RiskManager::calculate_dynamic_size(equity, risk_pct, price, f64::NAN, lev, min_order, max_cap), 0.0);
-    assert_eq!(RiskManager::calculate_dynamic_size(equity, risk_pct, price, 95.0, f64::NAN, min_order, max_cap), 0.0);
+    // Kịch bản F: Capital Starvation & IEEE 754 NaN/Inf resilience
+    let normal_rb = base_risk(20.0, 0.01);
+    assert_eq!(RiskManager::calculate_dynamic_size(10.0, price, 95.0, &normal_rb), 0.0);
+    assert_eq!(RiskManager::calculate_dynamic_size(f64::NAN, price, 99.0, &normal_rb), 0.0);
+    assert_eq!(RiskManager::calculate_dynamic_size(equity, f64::NAN, 99.0, &normal_rb), 0.0);
+    assert_eq!(RiskManager::calculate_dynamic_size(equity, price, f64::NAN, &normal_rb), 0.0);
+    assert_eq!(RiskManager::calculate_dynamic_size(f64::INFINITY, price, 99.0, &normal_rb), 0.0);
 }
 
 #[test]
-fn test_dynamic_deleverage_preserves_structural_sl_and_risk_budget() {
-    let equity = 100.0;
-    let price = 100.0;
-    let leverage = 20.0;
-    let min_order_usd = 21.0;
-    let max_cap_fraction = 0.25;
-    let percent_per_trade = 0.20;
-    let playbook_max_sl_roe = 0.08; // 8% ROE
-    let min_initial_sl_pct = 0.005; // 0.5% min SL
+fn test_prepare_entry_order_and_telemetry_card_precision() {
+    let len = 5;
+    let micro_price = 0.000010;
+    let raw_cache = RawDataCache {
+        datetime: Arc::new(vec![1_700_000_000_000_000_000i64; len]),
+        open: Arc::new(vec![micro_price; len]),
+        high: Arc::new(vec![0.0000105; len]),
+        low: Arc::new(vec![0.0000095; len]),
+        close: Arc::new(vec![micro_price; len]),
+        volume: Arc::new(vec![1_000_000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i: len - 1,
+        equity: 100.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
 
-    // Scanner đề xuất raw_sl rộng 1.20% (dưới đáy cấu trúc nến: 100 - 1.20 = 98.80)
-    let raw_sl = 98.80;
+    let mut config = HeliosConfigV3::default();
+    config.risk_management.risk_base = base_risk(20.0, 0.01);
 
-    // 1. Kẹp SL với GLOBAL_HARD_MAX_ROE
-    let initial_sl = RiskManager::clamp_sl_price(
-        price,
-        raw_sl,
-        true,
-        helios::risk::GLOBAL_HARD_MAX_ROE,
-        min_initial_sl_pct,
-        leverage,
-        0.01,
-        0.0004,
-        0.15,
+    let mut sensors = HeliosSensors::default();
+    sensors.atr_sl = Arc::new(vec![0.0000002; len]);
+    sensors.natr = Arc::new(vec![0.5; len]);
+    sensors.z_score = Arc::new(vec![1.0; len]);
+    sensors.vol_z_score = Arc::new(vec![1.5; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = Arc::new(vec![0.2; len]);
+    matrix.squeeze_intensity = Arc::new(vec![0.3; len]);
+    matrix.trend_strength = Arc::new(vec![0.7; len]);
+    matrix.bb_middle_slope_adj = Arc::new(vec![0.1; len]);
+
+    // 1. Trường hợp chuẩn trên token $0.000010: SL cách 2% (< safe_liq 3.315%) -> duyệt sạch, không clamp
+    let decision_ok = ArbiterDecision {
+        is_approved: true,
+        final_signal: Some(SignalType::Long),
+        winning_scanner: Some(ScannerId::TrendPullback),
+        final_confidence: 0.85,
+        final_sl: Some(0.0000098),
+        final_tp: None,
+        auction_ledger: vec![AuctionCandidate {
+            scanner_id: ScannerId::TrendPullback,
+            signal_type: Some(SignalType::Long),
+            raw_score: 0.85,
+            confidence: 0.85,
+            status: AuctionStatus::Won,
+            reason: "Won".to_string(),
+        }],
+        ..ArbiterDecision::default()
+    };
+
+    let plan = RiskManager::prepare_entry_order(&config, &decision_ok, &tick, &sensors, false)
+        .expect("Lệnh hợp lệ trên token $0.000010 phải được duyệt!");
+    assert!(!plan.was_sl_clamped_to_liq);
+    assert!((plan.initial_sl - 0.0000098).abs() < 1e-12);
+
+    // Kiểm tra DecisionCard hiển thị đúng notional USD (= equity * size * lev)
+    let card = DecisionCardFormatter::format_approved_card(
+        &tick, &sensors, &matrix, plan.signal, &decision_ok,
+        plan.entry_price, plan.initial_sl, plan.size_fraction, plan.leverage, None,
+    );
+    let expected_notional = tick.equity * plan.size_fraction * plan.leverage;
+    assert!(
+        card.contains(&format!("(${:.2})", expected_notional)),
+        "Thẻ telemetry phải hiển thị đúng Notional USD (${:.2}) thay vì size * price!\n{}",
+        expected_notional, card
     );
 
-    // KỲ VỌNG 1: SL không bị cắt cụt về 99.60 mà giữ nguyên 98.80
-    assert_eq!(initial_sl, 98.80, "SL cấu trúc 1.20% PHẢI được bảo toàn!");
+    // 2. Trường hợp SL sâu vượt safe_liq -> bị kẹp về safe_liq và bật cờ was_sl_clamped_to_liq
+    let mut decision_deep = decision_ok.clone();
+    decision_deep.final_sl = Some(0.0000050); // cách 50%
+    let clamped_plan = RiskManager::prepare_entry_order(&config, &decision_deep, &tick, &sensors, false)
+        .expect("SL sâu ở tầng entry fallback vẫn được kẹp về safe_liq nếu đủ vốn");
+    assert!(clamped_plan.was_sl_clamped_to_liq);
+    assert!((clamped_plan.initial_sl - micro_price * (1.0 - 0.03315)).abs() < 1e-12);
 
-    // 2. Định cỡ vị thế với effective_equity_risk
-    let effective_risk = percent_per_trade * playbook_max_sl_roe; // 0.016 (1.6% vốn)
-    let size = RiskManager::calculate_dynamic_size(
-        equity,
-        effective_risk,
-        price,
-        initial_sl,
-        leverage,
-        min_order_usd,
-        max_cap_fraction,
-    );
-
-    // KỲ VỌNG 2: Size tự động giảm về ~0.0667 Margin (thay vì kẹt cứng ở 0.25)
-    assert!((size - 0.0667).abs() < 1e-4, "Size phải co giãn về ~0.0667, nhận được: {}", size);
-
-    // KỲ VỌNG 3: Số tiền lỗ thực tế nếu chạm SL đúng bằng $1.60 (1.6% vốn)
-    let dollar_loss = equity * size * leverage * ((price - initial_sl) / price);
-    assert!((dollar_loss - 1.60).abs() < 0.02, "Thiệt hại thực tế phải là $1.60!");
+    // 3. Trường hợp đòn bẩy Kamikaze (100x MMR 1%) -> prepare_entry_order trả None (veto an toàn)
+    config.risk_management.risk_base.leverage = 100.0;
+    assert!(RiskManager::prepare_entry_order(&config, &decision_ok, &tick, &sensors, false).is_none());
 }

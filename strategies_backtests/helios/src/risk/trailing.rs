@@ -71,15 +71,12 @@ pub fn manage_trailing_stop(
     for trade in tick.trades.iter().filter(|t| t.is_open()) {
         let entry_bar = trade.entry_bar;
         
-        // 1. Base Multiplier & Playbook Max SL ROE (FLAW-TSL.8: Fallback Hierarchy)
+        // 1. Base Multiplier & Fallback Cap (Cầu nối tạm đến Chặng 3B: max_initial_sl_pct đã gỡ khỏi Scanners)
         let (base_multiplier, playbook_max_sl_roe) = if let Some(ref tag_str) = trade.tag {
             match tag_str.as_str() {
-                "RANGE_OSC" => (risk_cfg.tsl_atr_tight, config.tactical_sniper.range.max_initial_sl_pct),
-                "MOMENTUM_IGN" => (risk_cfg.tsl_atr_loose, config.tactical_sniper.momentum.max_initial_sl_pct),
-                "ANOMALY" => (risk_cfg.tsl_atr_loose, config.tactical_sniper.anomaly.max_initial_sl_pct),
-                "TREND_PB" => (risk_cfg.tsl_atr_normal, config.tactical_sniper.pullback.max_initial_sl_pct),
-                "REVERSAL" => (risk_cfg.tsl_atr_tight, config.tactical_sniper.reversal.max_initial_sl_pct),
-                "ABSORPTION" => (risk_cfg.tsl_atr_normal, config.tactical_sniper.absorption.max_initial_sl_pct),
+                "RANGE_OSC" | "REVERSAL" => (risk_cfg.tsl_atr_tight, risk_cfg.default_sl_roe_cap),
+                "MOMENTUM_IGN" | "ANOMALY" => (risk_cfg.tsl_atr_loose, risk_cfg.default_sl_roe_cap),
+                "TREND_PB" | "ABSORPTION" => (risk_cfg.tsl_atr_normal, risk_cfg.default_sl_roe_cap),
                 _ => (risk_cfg.tsl_atr_normal, risk_cfg.default_sl_roe_cap),
             }
         } else {

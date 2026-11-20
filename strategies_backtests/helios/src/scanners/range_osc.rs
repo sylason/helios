@@ -268,7 +268,8 @@ impl TacticalScanner for RangeOscScanner {
         } else {
             (SignalType::Short, high_anchor.max(vah) + buffer, val)
         };
-        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, 0.0015, buffer);
+        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
+        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, min_sl_pct, buffer);
 
         // NOTE: Giữ bất biến hình học hộp `R:R >= min_rr_ratio` (Arbiter::ev_hurdle chỉ kiểm tra `|TP - Price| / Price`, không kiểm tra R:R)
         let min_rr = range_cfg.min_rr_ratio.max(1.0);

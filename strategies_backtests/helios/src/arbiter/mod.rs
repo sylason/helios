@@ -126,7 +126,10 @@ impl HeliosArbiter {
         // Tính chaos penalty thực tế (0.0 dưới mô hình Pure Confidence)
         let chaos_penalty = 0.0;
 
-        let current_price = tick.closes()[i];
+        let current_price = match tick.closes().get(i).copied() {
+            Some(p) if p.is_finite() && p > 0.0 => p,
+            _ => 0.0,
+        };
         let leverage = config.risk_management.risk_base.leverage.max(1.0);
 
         let mut scanned_info = Vec::with_capacity(self.scanners.len());
@@ -156,48 +159,18 @@ impl HeliosArbiter {
                 let min_act = Self::get_scanner_min_activation(id, config);
                 let confidence = Self::compute_calibrated_confidence(proposal.raw_score, min_act);
 
-                let playbook_max_sl_roe = match id {
-                    ScannerId::TrendPullback => config.tactical_sniper.pullback.max_initial_sl_pct,
-                    ScannerId::MomentumIgnition => config.tactical_sniper.momentum.max_initial_sl_pct,
-                    ScannerId::RangeOscillator => config.tactical_sniper.range.max_initial_sl_pct,
-                    ScannerId::ClimaxReversal => config.tactical_sniper.reversal.max_initial_sl_pct,
-                    ScannerId::AbsorptionScout => config.tactical_sniper.absorption.max_initial_sl_pct,
-                };
-
-                    // 🛑 CHỐT CHẶN VETO RỦI RO CẤU TRÚC & THANH LÝ SÀN (SNIPER & LIQUIDATION GUARD)
+                    // 🛑 CHỐT CHẶN VETO HÌNH HỌC & THANH LÝ SÀN (DIRECTIONAL & LIQUIDATION GUARD)
                     let risk_base = &config.risk_management.risk_base;
-                    let stop_mgmt = &config.risk_management.stop_management;
                     let is_long = proposal.signal_type == SignalType::Long;
                     let validation_res = if let Some(sl) = proposal.suggested_sl {
-                        RiskManager::validate_structural_sl(
-                            is_long,
-                            current_price,
-                            sl,
-                            playbook_max_sl_roe,
-                            leverage,
-                            risk_base.maintenance_margin_rate,
-                            risk_base.taker_fee_rate,
-                            risk_base.liquidation_buffer_ratio,
-                            stop_mgmt.min_initial_sl_pct,
-                        )
+                        RiskManager::validate_structural_sl(is_long, current_price, sl, risk_base)
+                    } else if RiskManager::calculate_safe_sl_distance(risk_base).is_some() {
+                        SlValidationResult::Acceptable
                     } else {
-                        // Nếu Scanner không đề xuất SL cụ thể, kiểm tra xem tại đòn bẩy leverage hiện tại
-                        // có đủ không gian thanh lý an toàn không
-                        if RiskManager::calculate_safe_sl_distance(
-                            leverage,
-                            playbook_max_sl_roe,
-                            risk_base.maintenance_margin_rate,
-                            risk_base.taker_fee_rate,
-                            risk_base.liquidation_buffer_ratio,
-                            stop_mgmt.min_initial_sl_pct,
-                        ).is_some() {
-                            SlValidationResult::Acceptable
-                        } else {
-                            SlValidationResult::LiquidationRiskVeto {
-                                suggested_dist_pct: 0.0,
-                                safe_liq_dist_pct: 0.0,
-                                mmr: risk_base.maintenance_margin_rate,
-                            }
+                        SlValidationResult::LiquidationRiskVeto {
+                            suggested_dist_pct: 0.0,
+                            safe_liq_dist_pct: 0.0,
+                            mmr: RiskManager::resolve_effective_mmr(risk_base.maintenance_margin_rate, leverage),
                         }
                     };
 
@@ -215,36 +188,6 @@ impl HeliosArbiter {
                                     leverage
                                 ),
                             )
-                        }
-                        SlValidationResult::StructuralRiskVeto { suggested_roe, max_roe } => {
-                            // 🛡️ [TODO-AUDIT-NEW-37]: Phá bẫy Catch-22 VETO:
-                            // Tín hiệu có SL cấu trúc vượt trần ROE không bị Arbiter VETO loại bỏ,
-                            // mà được phê duyệt tham gia đấu thầu để chuyển tiếp xuống RiskManager kẹp SL và định cỡ Dynamic De-leverage.
-                            if confidence >= min_threshold {
-                                match Self::validate_ev_hurdle(proposal, current_price, config) {
-                                    Ok(()) => {
-                                        approved_proposals.push((proposal.clone(), confidence));
-                                        (
-                                            confidence,
-                                            true,
-                                            None,
-                                            format!(
-                                                "Structural SL exceeds ROE cap ({:.1}% > {:.1}%), passed to RiskManager for clamping & dynamic sizing",
-                                                suggested_roe * 100.0,
-                                                max_roe * 100.0
-                                            ),
-                                        )
-                                    }
-                                    Err((status, reason)) => (confidence, false, Some(status), reason),
-                                }
-                            } else {
-                                (
-                                    confidence,
-                                    false,
-                                    Some(AuctionStatus::LowConfidence),
-                                    format!("Confidence {:.3} < min_threshold {:.3}", confidence, min_threshold),
-                                )
-                            }
                         }
                         SlValidationResult::InvalidPrice => {
                             (

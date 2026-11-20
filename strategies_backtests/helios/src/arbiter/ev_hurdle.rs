@@ -33,7 +33,7 @@ pub fn validate_ev_hurdle(
     };
 
     let risk_base = &config.risk_management.risk_base;
-    let roundtrip_friction = 2.0 * risk_base.taker_fee_rate + risk_base.slippage_allowance_pct;
+    let roundtrip_friction = crate::risk::RiskManager::effective_friction(risk_base);
     let hurdle_ratio = config.arbiter.min_ev_hurdle_ratio.max(1.0);
     let required_hurdle = roundtrip_friction * hurdle_ratio;
 

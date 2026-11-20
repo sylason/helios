@@ -4,16 +4,19 @@ pub mod types;
 pub mod liquidation;
 pub mod clamp;
 pub mod sizing;
+pub mod entry;
 pub mod trailing;
 
 pub use types::*;
 pub use liquidation::*;
 pub use clamp::*;
 pub use sizing::*;
+pub use entry::*;
 pub use trailing::*;
 
 use ferro_trade::strategy::TickContext;
-use crate::config::HeliosConfigV3;
+use crate::arbiter::ArbiterDecision;
+use crate::config::{HeliosConfigV3, RiskBaseParams};
 use crate::matrix::MarketMatrixV3;
 use crate::sensors::HeliosSensors;
 
@@ -21,27 +24,23 @@ pub struct RiskManager;
 
 impl RiskManager {
     #[inline]
+    pub fn effective_friction(risk_base: &RiskBaseParams) -> f64 {
+        liquidation::effective_friction(risk_base)
+    }
+
+    #[inline]
+    pub fn min_sl_dist_pct(risk_base: &RiskBaseParams) -> f64 {
+        liquidation::min_sl_dist_pct(risk_base)
+    }
+
+    #[inline]
     pub fn resolve_effective_mmr(configured_mmr: f64, leverage: f64) -> f64 {
         liquidation::resolve_effective_mmr(configured_mmr, leverage)
     }
 
     #[inline]
-    pub fn calculate_safe_sl_distance(
-        leverage: f64,
-        max_roe_cap: f64,
-        mmr: f64,
-        taker_fee_rate: f64,
-        buffer_ratio: f64,
-        min_initial_sl_pct: f64,
-    ) -> Option<f64> {
-        liquidation::calculate_safe_sl_distance(
-            leverage,
-            max_roe_cap,
-            mmr,
-            taker_fee_rate,
-            buffer_ratio,
-            min_initial_sl_pct,
-        )
+    pub fn calculate_safe_sl_distance(risk_base: &RiskBaseParams) -> Option<f64> {
+        liquidation::calculate_safe_sl_distance(risk_base)
     }
 
     #[inline]
@@ -49,24 +48,9 @@ impl RiskManager {
         is_long: bool,
         price: f64,
         sl: f64,
-        max_roe_cap: f64,
-        leverage: f64,
-        mmr: f64,
-        taker_fee_rate: f64,
-        buffer_ratio: f64,
-        min_initial_sl_pct: f64,
+        risk_base: &RiskBaseParams,
     ) -> SlValidationResult {
-        liquidation::validate_structural_sl(
-            is_long,
-            price,
-            sl,
-            max_roe_cap,
-            leverage,
-            mmr,
-            taker_fee_rate,
-            buffer_ratio,
-            min_initial_sl_pct,
-        )
+        liquidation::validate_structural_sl(is_long, price, sl, risk_base)
     }
 
     #[inline]
@@ -74,24 +58,9 @@ impl RiskManager {
         is_long: bool,
         price: f64,
         sl: f64,
-        max_roe_cap: f64,
-        leverage: f64,
-        mmr: f64,
-        taker_fee_rate: f64,
-        buffer_ratio: f64,
-        min_initial_sl_pct: f64,
+        risk_base: &RiskBaseParams,
     ) -> bool {
-        liquidation::is_structural_sl_acceptable(
-            is_long,
-            price,
-            sl,
-            max_roe_cap,
-            leverage,
-            mmr,
-            taker_fee_rate,
-            buffer_ratio,
-            min_initial_sl_pct,
-        )
+        liquidation::is_structural_sl_acceptable(is_long, price, sl, risk_base)
     }
 
     #[inline]
@@ -116,24 +85,9 @@ impl RiskManager {
         price: f64,
         sl_price: f64,
         is_long: bool,
-        max_sl_roe_cap: f64,
-        min_initial_sl_pct: f64,
-        leverage: f64,
-        mmr: f64,
-        taker_fee_rate: f64,
-        buffer_ratio: f64,
-    ) -> f64 {
-        clamp::clamp_sl_price(
-            price,
-            sl_price,
-            is_long,
-            max_sl_roe_cap,
-            min_initial_sl_pct,
-            leverage,
-            mmr,
-            taker_fee_rate,
-            buffer_ratio,
-        )
+        risk_base: &RiskBaseParams,
+    ) -> Option<f64> {
+        clamp::clamp_sl_price(price, sl_price, is_long, risk_base)
     }
 
     #[inline]
@@ -142,62 +96,30 @@ impl RiskManager {
         sensors: &HeliosSensors,
         is_long: bool,
         multiplier: f64,
-        max_sl_roe_cap: f64,
-        min_initial_sl_pct: f64,
-        leverage: f64,
-        mmr: f64,
-        taker_fee_rate: f64,
-        buffer_ratio: f64,
-    ) -> f64 {
-        clamp::get_initial_sl(
-            tick,
-            sensors,
-            is_long,
-            multiplier,
-            max_sl_roe_cap,
-            min_initial_sl_pct,
-            leverage,
-            mmr,
-            taker_fee_rate,
-            buffer_ratio,
-        )
-    }
-
-    #[inline]
-    #[deprecated(
-        since = "3.0.0",
-        note = "Sử dụng RiskManager::calculate_dynamic_size để định cỡ vị thế theo $Risk Parity chuẩn Quant (TODO-AUDIT-NEW-118)"
-    )]
-    pub fn calculate_size(
-        equity: f64,
-        risk_pct: f64,
-        min_order_usd: f64,
-        leverage: f64,
-        max_cap_fraction: f64,
-    ) -> f64 {
-        #[allow(deprecated)]
-        sizing::calculate_size(equity, risk_pct, min_order_usd, leverage, max_cap_fraction)
+        risk_base: &RiskBaseParams,
+    ) -> Option<f64> {
+        clamp::get_initial_sl(tick, sensors, is_long, multiplier, risk_base)
     }
 
     #[inline]
     pub fn calculate_dynamic_size(
         equity: f64,
-        risk_pct: f64,
         entry_price: f64,
         sl_price: f64,
-        leverage: f64,
-        min_order_usd: f64,
-        max_cap_fraction: f64,
+        risk_base: &RiskBaseParams,
     ) -> f64 {
-        sizing::calculate_dynamic_size(
-            equity,
-            risk_pct,
-            entry_price,
-            sl_price,
-            leverage,
-            min_order_usd,
-            max_cap_fraction,
-        )
+        sizing::calculate_dynamic_size(equity, entry_price, sl_price, risk_base)
+    }
+
+    #[inline]
+    pub fn prepare_entry_order(
+        config: &HeliosConfigV3,
+        decision: &ArbiterDecision,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        debug_mode: bool,
+    ) -> Option<EntryPlan> {
+        entry::prepare_entry_order(config, decision, tick, sensors, debug_mode)
     }
 
     #[inline]

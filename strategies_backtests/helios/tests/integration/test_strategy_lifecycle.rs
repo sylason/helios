@@ -243,9 +243,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_cb_vacuum, "defs phải chứa circuit_breaker.vacuum_atr_threshold!");
     assert!(has_cb_freeze, "defs phải chứa circuit_breaker.freeze_bars!");
 
-    // Chặng 2D: Xác minh bảng dải & step 11-20 bước của 8 gen TacticalReversalParams
-    let expected_rev_genes: [(&str, f64, f64, f64); 8] = [
-        ("tactical_sniper.reversal.max_initial_sl_pct", 0.04, 0.15, 0.01),
+    // Chặng 2D + 3A: Xác minh bảng dải & step 12-20 bước của 7 gen TacticalReversalParams
+    let expected_rev_genes: [(&str, f64, f64, f64); 7] = [
         ("tactical_sniper.reversal.z_score_threshold", 1.50, 4.50, 0.25),
         ("tactical_sniper.reversal.min_reversal_displacement", 0.50, 5.00, 0.25),
         ("tactical_sniper.reversal.climax_vol_threshold", 1.25, 4.25, 0.25),
@@ -275,13 +274,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 97, "DNA_WIDTH phải là 97 chiều sau Chặng 2E (dọn 7 chỉ báo TrendPullback -18 gen + rút pullback 13->7 gen)!");
+    assert_eq!(width, 91, "DNA_WIDTH phải là 91 chiều sau Chặng 3A (gỡ 5 max_initial_sl_pct + 1 min_initial_sl_pct)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
 
-    // Chặng 2E: Xác minh toàn bộ 7 chỉ báo độc quyền & 6 gen pullback thừa đã bị gỡ sạch khỏi không gian DNA
+    // Chặng 2E + 3A: Xác minh toàn bộ chỉ báo & gen thừa đã bị gỡ sạch khỏi không gian DNA
     for removed_key in &[
+        "max_initial_sl_pct",
+        "min_initial_sl_pct",
         "indicators.rsi_trend",
         "indicators.stoch_trend",
         "indicators.dow_structure",
@@ -304,9 +305,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
         );
     }
 
-    // Chặng 2E: Xác minh bảng dải & step 11-20 bước của 7 gen TacticalPullbackParams
-    let expected_pb_genes: [(&str, f64, f64, f64); 7] = [
-        ("tactical_sniper.pullback.max_initial_sl_pct", 0.04, 0.15, 0.01),
+    // Chặng 2E + 3A: Xác minh bảng dải & step 11-20 bước của 6 gen TacticalPullbackParams
+    let expected_pb_genes: [(&str, f64, f64, f64); 6] = [
         ("tactical_sniper.pullback.min_directional_force", 0.025, 0.30, 0.025),
         ("tactical_sniper.pullback.max_pullback_dist_atr", 0.50, 3.50, 0.25),
         ("tactical_sniper.pullback.invalidation_buffer_atr", 0.10, 1.50, 0.10),
@@ -381,9 +381,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
         "defs KHÔNG được chứa tactical_sniper.momentum.rsi_threshold sau Chặng 2A!"
     );
 
-    // Chặng 2B: Xác minh bảng dải & step 11-20 nấc của 8 gen TacticalAbsorptionParams
-    let expected_abs_genes: [(&str, f64, f64, f64); 8] = [
-        ("tactical_sniper.absorption.max_initial_sl_pct", 0.04, 0.15, 0.01),
+    // Chặng 2B + 3A: Xác minh bảng dải & step 16-20 nấc của 7 gen TacticalAbsorptionParams
+    let expected_abs_genes: [(&str, f64, f64, f64); 7] = [
         ("tactical_sniper.absorption.squeeze_threshold", 0.10, 0.90, 0.05),
         ("tactical_sniper.absorption.vol_z_threshold", 0.50, 3.50, 0.15),
         ("tactical_sniper.absorption.struct_sl_buffer_atr", 0.10, 2.50, 0.15),
@@ -413,9 +412,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    // Chặng 2C: Xác minh bảng dải & step 11-22 bước của 9 gen TacticalRangeParams
-    let expected_range_genes: [(&str, f64, f64, f64); 9] = [
-        ("tactical_sniper.range.max_initial_sl_pct", 0.04, 0.15, 0.01),
+    // Chặng 2C + 3A: Xác minh bảng dải & step 12-22 bước của 8 gen TacticalRangeParams
+    let expected_range_genes: [(&str, f64, f64, f64); 8] = [
         ("tactical_sniper.range.max_squeeze_intensity", 0.30, 0.90, 0.05),
         ("tactical_sniper.range.struct_sl_buffer_atr", 0.10, 2.50, 0.20),
         ("tactical_sniper.range.max_adverse_force", 0.00, 0.50, 0.025),

@@ -199,12 +199,12 @@ impl TacticalScanner for ReversalScanner {
         } else {
             (SignalType::Short, high.max(prev_high) + wick_buffer)
         };
-        // TODO(Risk): Thay sàn cố định 0.0015 bằng bất biến động thích nghi Forex/Crypto ở chặng Risk
+        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
         let sanitized_sl = RiskManager::sanitize_structural_sl(
             is_long,
             close,
             raw_sl,
-            0.0015,
+            min_sl_pct,
             wick_buffer,
         );
 

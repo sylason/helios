@@ -194,8 +194,8 @@ impl TacticalScanner for TrendPBScanner {
         } else {
             (SignalType::Short, high.max(prev_high) + buffer)
         };
-        // TODO(Risk): Thay sàn cố định 0.0015 bằng bất biến động thích nghi đa đòn bẩy ở Chặng 3 (RiskManager)
-        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, 0.0015, buffer);
+        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
+        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, min_sl_pct, buffer);
 
         Some(Proposal {
             signal_type,

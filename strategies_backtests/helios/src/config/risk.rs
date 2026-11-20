@@ -15,80 +15,89 @@ pub struct RiskManagementConfig {
     pub stop_management: RiskStopParams,
 }
 
-/// 💰 QUẢN TRỊ VỐN CƠ SỞ & ĐÒN BẨY
+/// 💰 QUẢN TRỊ VỐN CƠ SỞ, MA SÁT SÀN & ĐÒN BẨY (100% Non-DNA - Bất biến Kinh tế & Sàn)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct RiskBaseParams {
-    /// 1. Tỷ Lệ Vốn Ký Quỹ Trên Mỗi Lệnh (User Setting: Mặc định 20% vốn = 0.20)
-    #[serde(default = "default_percent_per_trade")]
-    pub percent_per_trade: f64,
+    /// 1. Ngân Sách Rủi Ro Ròng Mục Tiêu Mỗi Lệnh Theo % Vốn Của Asset Budget (Mặc định: 0.015 = 1.5% vốn)
+    /// Không alias từ `percent_per_trade` (0.20 ký quỹ cũ) để tránh hiểu nhầm sang rủi ro 20% vốn/lệnh.
+    #[serde(default = "default_risk_per_trade_pct")]
+    pub risk_per_trade_pct: f64,
 
-    /// 2. Khoảng Cách Đặt SL Tối Thiểu Tránh Quét Spread
-    #[serde(default = "default_sl_min_dist_pct")]
-    pub sl_min_dist_pct: f64,
+    /// 2. Trần Ký Quỹ Tối Đa Cho Phép Trên Mỗi Vị Thế (Mặc định: 0.10 = 10% vốn; khóa an toàn <= 0.99)
+    #[serde(default = "default_max_margin_pct", alias = "max_cap_fraction")]
+    pub max_margin_pct: f64,
 
-    /// 3. Kích Thước Lot Cơ Sở Tối Thiểu
-    #[serde(default = "default_base_lot_size")]
-    pub base_lot_size: f64,
-
-    /// 4. Đòn Bẩy Tài Khoản Margin/Futures Chuẩn (User Setting: Mặc định 20x)
+    /// 3. Đòn Bẩy Tài Khoản Margin/Futures Chuẩn (User Setting: Mặc định 20x, hỗ trợ 1x..2000x)
     #[serde(default = "default_leverage")]
     pub leverage: f64,
 
-    /// 5. Đòn Bẩy Chiến Lược Nuke Độc Lập (User Setting: Mặc định 50x)
-    #[serde(default = "default_nuke_leverage")]
-    pub nuke_leverage: f64,
-
-    /// 6. Kích Thước Lệnh Danh Nghĩa Tối Thiểu USD ($21.0 chống sàn từ chối min notional)
+    /// 4. Kích Thước Lệnh Danh Nghĩa Tối Thiểu USD (Binance: $21.0; Forex/Stocks: 0.0)
     #[serde(default = "default_min_order_usd")]
     pub min_order_usd: f64,
 
-    /// 7. Tỷ Lệ Ký Quỹ Tối Đa Trên Mỗi Vị Thế (Trần bảo vệ rủi ro: Mặc định 25% vốn)
-    #[serde(default = "default_max_cap_fraction")]
-    pub max_cap_fraction: f64,
-
-    /// 8. Tỷ Lệ Phí Taker 1 Chiều Của Sàn/Asset (Mặc định: 0.0004 = 0.04% Binance Futures)
+    /// 5. Tỷ Lệ Phí Taker 1 Chiều Của Sàn/Asset (Mặc định: 0.0004 = 0.04% Binance Futures)
     #[serde(default = "default_taker_fee_rate")]
     pub taker_fee_rate: f64,
 
-    /// 9. Biên Độ Trượt Giá An Toàn Của Asset (Mặc định: 0.0002 = 0.02% cho Top Coins)
+    /// 6. Biên Độ Trượt Giá An Toàn Của Asset (Mặc định: 0.0002 = 0.02% cho Top Coins)
     #[serde(default = "default_slippage_allowance_pct")]
     pub slippage_allowance_pct: f64,
 
-    /// 10. Tỷ Lệ Ký Quỹ Duy Trì Của Sàn/Asset (MMR: Mặc định 0.01 = 1.0% cho Tier 1 Binance Futures)
+    /// 7. Spread Thị Trường Thực Tế (0.0 trong Backtest tĩnh; Live nạp từ Bid-Ask/Orderbook)
+    #[serde(default)]
+    pub live_spread_pct: f64,
+
+    /// 8. Khoảng Cách SL Tối Thiểu Bắt Buộc Từ Sàn (Forex Stop Level, mặc định: 0.0)
+    #[serde(default)]
+    pub exchange_min_sl_pct: f64,
+
+    /// 9. Tỷ Lệ Ký Quỹ Duy Trì Của Sàn/Asset (0.0 hoặc âm -> tự nội suy theo đòn bẩy)
     #[serde(default = "default_maintenance_margin_rate")]
     pub maintenance_margin_rate: f64,
 
-    /// 11. Hệ Số Vùng Đệm An Toàn Thanh Lý Co Giãn (Mặc định 0.15 = 15% khoảng cách thanh lý)
+    /// 10. Hệ Số Vùng Đệm An Toàn Thanh Lý Co Giãn (Mặc định 0.15 = 15% khoảng cách thanh lý)
     #[serde(default = "default_liquidation_buffer_ratio")]
     pub liquidation_buffer_ratio: f64,
+
+    /// 11. Trần Danh Nghĩa Tối Đa USD Của Sàn/Tier (0.0 = không giới hạn)
+    #[serde(default)]
+    pub max_notional_usd: f64,
+
+    /// 12. Trần Đòn Bẩy Thực Tế Hiệu Dụng Tối Đa = Notional / Equity (0.0 = không giới hạn ngoài leverage * max_margin_pct)
+    #[serde(default)]
+    pub max_effective_leverage: f64,
+
+    /// 13. Hệ Số Co Giãn Rủi Ro Động Từ Tầng Ngoài (0.0 < defense_scale <= 1.0, mặc định 1.0)
+    #[serde(default = "default_defense_scale")]
+    pub defense_scale: f64,
 }
 
-fn default_percent_per_trade() -> f64 { 0.20 }
-fn default_sl_min_dist_pct() -> f64 { 0.005 }
-fn default_base_lot_size() -> f64 { 0.01 }
+fn default_risk_per_trade_pct() -> f64 { 0.015 }
+fn default_max_margin_pct() -> f64 { 0.10 }
 fn default_leverage() -> f64 { 20.0 }
-fn default_nuke_leverage() -> f64 { 50.0 }
 fn default_min_order_usd() -> f64 { 21.0 }
-fn default_max_cap_fraction() -> f64 { 0.25 }
 fn default_taker_fee_rate() -> f64 { 0.0004 }
 fn default_slippage_allowance_pct() -> f64 { 0.0002 }
 fn default_maintenance_margin_rate() -> f64 { 0.01 }
 fn default_liquidation_buffer_ratio() -> f64 { 0.15 }
+fn default_defense_scale() -> f64 { 1.0 }
 
 impl Default for RiskBaseParams {
     fn default() -> Self {
         Self {
-            percent_per_trade: default_percent_per_trade(),
-            sl_min_dist_pct: default_sl_min_dist_pct(),
-            base_lot_size: default_base_lot_size(),
+            risk_per_trade_pct: default_risk_per_trade_pct(),
+            max_margin_pct: default_max_margin_pct(),
             leverage: default_leverage(),
-            nuke_leverage: default_nuke_leverage(),
             min_order_usd: default_min_order_usd(),
-            max_cap_fraction: default_max_cap_fraction(),
             taker_fee_rate: default_taker_fee_rate(),
             slippage_allowance_pct: default_slippage_allowance_pct(),
+            live_spread_pct: 0.0,
+            exchange_min_sl_pct: 0.0,
             maintenance_margin_rate: default_maintenance_margin_rate(),
             liquidation_buffer_ratio: default_liquidation_buffer_ratio(),
+            max_notional_usd: 0.0,
+            max_effective_leverage: 0.0,
+            defense_scale: default_defense_scale(),
         }
     }
 }
@@ -100,10 +109,6 @@ pub struct RiskStopParams {
     #[dna(min = 0.4, max = 2.5, step = 0.10)]
     #[serde(default = "default_tsl_buffer_floor_atr")]
     pub tsl_buffer_floor_atr: f64,
-
-    /// 1. Sàn Cắt Lỗ Khởi Tạo Tối Thiểu (0.15% -> 4.0% giá, Step 0.05% -> 78 nấc)
-    #[dna(min = 0.0015, max = 0.040, step = 0.0005)]
-    pub min_initial_sl_pct: f64,
 
     /// 1.1 Trần Cắt Lỗ ROE Mặc Định Cho Lệnh Untagged / Adopted (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
     #[dna(min = 0.04, max = 0.15, step = 0.01)]
@@ -278,7 +283,6 @@ impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
             tsl_buffer_floor_atr: default_tsl_buffer_floor_atr(),
-            min_initial_sl_pct: 0.01,
             default_sl_roe_cap: default_sl_roe_cap(),
             time_countdown_bars: 120,
             tighten_step_multiplier: 0.80,

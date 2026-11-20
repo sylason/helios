@@ -76,13 +76,17 @@ impl DecisionCardFormatter {
             })
             .unwrap_or_else(|| "Dynamic / Structural KAMA TP".to_string());
 
-        let notional_usd = size * price;
+        let notional_usd = tick.equity * size * leverage;
 
         // Sensors snapshot
         let high = tick.highs()[i];
         let low = tick.lows()[i];
-        let candle_range = (high - low).max(1e-5);
-        let clv = (2.0 * price - high - low) / candle_range;
+        let candle_range = high - low;
+        let clv = if candle_range.is_finite() && candle_range > 0.0 {
+            (2.0 * price - high - low) / candle_range
+        } else {
+            0.0
+        };
 
         let price_z = sensors.z_score.get(i).copied().unwrap_or(0.0);
         let vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(0.0);
@@ -222,6 +226,8 @@ impl DecisionCardFormatter {
             "TIER 1.5 (STRUCTURAL ELIGIBILITY ROUTING)"
         } else if decision.auction_ledger.iter().any(|c| c.status == AuctionStatus::FrictionalHurdleVeto) {
             "TIER 2.5 (EV FRICTION HURDLE GATE)"
+        } else if decision.auction_ledger.iter().any(|c| c.status == AuctionStatus::LiquidationRiskVeto) {
+            "TIER 3 (LIQUIDATION GUARD)"
         } else if decision.auction_ledger.iter().any(|c| c.status == AuctionStatus::StructuralRiskVeto) {
             "TIER 3 (SNIPER ENTRY GUARD)"
         } else {

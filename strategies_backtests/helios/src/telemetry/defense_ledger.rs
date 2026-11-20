@@ -295,7 +295,9 @@ impl DefenseLedger {
     /// Cập nhật số liệu từ kết quả đấu thầu của Arbiter
     pub fn on_auction_decision(&mut self, decision: &ArbiterDecision) {
         for candidate in &decision.auction_ledger {
-            if candidate.status == AuctionStatus::StructuralRiskVeto {
+            if candidate.status == AuctionStatus::StructuralRiskVeto
+                || candidate.status == AuctionStatus::LiquidationRiskVeto
+            {
                 self.sniper_structural_sl_vetos += 1;
             }
         }

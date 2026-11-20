@@ -1,88 +1,72 @@
+use crate::config::RiskBaseParams;
+use crate::risk::liquidation::effective_friction;
 
-/// Tính toán Size ký quỹ động theo $Risk Parity (Dynamic De-leverage - TODO-AUDIT-NEW-37).
-/// Đảm bảo nếu chạm SL, số tiền thực tế tài khoản bị mất luôn luôn cố định bằng đúng (equity * risk_pct).
-/// Trả về một giá trị < 1.0 (ví dụ 0.1 = 10% ký quỹ) để `ferro_trade` dùng làm Initial Margin.
+/// Tính toán Size ký quỹ động theo `$Risk Parity` có tính đủ ma sát giao dịch 2 chiều.
+/// Đảm bảo nếu chạm SL + phí + trượt giá/spread, tổng thiệt hại không vượt `equity * risk_per_trade_pct * defense_scale`.
+/// Trả về tỷ lệ ký quỹ nằm trong `(0.0, 0.99]` để `ferro_trade` hiểu là phần trăm equity
+/// (khóa cứng `<= 0.99` vì `ferro_trade` dùng khoảng nửa mở `(-1.0..1.0)`).
 pub fn calculate_dynamic_size(
     equity: f64,
-    risk_pct: f64,
     entry_price: f64,
     sl_price: f64,
-    leverage: f64,
-    min_order_usd: f64,
-    max_cap_fraction: f64,
+    risk_base: &RiskBaseParams,
 ) -> f64 {
-    // 🛡️ TIỀN ĐIỀU KIỆN (PRE-CONDITION WHITELIST):
-    // Bắt buộc tất cả biến số cốt lõi phải là số thực dương hữu hạn (> 0.0 và không phải NaN / Inf)
-    if !(equity.is_finite() && equity > 0.0 
-        && risk_pct.is_finite() && risk_pct > 0.0 
-        && entry_price.is_finite() && entry_price > 0.0 
-        && sl_price.is_finite() && sl_price > 0.0
-        && leverage.is_finite() && leverage >= 1.0 
-        && min_order_usd.is_finite() && min_order_usd > 0.0) 
+    if !(equity.is_finite()
+        && equity > 0.0
+        && entry_price.is_finite()
+        && entry_price > 0.0
+        && sl_price.is_finite()
+        && sl_price > 0.0
+        && risk_base.leverage.is_finite()
+        && risk_base.leverage >= 1.0
+        && risk_base.risk_per_trade_pct.is_finite()
+        && risk_base.risk_per_trade_pct > 0.0
+        && risk_base.min_order_usd.is_finite()
+        && risk_base.min_order_usd >= 0.0)
     {
         return 0.0;
     }
 
-    // Xử lý cap fraction an toàn: nếu cap lỗi hoặc <= 0.0 thì fallback về mức an toàn 25%
-    let cap = if max_cap_fraction.is_finite() && max_cap_fraction > 0.0 {
-        max_cap_fraction.min(1.0)
+    let leverage = risk_base.leverage;
+    let max_margin = if risk_base.max_margin_pct.is_finite() && risk_base.max_margin_pct > 0.0 {
+        risk_base.max_margin_pct.min(0.99)
     } else {
-        0.25
+        0.10
+    };
+    let defense_scale = if risk_base.defense_scale.is_finite() && risk_base.defense_scale > 0.0 {
+        risk_base.defense_scale.min(1.0)
+    } else {
+        return 0.0;
     };
 
-    // Khoảng cách SL phần trăm với sàn bảo vệ epsilon 0.1% (0.001) chống chia cho 0 hoặc SL trùng Entry
-    let sl_dist_pct = ((entry_price - sl_price).abs() / entry_price).max(0.001);
-
-    // $Risk Parity Formula:
-    // Position_USD = (equity * risk_pct) / sl_dist_pct
-    // Margin_USD = Position_USD / leverage = (equity * risk_pct) / (sl_dist_pct * leverage)
-    // Size_Fraction = Margin_USD / equity = risk_pct / (sl_dist_pct * leverage)
-    let target_margin_fraction = (risk_pct / (sl_dist_pct * leverage)).min(cap);
-
-    // 🛡️ HẬU ĐIỀU KIỆN (POST-CONDITION WHITELIST):
-    // Giá trị danh nghĩa thực tế phải đạt sàn min_order_usd kèm đệm epsilon 1e-4 chống sai số làm tròn float
-    let nominal_value = equity * target_margin_fraction * leverage;
-    if nominal_value.is_finite() && nominal_value >= (min_order_usd - 1e-4) {
-        target_margin_fraction
-    } else {
-        0.0
-    }
-}
-
-/// Tính toán Size dựa trên Fixed Percentage (Fraction của Ký quỹ) nhưng đảm bảo Min Order Size.
-/// Trả về một giá trị < 1.0 (ví dụ 0.1 = 10%) để `ferro_trade` dùng làm Initial Margin.
-#[deprecated(
-    since = "3.0.0",
-    note = "Sử dụng RiskManager::calculate_dynamic_size để định cỡ vị thế theo $Risk Parity chuẩn Quant (TODO-AUDIT-NEW-118)"
-)]
-pub fn calculate_size(equity: f64, risk_pct: f64, min_order_usd: f64, leverage: f64, max_cap_fraction: f64) -> f64 {
-    // 🛡️ TIỀN ĐIỀU KIỆN (PRE-CONDITION WHITELIST - TODO-MATH-03):
-    // Bắt buộc 4 biến số cốt lõi phải là số thực dương hữu hạn (> 0.0 và không phải NaN / Inf)
-    if !(equity.is_finite() && equity > 0.0 
-        && risk_pct.is_finite() && risk_pct > 0.0 
-        && leverage.is_finite() && leverage > 0.0 
-        && min_order_usd.is_finite() && min_order_usd > 0.0) 
-    {
+    let sl_dist_pct = (entry_price - sl_price).abs() / entry_price;
+    if !sl_dist_pct.is_finite() || sl_dist_pct <= 1e-12 {
         return 0.0;
     }
 
-    // Xử lý cap fraction an toàn: nếu cap lỗi hoặc <= 0.0 thì fallback về mức an toàn 25%
-    let cap = if max_cap_fraction.is_finite() && max_cap_fraction > 0.0 {
-        max_cap_fraction
-    } else {
-        0.25
-    };
+    let friction = effective_friction(risk_base);
+    let total_risk_dist = sl_dist_pct + friction;
+    let risk_usd = equity * risk_base.risk_per_trade_pct * defense_scale;
 
-    let target_margin = equity * risk_pct;
-    let order_size_usd = (target_margin * leverage).max(min_order_usd);
-    let size_fraction = (order_size_usd / leverage) / equity;
-    let final_fraction = size_fraction.min(cap);
+    let mut target_notional = (risk_usd / total_risk_dist).min(equity * max_margin * leverage);
+    if risk_base.max_effective_leverage.is_finite() && risk_base.max_effective_leverage > 0.0 {
+        target_notional = target_notional.min(equity * risk_base.max_effective_leverage);
+    }
+    if risk_base.max_notional_usd.is_finite() && risk_base.max_notional_usd > 0.0 {
+        target_notional = target_notional.min(risk_base.max_notional_usd);
+    }
 
-    // 🛡️ HẬU ĐIỀU KIỆN (POST-CONDITION WHITELIST):
-    // Giá trị danh nghĩa thực tế phải đạt sàn min_order_usd kèm đệm epsilon 1e-4 chống sai số làm tròn float
-    let nominal_value = equity * final_fraction * leverage;
-    if nominal_value.is_finite() && nominal_value >= (min_order_usd - 1e-4) {
-        final_fraction
+    if !target_notional.is_finite() || target_notional <= 0.0 {
+        return 0.0;
+    }
+
+    if risk_base.min_order_usd > 0.0 && target_notional < (risk_base.min_order_usd - 1e-4) {
+        return 0.0;
+    }
+
+    let size_fraction = target_notional / (equity * leverage);
+    if size_fraction.is_finite() && size_fraction > 0.0 {
+        size_fraction.min(0.99)
     } else {
         0.0
     }

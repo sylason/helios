@@ -72,10 +72,9 @@ mod tests {
         assert!(config.indicators.price_z_score.lookback > 0);
         assert!(config.indicators.vol_z_score.lookback > 0);
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
-        assert!(config.tactical_sniper.pullback.max_initial_sl_pct > 0.0);
-        assert!(config.tactical_sniper.momentum.max_initial_sl_pct > 0.0);
-        assert!(config.tactical_sniper.reversal.max_initial_sl_pct > 0.0);
-        assert!(config.tactical_sniper.absorption.max_initial_sl_pct > 0.0);
+        assert!(config.risk_management.risk_base.risk_per_trade_pct > 0.0);
+        assert!(config.risk_management.risk_base.max_margin_pct > 0.0);
+        assert!(config.risk_management.risk_base.defense_scale > 0.0);
         assert!(config.risk_management.stop_management.time_countdown_bars > 0);
     }
 
@@ -205,5 +204,27 @@ mod tests {
         assert!((parsed.range.max_adverse_force - 0.22).abs() < 1e-12);
         assert!((parsed.reversal.max_adverse_force - 0.45).abs() < 1e-12);
         assert!((parsed.absorption.max_adverse_force - 0.18).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_legacy_risk_base_json_backward_compatibility() {
+        let legacy_json = serde_json::json!({
+            "percent_per_trade": 0.20,
+            "max_cap_fraction": 0.25,
+            "nuke_leverage": 50.0,
+            "sl_min_dist_pct": 0.005,
+            "base_lot_size": 0.01,
+            "leverage": 20.0,
+            "min_order_usd": 21.0,
+            "taker_fee_rate": 0.0004
+        });
+        let parsed: RiskBaseParams = serde_json::from_value(legacy_json).unwrap();
+        assert!(
+            (parsed.risk_per_trade_pct - 0.015).abs() < 1e-12,
+            "Không được map nhầm percent_per_trade (0.20 ký quỹ) sang risk_per_trade_pct!"
+        );
+        assert!((parsed.max_margin_pct - 0.25).abs() < 1e-12);
+        assert!((parsed.defense_scale - 1.0).abs() < 1e-12);
+        assert_eq!(parsed.live_spread_pct, 0.0);
     }
 }

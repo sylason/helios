@@ -25,15 +25,10 @@ pub struct TacticalSniperConfig {
     pub absorption: TacticalAbsorptionParams,
 }
 
-/// 🏹 1. CHIẾN ĐỘI TREND PULLBACK (Chặng 2E — Săn nhịp hồi & nhịp nghỉ cân bằng KAMA, 7 DNA trực giao)
+/// 🏹 1. CHIẾN ĐỘI TREND PULLBACK (Chặng 2E — Săn nhịp hồi & nhịp nghỉ cân bằng KAMA, 6 DNA trực giao)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalPullbackParams {
-    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    #[serde(default = "default_pullback_max_initial_sl_pct")]
-    pub max_initial_sl_pct: f64,
-
-    /// 2. Lực định hướng ròng tối thiểu |(DI+ - DI-)/100| (0.025 -> 0.30, Step 0.025 -> 11 bước)
+    /// 1. Lực định hướng ròng tối thiểu |(DI+ - DI-)/100| (0.025 -> 0.30, Step 0.025 -> 11 bước)
     #[dna(min = 0.025, max = 0.30, step = 0.025)]
     #[serde(default = "default_pullback_min_directional_force", alias = "kama_slope_threshold")]
     pub min_directional_force: f64,
@@ -71,7 +66,6 @@ pub struct TacticalPullbackParams {
 impl Default for TacticalPullbackParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: default_pullback_max_initial_sl_pct(),
             min_directional_force: default_pullback_min_directional_force(),
             max_pullback_dist_atr: default_pullback_max_dist_atr(),
             invalidation_buffer_atr: default_pullback_invalidation_buffer_atr(),
@@ -87,10 +81,6 @@ impl Default for TacticalPullbackParams {
 /// Chặng 2A: Gỡ bỏ 3 gen thừa (`rsi_threshold`, `w_volume`, `min_mtf_headroom_rr`) -> Giữ 9 gen trực giao dải rộng (11-20 bước).
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalMomentumParams {
-    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    pub max_initial_sl_pct: f64,
-
     /// Ngưỡng Z-Score bùng nổ xung lực khối lượng (0.50 -> 3.50 sigma, Step 0.15 -> 20 bước)
     #[dna(min = 0.50, max = 3.50, step = 0.15)]
     pub vol_z_threshold: f64,
@@ -147,7 +137,6 @@ pub struct TacticalMomentumParams {
 impl Default for TacticalMomentumParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: 0.15,
             vol_z_threshold: 2.0,
             min_activation_score: default_min_activation_score(),
             struct_sl_buffer_atr: default_momentum_sl_buffer_atr(),
@@ -166,11 +155,7 @@ impl Default for TacticalMomentumParams {
 /// 🌊 3. CHIẾN ĐỘI RANGE OSCILLATOR (Hộp Cấu Trúc Cố Định VAH/VAL/POC - Đi Ngang Không Nén)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalRangeParams {
-    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    pub max_initial_sl_pct: f64,
-
-    /// 2. Trần độ nén Squeeze tách biệt hoàn toàn với AbsorptionScout (0.30 -> 0.90, Step 0.05 -> 12 bước)
+    /// 1. Trần độ nén Squeeze tách biệt hoàn toàn với AbsorptionScout (0.30 -> 0.90, Step 0.05 -> 12 bước)
     #[dna(min = 0.30, max = 0.90, step = 0.05)]
     #[serde(default = "default_range_max_squeeze_intensity")]
     pub max_squeeze_intensity: f64,
@@ -225,7 +210,6 @@ pub struct TacticalRangeParams {
 impl Default for TacticalRangeParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: 0.15,
             max_squeeze_intensity: default_range_max_squeeze_intensity(),
             struct_sl_buffer_atr: default_range_sl_buffer_atr(),
             max_adverse_force: default_range_max_adverse_force(),
@@ -243,11 +227,7 @@ impl Default for TacticalRangeParams {
 /// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt Đỉnh/Đáy Kiệt Sức Cực Hạn — Phương Án D+)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalReversalParams {
-    /// 1. Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 bước)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    pub max_initial_sl_pct: f64,
-
-    /// 2. Độ lệch chuẩn giá cực hạn Z-Score tách hẳn vùng thường (1.50 -> 4.50 sigma, Step 0.25 -> 12 bước)
+    /// 1. Độ lệch chuẩn giá cực hạn Z-Score tách hẳn vùng thường (1.50 -> 4.50 sigma, Step 0.25 -> 12 bước)
     #[dna(min = 1.50, max = 4.50, step = 0.25)]
     pub z_score_threshold: f64,
 
@@ -287,7 +267,6 @@ pub struct TacticalReversalParams {
 impl Default for TacticalReversalParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: 0.15,
             z_score_threshold: 2.00,
             min_reversal_displacement: 1.50,
             climax_vol_threshold: default_reversal_climax_vol_threshold(),
@@ -303,10 +282,6 @@ impl Default for TacticalReversalParams {
 /// 💥 5. CHIẾN ĐỘI ANOMALY FADE (Săn các râu nến quét thanh khoản dị thường)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalAnomalyParams {
-    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 12 nấc)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    pub max_initial_sl_pct: f64,
-
     /// Độ dài râu nến quét thanh khoản (0.5 -> 6.0 ATR, Step 0.2 -> 28 nấc)
     #[dna(min = 0.5, max = 6.0, step = 0.2)]
     pub wick_atr_threshold: f64,
@@ -327,7 +302,6 @@ pub struct TacticalAnomalyParams {
 impl Default for TacticalAnomalyParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: 0.15,
             wick_atr_threshold: 2.0,
             z_score_threshold: 2.5,
             wick_sl_buffer_atr: 1.0,
@@ -339,10 +313,6 @@ impl Default for TacticalAnomalyParams {
 /// 🧲 6. CHIẾN ĐỘI ABSORPTION SCOUT (Quét hấp thụ thanh khoản & rút râu trong vùng nén Squeeze)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalAbsorptionParams {
-    /// Kẹp trần rủi ro ROE ban đầu (4.0% -> 15.0% ROE, Step 1.0% -> 11 nấc)
-    #[dna(min = 0.04, max = 0.15, step = 0.01)]
-    pub max_initial_sl_pct: f64,
-
     /// Độ nén tối thiểu dải Bollinger/Keltner bắt buộc để kích hoạt (10% -> 90%, Step 5% -> 16 nấc)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     pub squeeze_threshold: f64,
@@ -385,7 +355,6 @@ pub struct TacticalAbsorptionParams {
 impl Default for TacticalAbsorptionParams {
     fn default() -> Self {
         Self {
-            max_initial_sl_pct: 0.15,
             squeeze_threshold: 0.50,
             vol_z_threshold: 2.0,
             min_activation_score: default_min_activation_score(),
@@ -502,10 +471,6 @@ fn default_range_breakout_vol_z() -> f64 {
 
 fn default_range_min_rr_ratio() -> f64 {
     1.50
-}
-
-fn default_pullback_max_initial_sl_pct() -> f64 {
-    0.15
 }
 
 fn default_pullback_min_directional_force() -> f64 {

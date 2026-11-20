@@ -75,7 +75,6 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     config.arbiter.chaos_veto_threshold = 0.65;
     config.arbiter.min_natr_threshold = 0.0010;
     config.risk_management.risk_base.leverage = 20.0;
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15; // Trần 15% ROE (0.75% giá = 15 giá)
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
@@ -103,14 +102,13 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     }));
 
     let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
-    // 🛡️ [TODO-AUDIT-NEW-04]: Proposal có SL cấu trúc rộng (30% ROE > 15% ROE) nhưng an toàn thanh lý sàn
-    // PHẢI được APPROVE và giữ nguyên SL thô để RiskManager::clamp_sl_price kẹp lại tại mod.rs!
-    assert!(decision.is_approved, "Proposal có SL cấu trúc 30% ROE (> 15% ROE) PHẢI được APPROVE!");
+    // 🛡️ Chặng 3A: Proposal có SL cấu trúc rộng (1.5% giá = 30% ROE) nhưng vẫn nhỏ hơn safe_liq (~3.33%)
+    // PHẢI được APPROVE và giữ nguyên SL thô để RiskManager::prepare_entry_order tự thu nhỏ size ($Risk Parity)!
+    assert!(decision.is_approved, "Proposal có SL cấu trúc 1.5% giá (< safe_liq) PHẢI được APPROVE!");
     assert_eq!(decision.winning_scanner, Some(ScannerId::TrendPullback));
-    assert_eq!(decision.final_sl, Some(1970.0), "Arbiter phải giữ nguyên SL thô 1970.0 để mod.rs:332 clamp!");
+    assert_eq!(decision.final_sl, Some(1970.0), "Arbiter phải giữ nguyên SL thô 1970.0!");
     assert_eq!(decision.auction_ledger.len(), 1);
     assert_eq!(decision.auction_ledger[0].status, AuctionStatus::Won);
-    assert!(decision.auction_ledger[0].reason.contains("passed to RiskManager for clamping"));
 }
 
 #[test]
@@ -150,7 +148,6 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
     let mut config = HeliosConfigV3::default();
     config.arbiter.min_confidence_threshold = 0.50;
     config.risk_management.risk_base.leverage = 20.0;
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
@@ -222,7 +219,6 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
     config.arbiter.chaos_veto_threshold = 0.65;
     config.arbiter.min_natr_threshold = 0.0010;
     config.risk_management.risk_base.leverage = 20.0;
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
@@ -408,8 +404,6 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
     let mut config = HeliosConfigV3::default();
     config.arbiter.min_confidence_threshold = 0.50;
     config.risk_management.risk_base.leverage = 20.0;
-    config.tactical_sniper.range.max_initial_sl_pct = 0.15;
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
 
     // Cấu hình thị trường RangeBound (ADX = 12.0 < 25.0, ER = 0.10 < 0.35, Squeeze = 0.50)
     let mut sensors = HeliosSensors::default();
@@ -506,8 +500,6 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
     let mut config = HeliosConfigV3::default();
     config.arbiter.min_confidence_threshold = 0.50;
     config.risk_management.risk_base.leverage = 20.0;
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
-    config.tactical_sniper.momentum.max_initial_sl_pct = 0.15;
 
     // Cấu hình thị trường Trending mạnh mẽ (ADX = 32.0 >= 25.0, ER = 0.45 >= 0.35)
     let mut sensors = HeliosSensors::default();
@@ -607,8 +599,6 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
     let mut config = HeliosConfigV3::default();
     config.arbiter.min_confidence_threshold = 0.50;
     config.risk_management.risk_base.leverage = 20.0;
-    config.tactical_sniper.pullback.max_initial_sl_pct = 0.15;
-    config.tactical_sniper.momentum.max_initial_sl_pct = 0.15;
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);

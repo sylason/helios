@@ -211,11 +211,12 @@ impl TacticalScanner for AbsorptionScanner {
             SignalType::Long => low - buffer,
             SignalType::Short => high + buffer,
         };
+        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
         let sl = RiskManager::sanitize_structural_sl(
             signal_type == SignalType::Long,
             close,
             raw_sl,
-            0.0015,
+            min_sl_pct,
             buffer,
         );
 

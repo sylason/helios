@@ -16,12 +16,11 @@ use std::collections::HashMap;
 use ferro_trade::optimizer::params::ParamValue;
 use ferro_trade::optimizer::DnaMappable;
 use ferro_trade::strategy::{InitContext, Strategy, TickContext};
-use ferro_trade::broker::policies::RiskPolicy;
 
 use crate::config::HeliosConfigV3;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
-use crate::arbiter::{HeliosArbiter, SignalType, ScannerId, AuctionStatus};
+use crate::arbiter::{HeliosArbiter, AuctionStatus};
 use crate::risk::RiskManager;
 use tracing::warn;
 
@@ -107,18 +106,16 @@ impl Strategy for HeliosStrategyV3 {
         let pos = tick.position();
         let is_pos_open = pos.is_open();
 
-        // 1. Quản lý Rủi ro / Trailing Stop (Chạy mỗi nến khi có vị thế)
-        RiskManager::manage_trailing_stop(
-            &self.config,
-            &self.matrix,
-            tick,
-            &self.sensors,
-            self.debug_mode
-        );
-
-        // 2. Strict Exclusive Order: Nếu đang có vị thế mở thì không mở lệnh mới
+        // 1. Strict Exclusive Order: Quản lý Trailing Stop & Thoát ngay nếu đang có vị thế mở
         if is_pos_open {
-            return; 
+            RiskManager::manage_trailing_stop(
+                &self.config,
+                &self.matrix,
+                tick,
+                &self.sensors,
+                self.debug_mode,
+            );
+            return;
         }
 
         // 🎯 KHỐI 3 (TASK-ARB-05 / TODO-AUDIT-NEW-54): Đánh giá Gatekeeper & Đấu thầu tập trung 1 lần duy nhất tại Arbiter
@@ -155,140 +152,47 @@ impl Strategy for HeliosStrategyV3 {
         }
 
         if decision.is_approved {
-            if let Some(signal) = decision.final_signal {
-                // 4. [ARCH-COOLDOWN-SEPARATION]: Cầu Dao Cooldown VETO được độc quyền sở hữu và thực thi
-                // bởi Bot Engine (AssetActor) dựa trên PnL thực tế của tài khoản (Net PnL).
-                // Helios Strategy chuyên tâm 100% vào việc sinh tín hiệu Alpha, không tự ý can thiệp Cooldown.
-                let leverage = self.config.risk_management.risk_base.leverage.max(1.0);
-                let is_long = signal == SignalType::Long;
-                
-                // [FLAW-TSL.8: FALLBACK HIERARCHY]
-                // Đọc trần ROE của Playbook chiến thắng, fallback về default_sl_roe_cap nếu không có tag
-                let playbook_max_sl_roe = match decision.winning_scanner {
-                    Some(ScannerId::TrendPullback) => self.config.tactical_sniper.pullback.max_initial_sl_pct,
-                    Some(ScannerId::MomentumIgnition) => self.config.tactical_sniper.momentum.max_initial_sl_pct,
-                    Some(ScannerId::RangeOscillator) => self.config.tactical_sniper.range.max_initial_sl_pct,
-                    Some(ScannerId::ClimaxReversal) => self.config.tactical_sniper.reversal.max_initial_sl_pct,
-                    Some(ScannerId::AbsorptionScout) => self.config.tactical_sniper.absorption.max_initial_sl_pct,
-                    None => self.config.risk_management.stop_management.default_sl_roe_cap,
-                };
+            // 🛡️ [ARCH-COOLDOWN-SEPARATION]: Bot Engine (AssetActor) độc quyền Cooldown theo Net PnL.
+            // RiskManager::prepare_entry_order lo trọn thẩm định SL thanh lý & định cỡ $Risk Parity sau ma sát.
+            let Some(plan) = RiskManager::prepare_entry_order(
+                &self.config,
+                &decision,
+                tick,
+                &self.sensors,
+                self.debug_mode,
+            ) else {
+                return;
+            };
 
-                let min_initial_sl_pct = self.config.risk_management.stop_management.min_initial_sl_pct;
-                let risk_base = &self.config.risk_management.risk_base;
-
-                let raw_sl = decision.final_sl.unwrap_or_else(|| {
-                    RiskManager::get_initial_sl(
-                        tick,
-                        &self.sensors,
-                        is_long,
-                        self.config.risk_management.stop_management.base_sl_atr,
-                        playbook_max_sl_roe,
-                        min_initial_sl_pct,
-                        leverage,
-                        risk_base.maintenance_margin_rate,
-                        risk_base.taker_fee_rate,
-                        risk_base.liquidation_buffer_ratio,
-                    )
-                });
-                
-                let price = tick.closes()[tick.i];
-                // 1. Kẹp SL cấu trúc trong vùng an toàn thanh lý sàn (Bảo toàn khoảng thở cấu trúc)
-                let initial_sl = RiskManager::clamp_sl_price(
-                    price,
-                    raw_sl,
-                    is_long,
-                    crate::risk::GLOBAL_HARD_MAX_ROE,
-                    min_initial_sl_pct,
-                    leverage,
-                    risk_base.maintenance_margin_rate,
-                    risk_base.taker_fee_rate,
-                    risk_base.liquidation_buffer_ratio,
-                );
-
-                // 2. 🛡️ [TODO-AUDIT-NEW-37 / TASK-FORENSIC-01]: Định cỡ vị thế động theo $Risk Parity (Dynamic De-leverage)
-                // Ngân sách rủi ro vốn tài khoản = percent_per_trade * playbook_max_sl_roe
-                // Bảo đảm SL cấu trúc càng rộng thì size tự động giảm tuyến tính để số tiền mất cố định.
-                let effective_equity_risk = risk_base.percent_per_trade * playbook_max_sl_roe;
-                let size = RiskManager::calculate_dynamic_size(
-                    tick.equity, 
-                    effective_equity_risk, 
-                    price,
-                    initial_sl,
-                    leverage,
-                    risk_base.min_order_usd, 
-                    risk_base.max_cap_fraction,
-                );
-
-                // Chốt chặn Capital Starvation Guard (TODO-MATH-03):
-                // Nếu tài khoản không đủ vốn để đạt min_order_usd hoặc size không hợp lệ,
-                // hủy bỏ mở lệnh ngay lập tức để không gửi lệnh ảo tick.buy/sell(Some(0.0))
-                // và triệt tiêu nguy cơ downstream nhầm tưởng size None rồi All-in 100%.
-                if size <= 0.0 || !size.is_finite() {
-                    if self.debug_mode {
-                        warn!(
-                            "🛑 [CAPITAL STARVATION VETO] Bar: {} | Equity: {:.2} | Lev: {:.1}x | Signal: {:?} -> Size <= 0.0 (Order Aborted)",
-                            tick.i, tick.equity, leverage, signal
-                        );
-                    }
-                    return;
+            let sl_clamped_note = if plan.was_sl_clamped_to_liq {
+                if let Some(ref mut ledger) = self.defense_ledger {
+                    ledger.on_sl_clamped(true);
                 }
-                
-                // Ghi nhận kẹp SL vào Sổ cái nếu có
-                let hard_cap_sl = RiskManager::clamp_sl_price(
-                    price,
-                    raw_sl,
-                    is_long,
-                    0.15,
-                    min_initial_sl_pct,
-                    leverage,
-                    risk_base.maintenance_margin_rate,
-                    risk_base.taker_fee_rate,
-                    risk_base.liquidation_buffer_ratio,
-                );
-                let is_hard_clamped = (raw_sl - hard_cap_sl).abs() > 1e-4;
-                let is_playbook_clamped = (raw_sl - initial_sl).abs() > 1e-4;
-                let sl_clamped_note = if is_hard_clamped {
-                    if let Some(ref mut ledger) = self.defense_ledger {
-                        ledger.on_sl_clamped(true);
-                    }
-                    Some("CLAMPED: HARD ROE CAP 15%")
-                } else if is_playbook_clamped {
-                    if let Some(ref mut ledger) = self.defense_ledger {
-                        ledger.on_sl_clamped(false);
-                    }
-                    Some("CLAMPED: PLAYBOOK CAP")
-                } else {
-                    None
-                };
+                Some("CLAMPED: LIQ GUARD")
+            } else {
+                None
+            };
 
-                let tag = decision.winning_scanner.map(|s| s.as_str().to_string());
+            if plan.is_long {
+                tick.buy(Some(plan.size_fraction), None, None, Some(plan.policy), plan.tag);
+            } else {
+                tick.sell(Some(plan.size_fraction), None, None, Some(plan.policy), plan.tag);
+            }
 
-                let policy = Some(RiskPolicy::FixedPrice {
-                    sl_price: Some(initial_sl),
-                    tp_price: decision.final_tp,
-                });
-
-                if is_long {
-                    tick.buy(Some(size), None, None, policy, tag);
-                } else {
-                    tick.sell(Some(size), None, None, policy, tag);
-                }
-
-                // 🎯 QUANT DECISION TELEMETRY: Dựng biên bản kiểm toán quyết định phê duyệt mở lệnh
-                if self.telemetry_enabled {
-                    self.last_decision_telemetry = Some(DecisionCardFormatter::format_approved_card(
-                        tick,
-                        &self.sensors,
-                        &self.matrix,
-                        signal,
-                        &decision,
-                        price,
-                        initial_sl,
-                        size,
-                        leverage,
-                        sl_clamped_note,
-                    ));
-                }
+            // 🎯 QUANT DECISION TELEMETRY: Dựng biên bản kiểm toán quyết định phê duyệt mở lệnh
+            if self.telemetry_enabled {
+                self.last_decision_telemetry = Some(DecisionCardFormatter::format_approved_card(
+                    tick,
+                    &self.sensors,
+                    &self.matrix,
+                    plan.signal,
+                    &decision,
+                    plan.entry_price,
+                    plan.initial_sl,
+                    plan.size_fraction,
+                    plan.leverage,
+                    sl_clamped_note,
+                ));
             }
         } else {
             // Cập nhật Sổ Cái các cú VETO từ chối mở lệnh
@@ -333,7 +237,7 @@ impl Strategy for HeliosStrategyV3 {
                     if should_emit {
                         let record_ts = if candle_ts > 0 { candle_ts } else { tick.i as i64 };
                         self.last_veto_signature = Some((primary_veto, record_ts));
-                        let price = tick.closes()[tick.i];
+                        let price = tick.closes().get(tick.i).copied().unwrap_or(0.0);
                         let leverage = self.config.risk_management.risk_base.leverage.max(1.0);
                         self.last_decision_telemetry = Some(DecisionCardFormatter::format_veto_card(
                             tick,
