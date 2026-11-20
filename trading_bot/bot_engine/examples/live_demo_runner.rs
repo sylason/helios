@@ -46,8 +46,7 @@ const REOPT_INTERVAL_MINS: i64 = 240;      // Tần suất chạy GA Re-Optimize
 // 4. Tài khoản, Đòn bẩy & Quản trị Vị thế (Tương thích 1:1 với walk_forward_smart_seed)
 const INITIAL_CASH: f64 = 60.0;            // Vốn khởi tạo ($60)
 const LEVERAGE: f64 = 20.0;                // Đòn bẩy tài khoản tiêu chuẩn (20x)
-const NUKE_LEVERAGE: f64 = 50.0;           // Đòn bẩy chiến lược Nuke độc lập (50x)
-const PERCENT_PER_TRADE: f64 = 0.20;       // Tỷ lệ vốn ký quỹ mỗi lệnh (20% vốn)
+const RISK_PER_TRADE_PCT: f64 = 0.015;     // Ngân sách rủi ro ròng mỗi lệnh (1.5% vốn)
 const MIN_ORDER_USD: f64 = 21.0;           // Kích thước lệnh tối thiểu sàn cho phép ($21)
 const MAX_CAPITAL_FRACTION: f64 = 0.25;    // Trần tỷ lệ ký quỹ tối đa trên mỗi vị thế (25% vốn)
 const COMMISSION_RATE: f64 = 0.0004;       // Tỷ lệ phí giao dịch (0.04% Maker/Taker Binance Futures)
@@ -69,7 +68,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     info!("🚀 Khởi động Trading Bot Demo ({})...", SYMBOL);
     info!("🎯 Chế độ thực thi: {:?}", EXECUTION_MODE);
-    info!("💰 Vốn ban đầu: ${:.2} | Đòn bẩy: {:.0}x (Nuke: {:.0}x)", INITIAL_CASH, LEVERAGE, NUKE_LEVERAGE);
+    info!("💰 Vốn ban đầu: ${:.2} | Đòn bẩy: {:.0}x | Risk/Lệnh: {:.2}%", INITIAL_CASH, LEVERAGE, RISK_PER_TRADE_PCT * 100.0);
 
     // 2. Nạp cấu hình từ .env
     let _config = AppConfig::from_env();
@@ -317,10 +316,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
     strategy_inst.debug_mode = true;
     strategy_inst.config.risk_management.risk_base.leverage = LEVERAGE;
-    strategy_inst.config.risk_management.risk_base.nuke_leverage = NUKE_LEVERAGE;
-    strategy_inst.config.risk_management.risk_base.percent_per_trade = PERCENT_PER_TRADE;
+    strategy_inst.config.risk_management.risk_base.risk_per_trade_pct = RISK_PER_TRADE_PCT;
     strategy_inst.config.risk_management.risk_base.min_order_usd = MIN_ORDER_USD;
-    strategy_inst.config.risk_management.risk_base.max_cap_fraction = MAX_CAPITAL_FRACTION;
+    strategy_inst.config.risk_management.risk_base.max_margin_pct = MAX_CAPITAL_FRACTION;
     let strategy = Box::new(strategy_inst);
 
     let engine_config = EngineConfig {
