@@ -258,6 +258,22 @@ impl OrderExecutor {
         }
     }
 
+    /// Trích xuất giá Take Profit mục tiêu từ RiskPolicy::FixedPrice { tp_price, .. }
+    /// hoặc từ trường new_tp_price của Action::UpdateTradeSlTp.
+    pub fn extract_tp_price(action: &Action) -> Option<f64> {
+        match action {
+            Action::Buy { policy, .. } | Action::Sell { policy, .. } => {
+                if let Some(RiskPolicy::FixedPrice { tp_price, .. }) = policy {
+                    *tp_price
+                } else {
+                    None
+                }
+            }
+            Action::UpdateTradeSlTp { new_tp_price, .. } => *new_tp_price,
+            _ => None,
+        }
+    }
+
     /// Tính toán khối lượng giao dịch hợp lệ
     pub fn calculate_order_size(&self, risk_usdt: f64, current_price: f64, leverage: f64) -> Result<f64, BotError> {
         if current_price <= 0.0 {
@@ -911,5 +927,31 @@ mod tests {
         // 5. Action ClosePosition -> None
         let close_action = Action::ClosePosition { portion: 1.0 };
         assert_eq!(OrderExecutor::extract_sl_price(&close_action), None);
+    }
+
+    #[test]
+    fn test_extract_tp_price_from_action() {
+        let buy_v3 = Action::Buy {
+            size: 1.0,
+            limit: None,
+            stop: None,
+            policy: Some(RiskPolicy::FixedPrice { sl_price: Some(1950.0), tp_price: Some(2100.0) }),
+            tag: None,
+        };
+        assert_eq!(OrderExecutor::extract_tp_price(&buy_v3), Some(2100.0));
+
+        let update_sl_only = Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(1990.0),
+            new_tp_price: None,
+        };
+        assert_eq!(OrderExecutor::extract_tp_price(&update_sl_only), None);
+
+        let update_tp = Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: None,
+            new_tp_price: Some(2150.0),
+        };
+        assert_eq!(OrderExecutor::extract_tp_price(&update_tp), Some(2150.0));
     }
 }

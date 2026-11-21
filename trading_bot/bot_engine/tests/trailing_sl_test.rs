@@ -75,6 +75,7 @@ fn test_live_trailing_sl_generation() {
         entry_price: 1800.0,
         entry_timestamp: candles[last_bar - 4].timestamp,
         live_entry_bar: last_bar - 4,
+        initial_sl_price: Some(1790.0),
         current_sl_price: Some(1790.0),
         current_tp_price: None,
         opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
@@ -119,6 +120,7 @@ fn test_ratchet_protection() {
         entry_price: 1800.0,
         entry_timestamp: candles[last_bar - 5].timestamp,
         live_entry_bar: last_bar - 5,
+        initial_sl_price: Some(1790.0),
         current_sl_price: Some(1847.23),
         current_tp_price: None,
         opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
@@ -153,6 +155,7 @@ fn test_short_position_trailing() {
         entry_price: 1800.0,
         entry_timestamp: candles[last_bar - 4].timestamp,
         live_entry_bar: last_bar - 4,
+        initial_sl_price: Some(1810.0),
         current_sl_price: Some(1810.0), // Old SL above entry
         current_tp_price: None,
         opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
@@ -194,6 +197,7 @@ fn test_zombie_stagnant_decay() {
         entry_price: 1800.0,
         entry_timestamp: candles[last_bar - 60].timestamp,
         live_entry_bar: last_bar - 60,
+        initial_sl_price: Some(1790.0),
         current_sl_price: Some(1790.0),
         current_tp_price: None,
         opening_playbook_tag: Some("RANGE_OSC".to_string()),
@@ -249,6 +253,7 @@ fn test_high_watermark_buffer_bleed_resilience() {
         entry_price: 1800.0,
         entry_timestamp: entry_ts,
         live_entry_bar: 0,
+        initial_sl_price: Some(1790.0),
         current_sl_price: Some(1840.0), // SL đã dời lên 1840 nhờ đỉnh 1850
         current_tp_price: None,
         opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
@@ -293,6 +298,7 @@ fn test_stagnant_capital_release_with_trimmed_buffer() {
         entry_price: 1800.0,
         entry_timestamp: entry_ts,
         live_entry_bar: 0,
+        initial_sl_price: Some(1790.0),
         current_sl_price: Some(1790.0),
         current_tp_price: None,
         opening_playbook_tag: Some("RANGE_OSC".to_string()),
@@ -317,7 +323,79 @@ fn test_stagnant_capital_release_with_trimmed_buffer() {
     assert!(found_close_action, "Phải phát Action::ClosePosition khi vị thế ngâm 3,000 nến vượt trần 2,880 nến!");
 }
 
+#[test]
+fn test_immutable_initial_sl_preserves_one_r_after_be_move() {
+    // 1. Tạo dữ liệu warmup ATR ~1.0 kết thúc quanh $2000, giá lên $2020 (+20 = 1.0R so với initial_sl 1980, nhưng = 10R nếu rơi về ATR*2!)
+    let candles_stage1 = create_mock_candles(2000.0, &[2008.0, 2015.0, 2020.0]);
+    let last_bar1 = candles_stage1.len() - 1;
 
+    let mut strategy = HeliosStrategyV3::default();
+    strategy.update_from_dna(&get_mock_dna());
 
+    // current_sl_price = 2005 (đã dời lên phía lãi!), initial_sl_price = 1980 (bất biến -> 1R = 20.0)
+    let pos_stage1 = LivePositionState {
+        symbol: "ETHUSDT".to_string(),
+        position_amt: 1.0,
+        entry_price: 2000.0,
+        entry_timestamp: candles_stage1[last_bar1 - 2].timestamp,
+        live_entry_bar: last_bar1 - 2,
+        initial_sl_price: Some(1980.0),
+        current_sl_price: Some(2005.0),
+        current_tp_price: None,
+        opening_playbook_tag: Some("TREND_PB".to_string()),
+        highest_favorable_price: 2020.0,
+        peak_timestamp: candles_stage1[last_bar1].timestamp,
+    };
 
+    let actions1 = HeliosBridge::evaluate_live_tick(
+        "ETHUSDT",
+        &candles_stage1,
+        0,
+        Some(&pos_stage1),
+        &mut strategy,
+        1000.0,
+        None,
+    );
+    let moved_prematurely = actions1.iter().any(|a| matches!(a, Action::UpdateTradeSlTp { .. }));
+    assert!(
+        !moved_prematurely,
+        "Tại +1.0R (2020 vs 1980) < be_trigger_r (1.2R), KHÔNG được kích hoạt khóa lãi nhầm theo ATR fallback!"
+    );
+
+    // 2. Giá tiến lên $2075 (+75 = 3.75R >= mega_trend_r 3.5R theo initial_sl = 1980) -> phải dời SL >= 2041.25
+    let candles_stage2 = create_mock_candles(2000.0, &[2020.0, 2045.0, 2075.0]);
+    let last_bar2 = candles_stage2.len() - 1;
+    let pos_stage2 = LivePositionState {
+        symbol: "ETHUSDT".to_string(),
+        position_amt: 1.0,
+        entry_price: 2000.0,
+        entry_timestamp: candles_stage2[last_bar2 - 2].timestamp,
+        live_entry_bar: last_bar2 - 2,
+        initial_sl_price: Some(1980.0),
+        current_sl_price: Some(2005.0),
+        current_tp_price: None,
+        opening_playbook_tag: Some("TREND_PB".to_string()),
+        highest_favorable_price: 2075.0,
+        peak_timestamp: candles_stage2[last_bar2].timestamp,
+    };
+
+    let actions2 = HeliosBridge::evaluate_live_tick(
+        "ETHUSDT",
+        &candles_stage2,
+        0,
+        Some(&pos_stage2),
+        &mut strategy,
+        1000.0,
+        None,
+    );
+    let new_sl = actions2.iter().find_map(|a| match a {
+        Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. } => Some(*sl),
+        _ => None,
+    });
+    assert!(
+        new_sl.map(|sl| sl > 2040.0).unwrap_or(false),
+        "Tại +3.75R theo 1R=20, phải dời SL khóa lãi Mega Trend > 2040.0! Thực tế: {:?}",
+        new_sl
+    );
+}
 

@@ -5,7 +5,7 @@ use tracing::{info, error};
 use crate::error::BotError;
 use crate::models::models::Candle;
 use crate::models::account_state::{AccountState, PositionState, AccountEvent};
-use crate::controller::asset_actor::LivePositionState;
+use crate::controller::asset_actor::{compute_price_return, LivePositionState};
 use crate::execution::engine::{ExecutionEngine, ExecutionCore};
 use crate::execution::order_executor::OrderExecutor;
 use ferro_trade::broker::actions::Action;
@@ -32,6 +32,8 @@ pub struct BinanceLiveExecutionEngine {
     pub pending_playbook_tag: Option<String>,
     /// [TODO-AUDIT-NEW-10] Giá Stop Loss ban đầu đang chờ đồng bộ từ Action mở lệnh (chống race condition khi PositionUpdate đến trước SL order)
     pub pending_initial_sl: Option<f64>,
+    /// Giá Take Profit ban đầu đang chờ đồng bộ từ Action mở lệnh (phục vụ đồng bộ current_tp_price trên Live)
+    pub pending_initial_tp: Option<f64>,
 }
 
 impl BinanceLiveExecutionEngine {
@@ -54,6 +56,7 @@ impl BinanceLiveExecutionEngine {
             pending_closed_fill: None,
             pending_playbook_tag: None,
             pending_initial_sl: None,
+            pending_initial_tp: None,
         }
     }
 
@@ -69,11 +72,7 @@ impl BinanceLiveExecutionEngine {
             let exit_p = *exit_price;
             let r_pnl = *realized_pnl;
 
-            let raw_price_ret = if is_long {
-                (exit_p - entry_price) / entry_price.max(1e-5)
-            } else {
-                (entry_price - exit_p) / entry_price.max(1e-5)
-            };
+            let raw_price_ret = compute_price_return(is_long, entry_price, exit_p);
             let leverage = self.core.leverage.max(1.0);
             let pnl_pct = raw_price_ret * leverage * 100.0;
 
@@ -176,23 +175,35 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
         bar_idx: usize,
     ) -> Result<(), BotError> {
         match action {
-            Action::UpdateTradeSlTp { new_sl_price, .. } => {
+            Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } => {
                 if let Some(ref mut pos) = self.live_position {
+                    // Chỉ cập nhật SL/TP động; TUYỆT ĐỐI giữ nguyên initial_sl_price bất biến làm mỏ neo 1R
                     pos.current_sl_price = *new_sl_price;
+                    if new_tp_price.is_some() {
+                        pos.current_tp_price = *new_tp_price;
+                    }
                     info!("🔄 [{}] LiveEngine đã đồng bộ current_sl_price = {:?}", self.core.symbol, new_sl_price);
                 }
             }
             Action::Buy { tag, .. } | Action::Sell { tag, .. } => {
                 self.pending_playbook_tag = tag.clone();
                 let initial_sl = OrderExecutor::extract_sl_price(action);
+                let initial_tp = OrderExecutor::extract_tp_price(action);
                 self.pending_initial_sl = initial_sl;
+                self.pending_initial_tp = initial_tp;
                 if let Some(ref mut pos) = self.live_position {
                     pos.live_entry_bar = bar_idx;
                     if tag.is_some() {
                         pos.opening_playbook_tag = tag.clone();
                     }
                     if initial_sl.is_some() {
+                        if pos.initial_sl_price.is_none() {
+                            pos.initial_sl_price = initial_sl;
+                        }
                         pos.current_sl_price = initial_sl;
+                    }
+                    if initial_tp.is_some() {
+                        pos.current_tp_price = initial_tp;
                     }
                 }
             }
@@ -253,6 +264,12 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                                 }
                                 live_pos.current_sl_price = sl;
                             }
+                            if live_pos.initial_sl_price.is_none() {
+                                live_pos.initial_sl_price = live_pos.current_sl_price;
+                            }
+                            if live_pos.current_tp_price.is_none() && self.pending_initial_tp.is_some() {
+                                live_pos.current_tp_price = self.pending_initial_tp;
+                            }
                         } else {
                             let current_time = chrono::Utc::now().timestamp_millis();
                             let mark_price = if *position_amt != 0.0 {
@@ -284,8 +301,9 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                                 entry_price: *entry_price,
                                 entry_timestamp: current_time,
                                 live_entry_bar: 0,
+                                initial_sl_price: active_sl,
                                 current_sl_price: active_sl,
-                                current_tp_price: None,
+                                current_tp_price: self.pending_initial_tp,
                                 opening_playbook_tag: tag,
                                 highest_favorable_price: init_peak,
                                 peak_timestamp: current_time,
@@ -294,6 +312,7 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                     } else {
                         self.pending_playbook_tag = None;
                         self.pending_initial_sl = None;
+                        self.pending_initial_tp = None;
                         if let Some(pos) = self.live_position.take() {
                             self.last_closed_pos_snapshot = Some(pos);
                             self.try_assemble_closed_trade();
@@ -304,6 +323,14 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
             AccountEvent::OrderTradeUpdate { symbol, order_status, avg_price, order_type, realized_pnl, .. } => {
                 if symbol == &self.core.symbol {
                     self.is_submitting_order = false;
+                    // Nếu lệnh mở bị từ chối/hủy khi đang flat -> dọn pending tránh nhiễm sang vị thế adopt sau này
+                    if matches!(order_status.as_str(), "REJECTED" | "EXPIRED" | "CANCELED")
+                        && self.live_position.is_none()
+                    {
+                        self.pending_playbook_tag = None;
+                        self.pending_initial_sl = None;
+                        self.pending_initial_tp = None;
+                    }
                     // Nếu lệnh đóng khớp thành công (FILLED và có realized_pnl hoặc đang có/vừa có vị thế)
                     if order_status == "FILLED" && (*realized_pnl != 0.0 || self.live_position.is_some() || self.last_closed_pos_snapshot.is_some()) {
                         let now_ts = chrono::Utc::now().timestamp_millis();
@@ -560,7 +587,7 @@ mod tests {
         assert_eq!(pos.current_sl_price, Some(58_500.0));
         assert_eq!(pos.opening_playbook_tag, Some("TREND_PB".to_string()));
 
-        // 5. Khi vị thế đóng về 0.0 -> pending_initial_sl được dọn dẹp sạch sẽ
+        // 5. Khi vị thế đóng về 0.0 -> pending_initial_sl & pending_initial_tp được dọn dẹp sạch sẽ
         engine.on_account_event(&AccountEvent::PositionUpdate {
             symbol: "BTCUSDT".into(),
             position_amt: 0.0,
@@ -568,6 +595,90 @@ mod tests {
             unrealized_profit: 0.0,
         }).await;
         assert_eq!(engine.pending_initial_sl, None);
+        assert_eq!(engine.pending_initial_tp, None);
         assert!(engine.get_position().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_initial_sl_stays_immutable_and_preserves_tp() {
+        let mut engine = create_test_engine();
+
+        // 1. Mở vị thế Long với initial_sl = 58_500 và Fixed-TP = 63_000
+        let open_action = Action::Buy {
+            size: 1.0,
+            limit: None,
+            stop: None,
+            policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                sl_price: Some(58_500.0),
+                tp_price: Some(63_000.0),
+            }),
+            tag: Some("TREND_PB".to_string()),
+        };
+        let _ = engine.execute_action_ctx(&open_action, 60_000.0, 1000, 10).await;
+
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1.0,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+
+        let pos_open = engine.get_position().unwrap();
+        assert_eq!(pos_open.initial_sl_price, Some(58_500.0));
+        assert_eq!(pos_open.current_sl_price, Some(58_500.0));
+        assert_eq!(pos_open.current_tp_price, Some(63_000.0));
+
+        // 2. Gửi Trailing SL vượt Entry lên 60_200 với new_tp_price = None
+        let update_action = Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(60_200.0),
+            new_tp_price: None,
+        };
+        let _ = engine.execute_action_ctx(&update_action, 61_500.0, 2000, 15).await;
+
+        let pos_after = engine.get_position().unwrap();
+        assert_eq!(pos_after.current_sl_price, Some(60_200.0), "SL động phải lên 60_200");
+        assert_eq!(pos_after.initial_sl_price, Some(58_500.0), "initial_sl_price PHẢI giữ nguyên 58_500 bất biến!");
+        assert_eq!(pos_after.current_tp_price, Some(63_000.0), "Fixed-TP KHÔNG được bị xóa khi cập nhật Trailing SL!");
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_subcent_token_closed_trade_pnl_pct() {
+        let mut engine = create_test_engine();
+
+        // Token mệnh giá siêu nhỏ $0.000001 -> tăng +5% lên $0.00000105 (đòn bẩy 20x -> +100% ROE)
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1_000_000.0,
+            entry_price: 0.000001,
+            unrealized_profit: 0.0,
+        }).await;
+
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 0.0,
+            entry_price: 0.000001,
+            unrealized_profit: 0.0,
+        }).await;
+
+        engine.on_account_event(&AccountEvent::OrderTradeUpdate {
+            symbol: "BTCUSDT".into(),
+            side: "SELL".into(),
+            order_type: "STOP_MARKET".into(),
+            order_status: "FILLED".into(),
+            avg_price: 0.00000105,
+            orig_qty: 1_000_000.0,
+            executed_qty: 1_000_000.0,
+            client_order_id: "tsl-pepe".into(),
+            order_id: 1001,
+            realized_pnl: 0.05,
+        }).await;
+
+        let closed = engine.take_last_closed_trade().expect("Phải lắp ghép thành công ClosedTrade!");
+        assert!(
+            (closed.pnl_pct - 100.0).abs() < 1e-6,
+            "pnl_pct với token $0.000001 tăng 5% @ 20x phải là +100%, thực tế {}",
+            closed.pnl_pct
+        );
     }
 }

@@ -9,11 +9,26 @@ use ferro_trade::strategy::Strategy;
 use ferro_trade::broker::actions::Action;
 use ferro_trade::optimizer::DnaMappable;
 use helios::config::HeliosConfigV3;
+use helios::risk::RiskManager;
 use crate::models::account_state::AccountEvent;
 use crate::models::config::EngineConfig;
 use crate::execution::engine::ExecutionEngine;
-use crate::execution::paper_trader::ExitReason;
+use crate::execution::paper_trader::{ExitReason, PositionType};
 use crate::error::BotError;
+
+/// Tính tỷ suất biến động giá thô thuần túy (bất biến mệnh giá token, xử lý an toàn token < 1e-5 USD).
+/// Trả về `0.0` nếu `entry_price` hoặc `exit_price` không hữu hạn / `entry_price <= 0.0`.
+#[inline]
+pub fn compute_price_return(is_long: bool, entry_price: f64, exit_price: f64) -> f64 {
+    if !entry_price.is_finite() || entry_price <= 0.0 || !exit_price.is_finite() {
+        return 0.0;
+    }
+    if is_long {
+        (exit_price - entry_price) / entry_price
+    } else {
+        (entry_price - exit_price) / entry_price
+    }
+}
 
 /// Trạng thái Vị thế Đang Mở (Live Position Snapshot)
 /// Được chia sẻ giữa ExecutionEngine, AssetActor và Strategy
@@ -24,6 +39,9 @@ pub struct LivePositionState {
     pub entry_price: f64,
     pub entry_timestamp: i64,
     pub live_entry_bar: usize,
+    /// Mức Stop Loss khởi tạo bất biến khi mở lệnh (mỏ neo 1R = |entry - initial_sl|).
+    /// Không bao giờ bị ghi đè khi Trailing SL dời lên Net BE hoặc khóa lãi.
+    pub initial_sl_price: Option<f64>,
     pub current_sl_price: Option<f64>,
     pub current_tp_price: Option<f64>,
     pub opening_playbook_tag: Option<String>,
@@ -82,6 +100,22 @@ impl EngineCooldownGuard {
             return false;
         }
         current_bar_idx < self.locked_until_bar
+    }
+
+    /// Phân loại lệnh thoát Hòa Vốn (True Break-Even) bất biến theo đòn bẩy (1x..2000x).
+    /// So sánh tỷ suất giá ròng sau phí với vùng dung sai `2.0 * roundtrip_friction` (thay cho ngưỡng `-5% ROE` thiên vị 20x).
+    #[inline]
+    pub fn is_true_break_even(
+        is_net_win: bool,
+        exit_reason: Option<ExitReason>,
+        net_price_ret: f64,
+        roundtrip_friction: f64,
+    ) -> bool {
+        if is_net_win || exit_reason == Some(ExitReason::HardStopLoss) {
+            return false;
+        }
+        let tolerance = 2.0 * roundtrip_friction.max(0.0);
+        net_price_ret.is_finite() && net_price_ret > -tolerance
     }
 }
 
@@ -244,31 +278,40 @@ impl AssetActor {
             }
 
             let stop_cfg = &self.helios_config.risk_management.stop_management;
-            
-            // Phân định thắng/thua bằng Dual-Feed (tự động trừ phí sàn, không bẫy mệnh giá):
+            let roundtrip_friction = RiskManager::effective_friction(&self.helios_config.risk_management.risk_base)
+                .max(2.0 * self.config.commission_rate);
+
+            // Phân định thắng/thua bất biến mệnh giá & đòn bẩy bằng tỷ suất biến động giá + ma sát sàn:
             let (is_net_win, is_true_be, pnl_display, side_str) = if let Some(ref trade) = engine_closed_trade {
                 let is_win = trade.net_pnl > 0.0;
                 let display = format!("{:+.2} USD ({:+.2}%)", trade.net_pnl, trade.pnl_pct);
                 let side = format!("{:?}", trade.pos_type);
-                // True Break-Even: không phải Hard SL và mức lỗ chỉ là phí nhỏ (> hard_loss_roe_threshold * 100)
-                let is_be = !is_win 
-                    && trade.exit_reason != ExitReason::HardStopLoss 
-                    && trade.pnl_pct > (stop_cfg.hard_loss_roe_threshold * 100.0);
+                let raw_ret = compute_price_return(
+                    matches!(trade.pos_type, PositionType::Long),
+                    trade.entry_price,
+                    trade.exit_price,
+                );
+                let net_price_ret = raw_ret - roundtrip_friction;
+                let is_be = EngineCooldownGuard::is_true_break_even(
+                    is_win,
+                    Some(trade.exit_reason),
+                    net_price_ret,
+                    roundtrip_friction,
+                );
                 (is_win, is_be, display, side)
             } else if let Some(ref prev) = self.previous_position {
-                let side = if prev.position_amt > 0.0 { "LONG" } else { "SHORT" };
-                let raw_ret = if prev.position_amt > 0.0 {
-                    (current_close - prev.entry_price) / prev.entry_price.max(1e-5)
-                } else {
-                    (prev.entry_price - current_close) / prev.entry_price.max(1e-5)
-                };
-                let roundtrip_fee = 2.0 * self.config.commission_rate; // ~0.08%
-                let net_ret = raw_ret - roundtrip_fee;
-                let is_win = net_ret > 0.0;
-                let leverage = self.helios_config.risk_management.risk_base.leverage.max(1.0);
-                let hard_loss_thresh = stop_cfg.hard_loss_roe_threshold / leverage;
-                let is_be = !is_win && net_ret > hard_loss_thresh;
-                (is_win, is_be, format!("{:+.2}% Net", net_ret * 100.0), side.to_string())
+                let is_long = prev.position_amt > 0.0;
+                let side = if is_long { "LONG" } else { "SHORT" };
+                let raw_ret = compute_price_return(is_long, prev.entry_price, current_close);
+                let net_price_ret = raw_ret - roundtrip_friction;
+                let is_win = net_price_ret > 0.0;
+                let is_be = EngineCooldownGuard::is_true_break_even(
+                    is_win,
+                    None,
+                    net_price_ret,
+                    roundtrip_friction,
+                );
+                (is_win, is_be, format!("{:+.2}% Net", net_price_ret * 100.0), side.to_string())
             } else {
                 (false, false, "0.00 (Unknown)".to_string(), "UNKNOWN".to_string())
             };
@@ -788,7 +831,7 @@ impl AssetActor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::paper_trader::{PaperTradeRecord, PositionType, ExitReason};
+    use crate::execution::paper_trader::ExitReason;
 
     #[test]
     fn test_calculate_exponential_cooldown_with_hard_cap_45() {
@@ -856,59 +899,63 @@ mod tests {
 
     #[test]
     fn test_true_be_classification_logic() {
-        let hard_loss_thresh_roe = -0.05; // -5.0%
+        let friction = 0.0014; // Chuẩn Crypto Futures mặc định (2 * (0.04% fee + 0.03% slippage))
 
-        // Kịch bản A: Lệnh dính TrailingStopLoss ở sát Entry, lỗ nhẹ phí sàn -0.08%
-        let be_trade = PaperTradeRecord {
-            id: 1,
-            pos_type: PositionType::Long,
-            entry_price: 100.0,
-            exit_price: 100.05,
-            entry_timestamp: 1000,
-            exit_timestamp: 2000,
-            bars_held: 10,
-            exit_reason: ExitReason::TrailingStopLoss,
-            opening_playbook_tag: Some("TREND_PB".to_string()),
-            net_pnl: -0.05,
-            pnl_pct: -0.08,
-            equity_after: 59.95,
-            mfe_pct: 1.5,
-            mae_pct: -0.2,
+        // Kịch bản A: Lệnh dính TrailingStopLoss ở sát Entry, lỗ nhẹ phí sàn (-0.09% giá)
+        // Bất biến ở Spot 1x, Futures 20x lẫn 100x!
+        let raw_ret_a = compute_price_return(true, 100.0, 100.05); // +0.05% giá
+        let net_ret_a = raw_ret_a - friction; // -0.09% > -0.28% (2 * friction)
+        assert!(
+            EngineCooldownGuard::is_true_break_even(false, Some(ExitReason::TrailingStopLoss), net_ret_a, friction),
+            "Phải nhận diện là True Break-Even bất biến theo đòn bẩy!"
+        );
+
+        // Kịch bản B: Lệnh dính HardStopLoss dù nhỏ hay lớn -> TUYỆT ĐỐI KHÔNG phải True BE
+        assert!(
+            !EngineCooldownGuard::is_true_break_even(false, Some(ExitReason::HardStopLoss), -0.001, friction),
+            "HardStopLoss tuyệt đối không được coi là True BE!"
+        );
+
+        // Kịch bản C: Lỗ cấu trúc -0.8% giá (Spot 1x chỉ là -0.8% ROE, nhưng thực chất thua cấu trúc > 2*friction)
+        assert!(
+            !EngineCooldownGuard::is_true_break_even(false, Some(ExitReason::TrailingStopLoss), -0.008, friction),
+            "Lỗ cấu trúc -0.8% giá trên Spot 1x phải bị phạt Streak, không được coi là True BE!"
+        );
+
+        // Kịch bản D: Lệnh thắng ròng -> Không phải True BE
+        assert!(
+            !EngineCooldownGuard::is_true_break_even(true, Some(ExitReason::TrailingStopLoss), 0.005, friction),
+            "Lệnh thắng ròng phải đi nhánh reset streak!"
+        );
+    }
+
+    #[test]
+    fn test_compute_price_return_subcent_tokens_and_guards() {
+        // Token mệnh giá siêu nhỏ ($0.000001) tăng +5% lên $0.00000105 (lỗi cũ .max(1e-5) sẽ tính ra +0.5%!)
+        let long_ret = compute_price_return(true, 0.000001, 0.00000105);
+        assert!((long_ret - 0.05).abs() < 1e-12, "Long sub-cent return phải đúng 5%, thực tế {}", long_ret);
+
+        let short_ret = compute_price_return(false, 0.000001, 0.00000095);
+        assert!((short_ret - 0.05).abs() < 1e-12, "Short sub-cent return phải đúng 5%, thực tế {}", short_ret);
+
+        // Guard chống 0 / âm / NaN
+        assert_eq!(compute_price_return(true, 0.0, 100.0), 0.0);
+        assert_eq!(compute_price_return(true, f64::NAN, 100.0), 0.0);
+        assert_eq!(compute_price_return(true, 100.0, f64::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn test_cooldown_b1_disabled_by_default() {
+        let stop_cfg = helios::config::risk::RiskStopParams::default();
+        assert!(
+            !stop_cfg.enable_re_entry_cooldown,
+            "Cooldown B1: mặc định phải TẮT (false) để đánh giá Walk-Forward 5 Scanner độc lập!"
+        );
+        let guard = EngineCooldownGuard {
+            locked_until_bar: 999,
+            consecutive_losses: 5,
         };
-
-        let is_win = be_trade.net_pnl > 0.0;
-        let is_be = !is_win 
-            && be_trade.exit_reason != ExitReason::HardStopLoss 
-            && be_trade.pnl_pct > (hard_loss_thresh_roe * 100.0);
-
-        assert!(!is_win, "Không phải lệnh win thực tế");
-        assert!(is_be, "Phải được nhận diện là True Break-Even dung sai phí sàn!");
-
-        // Kịch bản B: Lệnh dính HardStopLoss (-12.0% ROE)
-        let hard_sl_trade = PaperTradeRecord {
-            id: 2,
-            pos_type: PositionType::Long,
-            entry_price: 100.0,
-            exit_price: 99.4,
-            entry_timestamp: 1000,
-            exit_timestamp: 1500,
-            bars_held: 3,
-            exit_reason: ExitReason::HardStopLoss,
-            opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
-            net_pnl: -1.5,
-            pnl_pct: -12.0,
-            equity_after: 58.5,
-            mfe_pct: 0.1,
-            mae_pct: -12.0,
-        };
-
-        let is_hard_win = hard_sl_trade.net_pnl > 0.0;
-        let is_hard_be = !is_hard_win 
-            && hard_sl_trade.exit_reason != ExitReason::HardStopLoss 
-            && hard_sl_trade.pnl_pct > (hard_loss_thresh_roe * 100.0);
-
-        assert!(!is_hard_win);
-        assert!(!is_hard_be, "Lệnh HardStopLoss tuyệt đối không được coi là True BE!");
+        assert!(!guard.should_veto(10, stop_cfg.enable_re_entry_cooldown));
     }
 
     #[test]
@@ -1039,6 +1086,7 @@ mod tests {
             entry_price: 50_000.0,
             entry_timestamp: 1000,
             live_entry_bar: 10,
+            initial_sl_price: Some(49_000.0),
             current_sl_price: Some(49_000.0),
             current_tp_price: None,
             opening_playbook_tag: Some("TREND_PB".to_string()),
@@ -1066,6 +1114,7 @@ mod tests {
             entry_price: 3_000.0,
             entry_timestamp: 1000,
             live_entry_bar: 5,
+            initial_sl_price: Some(3_100.0),
             current_sl_price: Some(3_100.0),
             current_tp_price: None,
             opening_playbook_tag: Some("REVERSAL".to_string()),
@@ -1091,6 +1140,7 @@ mod tests {
             entry_price: 50_000.0,
             entry_timestamp: 1000,
             live_entry_bar: 10,
+            initial_sl_price: Some(49_000.0),
             current_sl_price: Some(49_000.0),
             current_tp_price: None,
             opening_playbook_tag: Some("TREND_PB".to_string()),
@@ -1114,6 +1164,7 @@ mod tests {
             entry_price: 600.0,
             entry_timestamp: 1000,
             live_entry_bar: 2,
+            initial_sl_price: Some(580.0),
             current_sl_price: Some(580.0),
             current_tp_price: None,
             opening_playbook_tag: Some("ABSORPTION".to_string()),

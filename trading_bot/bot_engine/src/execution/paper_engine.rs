@@ -81,6 +81,10 @@ impl ExecutionEngine for PaperExecutionEngine {
                 pos.position_amt = pos_amt;
                 pos.entry_price = self.paper_trader.entry_price;
                 if playbook_tag.is_some() { pos.opening_playbook_tag = playbook_tag; }
+                // Bảo toàn initial_sl_price bất biến từ thời điểm mở lệnh
+                if pos.initial_sl_price.is_none() {
+                    pos.initial_sl_price = self.paper_trader.initial_sl_price;
+                }
                 // Luôn đồng bộ chuẩn xác mức SL/TP đã qua bộ lọc Monotonic Ratchet Guard của PaperTrader
                 pos.current_sl_price = self.paper_trader.current_sl_price;
                 pos.current_tp_price = self.paper_trader.current_tp_price;
@@ -93,6 +97,7 @@ impl ExecutionEngine for PaperExecutionEngine {
                     entry_price: self.paper_trader.entry_price,
                     entry_timestamp: timestamp,
                     live_entry_bar: bar_idx,
+                    initial_sl_price: self.paper_trader.initial_sl_price,
                     current_sl_price: self.paper_trader.current_sl_price,
                     current_tp_price: self.paper_trader.current_tp_price,
                     opening_playbook_tag: playbook_tag,
@@ -296,6 +301,40 @@ mod tests {
 
         engine.last_close = -50.0;
         assert_eq!(engine.get_equity(), 100.0);
+    }
+
+    #[tokio::test]
+    async fn test_paper_engine_preserves_immutable_initial_sl_after_trailing_update() {
+        let mut engine = create_test_engine(1000.0, 10.0);
+
+        let buy_action = Action::Buy {
+            size: 1.0,
+            limit: None,
+            stop: None,
+            policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                sl_price: Some(95.0),
+                tp_price: Some(115.0),
+            }),
+            tag: Some("TREND_PB".to_string()),
+        };
+        engine.execute_action_ctx(&buy_action, 100.0, 1_000, 1).await.unwrap();
+
+        let pos = engine.get_position().unwrap();
+        assert_eq!(pos.initial_sl_price, Some(95.0));
+        assert_eq!(pos.current_sl_price, Some(95.0));
+        assert_eq!(pos.current_tp_price, Some(115.0));
+
+        // Dời Trailing SL vượt lên trên Entry (Net BE / khóa lãi)
+        let tsl_update = Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(102.0),
+            new_tp_price: None,
+        };
+        engine.execute_action_ctx(&tsl_update, 106.0, 2_000, 2).await.unwrap();
+
+        let pos_after = engine.get_position().unwrap();
+        assert_eq!(pos_after.current_sl_price, Some(102.0), "Trailing SL mới phải được cập nhật!");
+        assert_eq!(pos_after.initial_sl_price, Some(95.0), "initial_sl_price PHẢI bất biến suốt vòng đời lệnh!");
     }
 }
 

@@ -255,6 +255,12 @@ impl HeliosBridge {
                 );
                 trade.sl_price = pos.current_sl_price;
                 trade.tp_price = pos.current_tp_price;
+                if pos.initial_sl_price.is_some() || pos.current_tp_price.is_some() {
+                    trade.policy = Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                        sl_price: pos.initial_sl_price,
+                        tp_price: pos.current_tp_price,
+                    });
+                }
                 trade.sl_order_id = if pos.current_sl_price.is_some() { Some(1) } else { None };
                 trade.tp_order_id = if pos.current_tp_price.is_some() { Some(2) } else { None };
                 // 🛡️ [TODO-AUDIT-NEW-12] Chuyển tiếp trạng thái đỉnh tích lũy O(1) vào simulated Trade
