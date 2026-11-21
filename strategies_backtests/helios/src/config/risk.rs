@@ -162,9 +162,9 @@ pub struct RiskStopParams {
     pub base_sl_atr: f64,
 
     /// 🛡️ CƠ CHẾ CẦU DAO BẢO VỆ TÀI KHOẢN TẠI BOT ENGINE (ENGINE COOLDOWN SENTINEL - PURE TTL)
-    /// Cờ Bật/Tắt Cơ Chế Giãn Cách Cooldown Tại Bot Engine (true: BẬT, false: TẮT)
+    /// Cờ Bật/Tắt Cơ Chế Giãn Cách Cooldown Tại Bot Engine (Cooldown B1: tắt mặc định false khi test độc lập; bật true khi live defense)
     #[dna(skip)]
-    #[serde(default = "default_true")]
+    #[serde(default = "default_false")]
     pub enable_re_entry_cooldown: bool,
 
     /// Thời Gian Giãn Cách Cơ Sở Sau Lệnh Dính Hard SL (Cố định: 15 nến 1m = 15 phút)
@@ -178,10 +178,6 @@ pub struct RiskStopParams {
     /// Thời Gian Giãn Cách Ngắn Sau Lệnh Hòa Vốn True BE Để Ổn Định Nến (Cố định: 3 nến = 3 phút)
     #[serde(default = "default_be_tolerance_cooldown_bars")]
     pub be_tolerance_cooldown_bars: usize,
-
-    /// Ngưỡng ROE Phân Định Lệnh Thua Nặng Cần Kích Hoạt Cầu Dao Đầy Đủ (Mặc định: -5.0% ROE)
-    #[serde(default = "default_hard_loss_roe_threshold")]
-    pub hard_loss_roe_threshold: f64,
 }
 
 impl RiskStopParams {
@@ -211,11 +207,10 @@ impl Default for RiskStopParams {
             tsl_atr_loose: default_tsl_atr_loose(),
             max_stagnant_hold_bars: default_max_stagnant_hold_bars(),
             base_sl_atr: default_base_sl_atr(),
-            enable_re_entry_cooldown: default_true(),
+            enable_re_entry_cooldown: default_false(),
             re_entry_cooldown_bars: default_base_cooldown_bars(),
             max_cooldown_cap_bars: default_max_cooldown_cap_bars(),
             be_tolerance_cooldown_bars: default_be_tolerance_cooldown_bars(),
-            hard_loss_roe_threshold: default_hard_loss_roe_threshold(),
         }
     }
 }
@@ -228,8 +223,7 @@ fn default_tsl_atr_normal() -> f64 { 2.50 }
 fn default_tsl_atr_loose() -> f64 { 3.50 }
 fn default_max_stagnant_hold_bars() -> usize { 180 }
 fn default_base_sl_atr() -> f64 { 2.0 }
-fn default_true() -> bool { true }
+fn default_false() -> bool { false }
 fn default_base_cooldown_bars() -> usize { 15 }
 fn default_max_cooldown_cap_bars() -> usize { 45 }
 fn default_be_tolerance_cooldown_bars() -> usize { 3 }
-fn default_hard_loss_roe_threshold() -> f64 { -0.05 }
