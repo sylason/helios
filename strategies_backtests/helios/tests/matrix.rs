@@ -423,7 +423,6 @@ fn test_matrix_chaos_index_smooth_no_staircase_artifacts() {
     sensors.adx = Arc::new(vec![25.0; len]);
     sensors.pdi = Arc::new(vec![20.0; len]);
     sensors.mdi = Arc::new(vec![20.0; len]);
-    sensors.bb_middle_slope_adj = Arc::new(vec![0.0; len]);
     sensors.bb_upper = Arc::new(vec![105.0; len]);
     sensors.bb_lower = Arc::new(vec![95.0; len]);
     sensors.kc_upper = Arc::new(vec![105.0; len]);
@@ -471,7 +470,6 @@ fn test_chaos_index_zero_when_market_flat() {
     sensors.adx = Arc::new(vec![10.0; len]);
     sensors.pdi = Arc::new(vec![20.0; len]);
     sensors.mdi = Arc::new(vec![20.0; len]);
-    sensors.bb_middle_slope_adj = Arc::new(vec![0.0; len]);
     sensors.bb_upper = Arc::new(vec![101.0; len]);
     sensors.bb_lower = Arc::new(vec![99.0; len]);
     sensors.kc_upper = Arc::new(vec![101.0; len]);

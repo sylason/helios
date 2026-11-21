@@ -1125,13 +1125,11 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
-        sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![-0.25; len]); // Dốc cắm đầu > 0.10
 
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.20; len]);
         matrix.directional_force = std::sync::Arc::new(vec![-0.05; len]);
-        matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "RangeOscScanner PHẢI VETO bắt dao rơi khi BB Middle dốc xuống (-0.25 > 0.10)!");
@@ -1195,13 +1193,11 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
-        sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]); // Thị trường phẳng
 
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
-        matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeOscScanner PHẢI sinh Proposal Long khi có nến xác nhận tại dải phẳng!");
@@ -1262,13 +1258,11 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
-        sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
-        matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "RangeOscScanner PHẢI VETO khi nến đỏ đâm thủng dải dưới (close 1970 < bb_lower 1980)!");
@@ -1382,13 +1376,11 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
-        sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
-        matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeOscScanner phải phê duyệt điểm vào Long!");
@@ -1460,13 +1452,11 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
-        sensors.bb_middle_slope_adj = std::sync::Arc::new(vec![0.01; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
         matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
-        matrix.bb_middle_slope_adj = sensors.bb_middle_slope_adj.clone();
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeOscScanner phải phê duyệt cú rút chân Spring quét râu ngoài biên dưới!");

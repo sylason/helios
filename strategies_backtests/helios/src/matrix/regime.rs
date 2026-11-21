@@ -112,10 +112,3 @@ pub fn compute_chaos_index(sensors: &HeliosSensors) -> Vec<f64> {
 
     chaos_index
 }
-
-/// 🚀 3. ĐỘ DỐC TRỤC GIỮA BB MIDDLE (KẸP BIÊN [-2.0, 2.0] THEO TASK-MAT-08)
-pub fn compute_bb_middle_slope_adj(sensors: &HeliosSensors) -> Vec<f64> {
-    sensors.bb_middle_slope_adj.iter().map(|&s| {
-        if s.is_finite() { s.clamp(-2.0, 2.0) } else { 0.0 }
-    }).collect()
-}

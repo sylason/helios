@@ -19,8 +19,7 @@ pub struct MarketMatrixV3 {
     pub chaos_index: Arc<Vec<f64>>,       // Chỉ số bão hỗn loạn Whipsaw [0.0, 1.0]
     pub trend_strength: Arc<Vec<f64>>,    // Sức mạnh xu hướng ADX tuyến tính [0.0, 1.0]
 
-    // --- 🧭 Hướng & Biến động Dải Bollinger/Keltner ---
-    pub bb_middle_slope_adj: Arc<Vec<f64>>, // 🛡️ FLAW-REG.10: Độ dốc chuẩn hóa của trục giữa BB Middle (SMA 20) [-2.0, 2.0]
+    // --- 🧭 Cường độ Nén & Độ rộng Dải Bollinger/Keltner ---
     pub squeeze_intensity: Arc<Vec<f64>>,   // Cường độ nén BB/KC [0.0, 1.0]
     pub bb_width_norm: Arc<Vec<f64>>,       // (Upper - Lower) / Middle kẹp trần [0.0, 1.0]
 }
@@ -45,13 +44,11 @@ impl MarketMatrixV3 {
         let trend_strength = regime::compute_trend_strength(sensors);
         let directional_force = regime::compute_directional_force(sensors);
         let chaos_index = regime::compute_chaos_index(sensors);
-        let bb_middle_slope_adj = regime::compute_bb_middle_slope_adj(sensors);
 
         Self {
             directional_force: Arc::new(directional_force),
             chaos_index: Arc::new(chaos_index),
             trend_strength: Arc::new(trend_strength),
-            bb_middle_slope_adj: Arc::new(bb_middle_slope_adj),
             squeeze_intensity: Arc::new(squeeze_intensity),
             bb_width_norm: Arc::new(bb_width_norm),
         }

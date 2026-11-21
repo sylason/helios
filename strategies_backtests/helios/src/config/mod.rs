@@ -63,9 +63,6 @@ mod tests {
         assert!(config.indicators.adx.period > 0);
         assert!(config.indicators.bbands.period > 0);
         assert!(config.indicators.keltner.period > 0);
-        assert!(config.indicators.macd.fast > 0);
-        assert!(config.indicators.macd.slow > 0);
-        assert!(config.indicators.macd.signal > 0);
         assert!(config.indicators.atr.period > 0);
         assert!(config.indicators.natr.period > 0);
         assert!(config.indicators.vol_ma.period > 0);

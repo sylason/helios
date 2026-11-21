@@ -54,25 +54,15 @@ pub struct HeliosSensors {
     // --- Volatility & Squeeze ---
     pub bb_upper: Arc<Vec<f64>>,
     pub bb_middle: Arc<Vec<f64>>,
-    pub bb_middle_slope_adj: Arc<Vec<f64>>,
     pub bb_lower: Arc<Vec<f64>>,
     pub kc_upper: Arc<Vec<f64>>,
     pub kc_lower: Arc<Vec<f64>>,
     pub bb_mom_upper: Arc<Vec<f64>>,
     pub bb_mom_lower: Arc<Vec<f64>>,
 
-    // --- Dedicated Per-Playbook RSI Sensors ---
-    pub rsi_anomaly: Arc<Vec<f64>>,
-    
     // --- Absorption Sensor (Volume SMA) ---
     pub vol_sma: Arc<Vec<f64>>,
-    
-    // --- MACD Sensors ---
-    pub macd_main: Arc<Vec<f64>>,
-    pub macd_signal: Arc<Vec<f64>>,
-    pub macd_hist: Arc<Vec<f64>>,
-    pub stoch_k: Arc<Vec<f64>>,
-    
+
     // --- Risk & Execution ---
     pub atr_sl: Arc<Vec<f64>>,
 }

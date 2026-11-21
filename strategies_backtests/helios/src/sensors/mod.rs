@@ -97,27 +97,6 @@ impl SensorManager {
         s.vol_z_score = ctx.z_score_volume(ind.vol_z_score.timeframe, "VolZScore", ind.vol_z_score.lookback);
         s.atr_sl = ctx.atr(ind.atr.timeframe, "ATR_SL", ind.atr.period);
 
-        // 🛡️ FLAW-REG.10 & TODO-AUDIT-NEW-37: Tính độ dốc chuẩn hóa của trục giữa Bollinger Bands (SMA 20) qua ATR
-        let k_bars = ind.bbands.timeframe.to_minutes().max(1) as usize;
-        let bb_m_len = s.bb_middle.len();
-        let mut bb_slope = Vec::with_capacity(bb_m_len);
-        for idx in 0..bb_m_len {
-            if idx < k_bars {
-                bb_slope.push(0.0);
-            } else {
-                let m_curr = s.bb_middle[idx];
-                let m_prev = s.bb_middle[idx - k_bars];
-                let atr = if idx < s.atr_sl.len() { s.atr_sl[idx].max(1e-5) } else { 1.0 };
-                if m_curr.is_nan() || m_prev.is_nan() || atr.is_nan() {
-                    bb_slope.push(0.0);
-                } else {
-                    let raw_slope = (m_curr - m_prev) / (k_bars as f64 * atr);
-                    bb_slope.push(raw_slope.clamp(-2.0, 2.0));
-                }
-            }
-        }
-        s.bb_middle_slope_adj = Arc::new(bb_slope);
-
         s
     }
 }

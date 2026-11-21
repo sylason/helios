@@ -11,19 +11,12 @@ pub struct IndicatorsConfig {
     #[dna(nest)]
     pub adx: AdxParams,
 
-    // CẢM BIẾN RSI ĐỘC LẬP PER-PLAYBOOK
-    // [V3.3 TINH GIẢN DNA] Tắt gen cảm biến RSI riêng của Anomaly (giảm 2 gen)
-    // #[dna(nest)]
-    pub rsi_anomaly: RsiParams,
-
     #[dna(nest)]
     pub bbands: BbandsParams,
     #[dna(nest)]
     pub bbands_momentum: BbandsMomentumParams,
     #[dna(nest)]
     pub keltner: KeltnerParams,
-    #[dna(nest)]
-    pub macd: MacdParams,
 
     #[dna(nest)]
     pub atr: AtrParams,
@@ -82,23 +75,6 @@ impl Default for AdxParams {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct RsiParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub period: usize, 
-    #[dna(subset = "5m, 15m, 1h, 4h")]
-    pub timeframe: Timeframe,
-}
-
-impl Default for RsiParams {
-    fn default() -> Self {
-        Self {
-            period: 14,
-            timeframe: Timeframe::T15m,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct BbandsParams {
@@ -168,44 +144,7 @@ impl Default for KeltnerParams {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct MacdParams {
-    #[serde(default = "default_macd_fast", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub fast: usize, 
-    #[serde(default = "default_macd_slow", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub slow: usize,
-    #[serde(default = "default_macd_signal", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub signal: usize, 
-    #[serde(default = "default_timeframe")]
-    pub timeframe: Timeframe,
-}
-
-fn default_macd_fast() -> usize { 12 }
-fn default_macd_slow() -> usize { 26 }
-fn default_macd_signal() -> usize { 9 }
 fn default_timeframe() -> Timeframe { Timeframe::T5m }
-
-impl Default for MacdParams {
-    fn default() -> Self {
-        Self {
-            fast: default_macd_fast(),
-            slow: default_macd_slow(),
-            signal: default_macd_signal(),
-            timeframe: default_timeframe(),
-        }
-    }
-}
-
-impl DnaMappable for MacdParams {
-    const DNA_WIDTH: usize = 0;
-    fn update_from_dna(&mut self, _dna: &[f64]) {}
-    fn parameter_defs() -> Vec<(String, ferro_trade::optimizer::ParamDefinition)> {
-        Vec::new()
-    }
-    fn dna_signature() -> u64 {
-        0
-    }
-}
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct AtrParams {

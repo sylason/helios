@@ -105,7 +105,6 @@ impl DecisionCardFormatter {
         let squeeze_intensity = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
         let trend_strength = matrix.trend_strength.get(i).copied().unwrap_or(0.0);
         let chaos_index = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
-        let bb_slope = matrix.bb_middle_slope_adj.get(i).copied().unwrap_or(0.0);
 
         let mut lines = Vec::new();
         lines.push("╔═══════════════════════════════════════════════════════════════════════════════════════════════════════╗".to_string());
@@ -169,8 +168,8 @@ impl DecisionCardFormatter {
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🧭 MATRIX STATE:                                                                                      ║".to_string());
         lines.push(format!(
-            "║   Dir_Force_ATR: {:+.2}  | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2} | BB_Slope: {:+.2}    ║",
-            dir_force_atr, squeeze_intensity, trend_strength, chaos_index, bb_slope
+            "║   Dir_Force_ATR: {:+.2}  | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2}                      ║",
+            dir_force_atr, squeeze_intensity, trend_strength, chaos_index
         ));
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🛡️ RISK PARAMETERS:                                                                                   ║".to_string());
