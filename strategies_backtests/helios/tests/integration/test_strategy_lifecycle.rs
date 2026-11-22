@@ -75,7 +75,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 71, "Tiểu chặng 4B-1: DNA_WIDTH phải là 71 (69 + 2 gen MacroRegimeConfig)!");
+    assert_eq!(width, 69, "Tiểu chặng 4B-2: DNA_WIDTH phải là 69 (71 - 2 gen sau khi rút FlashCrashBreakerConfig về 2 gen trực giao)!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
@@ -260,15 +260,27 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_pb_max_dist, "defs phải chứa tactical_sniper.pullback.max_pullback_dist_atr!");
     assert!(has_pb_inval, "defs phải chứa tactical_sniper.pullback.invalidation_buffer_atr!");
 
-    // ⚡ TODO-AUDIT-NEW-161 (GATE-FLASH-CRASH-BREAKER): 4 gen của Cầu Dao Khẩn Cấp Flash Crash & Liquidity Vacuum
-    let has_cb_atr_shock = defs.iter().any(|(name, _)| name.contains("circuit_breaker.atr_shock_threshold"));
-    let has_cb_vol_z = defs.iter().any(|(name, _)| name.contains("circuit_breaker.vol_z_shock_threshold"));
-    let has_cb_vacuum = defs.iter().any(|(name, _)| name.contains("circuit_breaker.vacuum_atr_threshold"));
-    let has_cb_freeze = defs.iter().any(|(name, _)| name.contains("circuit_breaker.freeze_bars"));
-    assert!(has_cb_atr_shock, "defs phải chứa circuit_breaker.atr_shock_threshold!");
-    assert!(has_cb_vol_z, "defs phải chứa circuit_breaker.vol_z_shock_threshold!");
-    assert!(has_cb_vacuum, "defs phải chứa circuit_breaker.vacuum_atr_threshold!");
-    assert!(has_cb_freeze, "defs phải chứa circuit_breaker.freeze_bars!");
+    // ⚡ Tiểu chặng 4B-2 (Cách 4C++): Rút Cầu Dao Khẩn Cấp về đúng 2 gen trực giao, xóa bỏ 3 tên gen cũ
+    assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.atr_shock_threshold")), "defs KHÔNG được còn atr_shock_threshold!");
+    assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.vol_z_shock_threshold")), "defs KHÔNG được còn vol_z_shock_threshold!");
+    assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.vacuum_atr_threshold")), "defs KHÔNG được còn vacuum_atr_threshold!");
+    let expected_4b2_genes: [(&str, f64, f64, f64); 2] = [
+        ("circuit_breaker.shock_atr_threshold", 2.50, 10.00, 0.25),
+        ("circuit_breaker.freeze_bars", 2.0, 40.0, 2.0),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_4b2_genes {
+        let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
+        match &def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
+                let s = step.expect("must have step");
+                assert!((s - exp_step).abs() < 1e-12);
+                let n_steps = (*max - *min) / s;
+                assert!((n_steps - n_steps.round()).abs() < 1e-9);
+            }
+            other => panic!("{} must be Range, got {:?}", suffix, other),
+        }
+    }
 
     // Chặng 2D + 3A: Xác minh bảng dải & step 12-20 bước của 7 gen TacticalReversalParams
     let expected_rev_genes: [(&str, f64, f64, f64); 7] = [
@@ -301,7 +313,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 71, "DNA_WIDTH phải là 71 chiều sau Tiểu chặng 4B-1 (mở 2 gen MacroRegimeConfig)!");
+    assert_eq!(width, 69, "DNA_WIDTH phải là 69 chiều sau Tiểu chặng 4B-2 (rút FlashCrashBreakerConfig 4 -> 2 gen)!");
     let expected_4b1_genes: [(&str, f64, f64, f64); 2] = [
         ("macro_regime.min_trending_er", 0.15, 0.65, 0.05),
         ("macro_regime.min_trending_adx", 15.0, 45.0, 2.5),

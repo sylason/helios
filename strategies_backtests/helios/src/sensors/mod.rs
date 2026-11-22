@@ -60,6 +60,7 @@ impl SensorManager {
         s.highs = ctx.highs().clone();
         s.lows = ctx.lows().clone();
         s.volumes = ctx.volumes().clone();
+        s.base_bar_secs = infer_base_bar_secs(&ctx.raw_data.datetime);
 
         // 🚀 [CHẶNG 2A] Kiểm tra cột "TakerBuyVolume" 1 lần duy nhất tại init() trước vòng lặp next().
         // - Với Crypto (có TakerBuyVolume): tính sẵn toàn bộ chuỗi Orderflow Imbalance [-1.0, +1.0].

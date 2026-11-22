@@ -451,8 +451,8 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
 
     let len = 50;
     let opens = vec![2000.0; len];
-    let highs = vec![2010.0; len];
-    let lows = vec![1990.0; len];
+    let highs = vec![2005.0; len];
+    let lows = vec![1995.0; len];
     let closes = vec![2000.0; len];
     let volumes = vec![1000.0; len];
     let datetimes = vec![0i64; len];
@@ -480,8 +480,8 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     // Khởi tạo Sensors giả lập
     let mut sensors = HeliosSensors::default();
     sensors.closes = std::sync::Arc::new(vec![2000.0; len]);
-    sensors.highs = std::sync::Arc::new(vec![2010.0; len]);
-    sensors.lows = std::sync::Arc::new(vec![1990.0; len]);
+    sensors.highs = std::sync::Arc::new(vec![2005.0; len]);
+    sensors.lows = std::sync::Arc::new(vec![1995.0; len]);
     sensors.volumes = std::sync::Arc::new(vec![1000.0; len]);
     sensors.natr = std::sync::Arc::new(vec![1.5; len]);
     sensors.z_score = std::sync::Arc::new(vec![0.0; len]);

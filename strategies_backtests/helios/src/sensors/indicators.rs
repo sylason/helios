@@ -18,6 +18,41 @@ pub fn compute_orderflow_imbalance_point(vol: f64, taker_buy_vol: Option<f64>) -
     ((2.0 * tbv - vol) / vol).clamp(-1.0, 1.0)
 }
 
+/// Suy luận khoảng thời gian của 1 thanh nến cơ sở (tính bằng giây) từ mảng `datetime` (nanoseconds):
+/// - Quét tối đa 256 cặp liên tiếp để gom tối đa 31 khoảng cách dương `>= 1s` (`1_000_000_000 ns`) trên stack (0 Heap).
+/// - Lấy trung vị (`median`) để miễn nhiễm cả khoảng trống nghỉ cuối tuần lẫn 1 vài dòng timestamp nhiễu/lỗi nhỏ.
+/// - Trả mặc định `60.0` giây (`1m`) khi không có khoảng cách hợp lệ (VD mock unit test đặt `datetime = 0`).
+pub fn infer_base_bar_secs(datetimes: &[i64]) -> f64 {
+    const NS_PER_SEC: i64 = 1_000_000_000;
+    const MAX_SAMPLES: usize = 31;
+    let limit = datetimes.len().min(256);
+    if limit < 2 {
+        return 60.0;
+    }
+
+    let mut deltas = [0i64; MAX_SAMPLES];
+    let mut count = 0usize;
+    for k in 1..limit {
+        let dt = datetimes[k].saturating_sub(datetimes[k - 1]);
+        if dt >= NS_PER_SEC {
+            deltas[count] = dt;
+            count += 1;
+            if count == MAX_SAMPLES {
+                break;
+            }
+        }
+    }
+
+    if count == 0 {
+        return 60.0;
+    }
+
+    let valid = &mut deltas[..count];
+    valid.sort_unstable();
+    let median_ns = valid[count / 2];
+    ((median_ns as f64) / (NS_PER_SEC as f64)).max(1.0)
+}
+
 /// [LEVEL 1: RAW SENSORS]
 /// Chứa các con trỏ dữ liệu thô (Raw Indicators) lấy trực tiếp từ Factory.
 /// Đây là "Đôi mắt" của Helios V3.3, với 3 trục Vĩ mô đồng khung trực giao & cụm Vi mô tách bạch.
@@ -71,6 +106,11 @@ pub struct HeliosSensors {
 
     // --- Risk & Execution (Micro ATR Ruler: 1m..5m) ---
     pub atr_sl: Arc<Vec<f64>>,
+
+    // --- Base Timeframe Metadata (Tiểu chặng 4B-2: tính 1 lần ở init() -> O(1) tại next()) ---
+    /// Thời lượng 1 cây nến dữ liệu cơ sở tính bằng giây (`60.0` cho `1m`, `300.0` cho `5m`, ...).
+    /// Giá trị `0.0` biểu thị mock test chưa chạy `init()` -> `base_bar_secs_or` tự suy luận dự phòng.
+    pub base_bar_secs: f64,
 }
 
 impl Default for HeliosSensors {
@@ -101,11 +141,21 @@ impl Default for HeliosSensors {
             bb_mom_lower: Arc::default(),
             vol_sma: Arc::default(),
             atr_sl: Arc::default(),
+            base_bar_secs: 0.0,
         }
     }
 }
 
 impl HeliosSensors {
+    /// Trả về thời lượng 1 cây nến cơ sở (giây) ở chi phí `O(1)` nếu đã nạp trong `init()`,
+    /// hoặc tự suy luận dự phòng từ `datetime` trong môi trường Mock Unit Test.
+    #[inline]
+    pub fn base_bar_secs_or(&self, tick: &TickContext) -> f64 {
+        if self.base_bar_secs.is_finite() && self.base_bar_secs >= 1.0 {
+            return self.base_bar_secs;
+        }
+        infer_base_bar_secs(&tick.data_view.raw_cache().datetime)
+    }
     /// Đọc áp lực mua/bán chủ động thuần túy `[-1.0, +1.0]` tại nến `i` với chi phí `O(1)`:
     /// 1. Nếu `orderflow_imbalance` đã được nạp trong `init()` (Crypto): đọc trực tiếp từ mảng.
     /// 2. Nếu `init()` đã chạy (`orderflow_initialized == true`) nhưng không có `TakerBuyVolume` (Forex / dữ liệu cũ):

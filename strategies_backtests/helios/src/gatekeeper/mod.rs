@@ -69,6 +69,8 @@ impl RegimeGatekeeper {
         let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(f64::NAN);
         let current_atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
         let current_price = tick.closes().get(i).copied().unwrap_or(f64::NAN);
+        let current_high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
+        let current_low = tick.lows().get(i).copied().unwrap_or(f64::NAN);
 
         // 🛡️ Chặng 4A (PA 4D+ / Ticket #4 & #4B): Đồng bộ nguồn sự thật ma sát duy nhất (đã gồm live_spread_pct)
         // và sanitize min_natr_threshold chống NaN/âm vô hiệu hóa sàn kinh tế.
@@ -89,6 +91,10 @@ impl RegimeGatekeeper {
             || !current_price.is_finite()
             || current_price <= 0.0
             || current_atr_sl <= 0.0
+            || !current_high.is_finite()
+            || !current_low.is_finite()
+            || current_low <= 0.0
+            || current_high < current_low
         {
             return GateEvaluation {
                 regime: MarketRegime::DataAnomaly,
@@ -112,14 +118,14 @@ impl RegimeGatekeeper {
             chaos_threshold: t_enter,
         };
 
-        // 2.1: Chốt chặn Sàn Kinh Tế Vĩ Mô (Macro Economic Floor)
-        if let Some(veto) = floor::check_economic_floor(market_natr_pct, required_min_natr_pct) {
-            return build_eval(MarketRegime::VolatilityFlatline, Some(veto), false, false);
+        // 2.1: Cầu Dao Khẩn Cấp Flash Crash & Liquidity Vacuum (Vi mô tức thì -> ưu tiên trước Sàn Vĩ Mô trễ MTF)
+        if let Some(veto) = shock::check_shock_freeze(tick, sensors, i, &config.circuit_breaker, config.indicators.atr.timeframe) {
+            return build_eval(MarketRegime::TurbulentChaos, Some(veto), false, true);
         }
 
-        // 2.2: Cầu Dao Khẩn Cấp Flash Crash & Liquidity Vacuum
-        if let Some(veto) = shock::check_shock_freeze(tick, sensors, i, &config.circuit_breaker, config.indicators.atr.timeframe) {
-            return build_eval(MarketRegime::TurbulentChaos, Some(veto), true, true);
+        // 2.2: Chốt chặn Sàn Kinh Tế Vĩ Mô (Macro Economic Floor)
+        if let Some(veto) = floor::check_economic_floor(market_natr_pct, required_min_natr_pct) {
+            return build_eval(MarketRegime::VolatilityFlatline, Some(veto), false, false);
         }
 
         // 3: Chốt chặn Bão Chaos Whipsaw (Stateless Hysteresis Lookback K = 5 bars)
