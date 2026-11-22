@@ -4,15 +4,17 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// ============================================================================
 /// PHẦN 2.5: BỘ PHÂN LOẠI CHẾ ĐỘ THỊ TRƯỜNG VĨ MÔ (MACRO REGIME CONFIG)
 /// ============================================================================
-/// Cấu hình các ngưỡng chuyển pha 2 chế độ thị trường nền (Trending vs RangeBound)
-/// theo điều kiện đồng thuận kép (KER && ADX). Không cấp gen DNA.
-#[derive(Debug, Clone, Deserialize)]
+/// Cấu hình 2 ngưỡng chuyển pha chế độ thị trường nền (Trending vs RangeBound)
+/// theo điều kiện đồng thuận kép (ER && max(ADX, |DI+ - DI-|)) — Tiểu chặng 4B-1 (Cách 4B+).
+#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
-    /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng có trớn (0.35)
+    /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng (0.15 -> 0.65, step 0.05 -> 11 nấc)
+    #[dna(min = 0.15, max = 0.65, step = 0.05)]
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
-    /// Ngưỡng Welles Wilder ADX tối thiểu để xác nhận xu hướng mạnh (25.0)
+    /// Ngưỡng cường độ xu hướng / xung lực định hướng tối thiểu (15.0 -> 45.0, step 2.5 -> 13 nấc)
+    #[dna(min = 15.0, max = 45.0, step = 2.5)]
     #[serde(default = "default_min_trending_adx")]
     pub min_trending_adx: f64,
 }

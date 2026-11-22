@@ -75,7 +75,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 69, "Chặng 4A: DNA_WIDTH phải là 69 sau khi xóa KeltnerParams (-3) & MicroNAtrParams (-2)!");
+    assert_eq!(width, 71, "Tiểu chặng 4B-1: DNA_WIDTH phải là 71 (69 + 2 gen MacroRegimeConfig)!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
@@ -301,7 +301,24 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 69, "DNA_WIDTH phải là 69 chiều sau Chặng 4A (xóa KeltnerParams -3 & MicroNAtrParams -2)!");
+    assert_eq!(width, 71, "DNA_WIDTH phải là 71 chiều sau Tiểu chặng 4B-1 (mở 2 gen MacroRegimeConfig)!");
+    let expected_4b1_genes: [(&str, f64, f64, f64); 2] = [
+        ("macro_regime.min_trending_er", 0.15, 0.65, 0.05),
+        ("macro_regime.min_trending_adx", 15.0, 45.0, 2.5),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_4b1_genes {
+        let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
+        match &def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
+                let s = step.expect("must have step");
+                assert!((s - exp_step).abs() < 1e-12);
+                let n_steps = (*max - *min) / s;
+                assert!((n_steps - n_steps.round()).abs() < 1e-9);
+            }
+            other => panic!("{} must be Range, got {:?}", suffix, other),
+        }
+    }
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");

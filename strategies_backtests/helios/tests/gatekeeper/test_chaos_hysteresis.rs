@@ -515,3 +515,107 @@ impl MockTickEnv {
         let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
         assert!(eval.passed, "NaN ở bar 9 phải ngắt lookback hysteresis, không kéo bão từ bar 8 sang bar 10!");
     }
+
+    #[test]
+    fn test_regime_4b1_impulse_crash_breaks_adx_lag_immediately() {
+        // 🛡️ Tiểu chặng 4B-1 (Bài toán Autopsy ETH -6%/1h):
+        // ADX(14) mới bò lên 16.7 (< 25.0) nhưng ER = 0.43 >= 0.35 và |DI+ - DI-| = 48.0 >= 25.0
+        // => PHẢI chuyển ngay sang Trending ở nến 1 (khóa bắt dao rơi, mở TrendPB & MomIGN)!
+        let config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::new(10);
+        let tick = env.tick(5);
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+
+        sensors.efficiency_ratio = Arc::new(vec![0.43; 10]);
+        sensors.adx = Arc::new(vec![16.7; 10]); // ADX trễ 2 lớp < 25.0
+        sensors.pdi = Arc::new(vec![7.0; 10]);
+        sensors.mdi = Arc::new(vec![55.0; 10]); // |DI+ - DI-| = 48.0
+        matrix.squeeze_intensity = Arc::new(vec![0.25; 10]);
+
+        let regime = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
+        assert_eq!(
+            regime,
+            MarketRegime::Trending,
+            "Cú sập thẳng (-6%/1h) với ER=0.43 và |DI+ - DI-|=48 phải chuyển ngay sang Trending!"
+        );
+    }
+
+    #[test]
+    fn test_regime_4b1_v_shape_wick_stays_range_bound_and_pullback_keeps_trending() {
+        let config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::new(10);
+        let tick = env.tick(5);
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+
+        // 1. Cú xả rút râu V-shape: |dir_force| lớn (0.48) nhưng giá rút hồi kéo ER tụt về 0.25 < 0.35 => giữ RangeBound cho ClimaxReversal!
+        sensors.efficiency_ratio = Arc::new(vec![0.25; 10]);
+        sensors.adx = Arc::new(vec![18.0; 10]);
+        matrix.directional_force = Arc::new(vec![-0.48; 10]);
+        matrix.squeeze_intensity = Arc::new(vec![0.30; 10]);
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
+            MarketRegime::RangeBound,
+            "V-shape rút râu (ER < min_er) phải giữ RangeBound để ClimaxReversal bắt đáy an toàn!"
+        );
+
+        // 2. Nhịp hồi ngắn giữa Trend khỏe (Pullback): |dir_force| tụt tạm về 0.10 nhưng ADX = 28 >= 25 & ER = 0.40 => giữ Trending!
+        sensors.efficiency_ratio = Arc::new(vec![0.40; 10]);
+        sensors.adx = Arc::new(vec![28.0; 10]);
+        matrix.directional_force = Arc::new(vec![0.10; 10]);
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
+            MarketRegime::Trending,
+            "Nhịp hồi ngắn giữa sóng khỏe phải giữ vững Trending nhờ ADX cho TrendPullback!"
+        );
+    }
+
+    #[test]
+    fn test_regime_4b1_strict_data_anomaly_and_config_sanitization() {
+        let mut config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::new(10);
+        let tick = env.tick(5);
+
+        // 1. Mảng rỗng (None) KHÔNG được im lặng rơi về 0.0 -> RangeBound mà phải trả DataAnomaly!
+        let empty_sensors = HeliosSensors::default();
+        let empty_matrix = MarketMatrixV3::default();
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &empty_sensors, &empty_matrix, &config, None),
+            MarketRegime::DataAnomaly
+        );
+
+        // 2. Dữ liệu âm hoặc directional_force = NaN hoặc pdi/mdi lệch độ dài -> DataAnomaly
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+        sensors.efficiency_ratio = Arc::new(vec![-0.1; 10]);
+        sensors.adx = Arc::new(vec![30.0; 10]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; 10]);
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
+            MarketRegime::DataAnomaly
+        );
+
+        sensors.efficiency_ratio = Arc::new(vec![0.45; 10]);
+        matrix.directional_force = Arc::new(vec![f64::NAN; 10]);
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
+            MarketRegime::DataAnomaly
+        );
+
+        matrix.directional_force = Arc::default();
+        sensors.pdi = Arc::new(vec![30.0; 10]); // có pdi nhưng thiếu mdi -> lệch độ dài => DataAnomaly
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
+            MarketRegime::DataAnomaly
+        );
+
+        // 3. Config bẩn (min_trending_er = NaN, min_trending_adx = NaN) -> fallback an toàn về 0.35 / 25.0
+        sensors.mdi = Arc::new(vec![10.0; 10]);
+        config.macro_regime.min_trending_er = f64::NAN;
+        config.macro_regime.min_trending_adx = f64::NAN;
+        assert_eq!(
+            RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
+            MarketRegime::Trending
+        );
+    }

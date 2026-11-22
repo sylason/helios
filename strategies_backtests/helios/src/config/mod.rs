@@ -31,7 +31,7 @@ pub struct HeliosConfigV3 {
     #[dna(nest)]
     pub risk_management: RiskManagementConfig,
     #[serde(default)]
-    #[dna(skip)]
+    #[dna(nest)]
     pub macro_regime: MacroRegimeConfig,
     #[dna(nest)]
     #[serde(default)]
