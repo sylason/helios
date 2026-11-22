@@ -58,11 +58,13 @@ flowchart LR
 
 ## 📂 Mục Lục Bộ Notes (`optimize_ferro_trade/`)
 
+0. [**ROADMAP_AND_PROGRESS.md**](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/ROADMAP_AND_PROGRESS.md) — **Bảng Giám Sát Tiến Độ Tổng Thể 13 Bước (Step 0 $\to$ Step 12)** & hồ sơ đo đạc thực nghiệm.
 1. [00_overview_and_dependency_map.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/00_overview_and_dependency_map.md) — Bức tranh toàn cảnh & bản đồ phụ thuộc (file này).
 2. [01_bottlenecks_init_cache_macro.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/01_bottlenecks_init_cache_macro.md) — Nhóm 1: Macro DNA, `GlobalCache`, `InitContext` & `IndicatorManager`.
 3. [02_bottlenecks_broker_and_hotloop.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/02_bottlenecks_broker_and_hotloop.md) — Nhóm 2: Vòng lặp khớp lệnh `Backtest` & `Broker`.
 4. [03_bottlenecks_stats_engine.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/03_bottlenecks_stats_engine.md) — Nhóm 3: Động cơ thống kê (`stats/*`).
 5. [04_bottlenecks_indicators_and_mtf.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/04_bottlenecks_indicators_and_mtf.md) — Nhóm 4: Kho MTF & các hàm chỉ báo (`indicators/*`).
 6. [05_bottlenecks_build_data_logging.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/05_bottlenecks_build_data_logging.md) — Nhóm 5: Hạ tầng Build, `mimalloc`, CSV, Resample, Logger & Notification.
-7. [06_baby_step_roadmap_9_steps.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/06_baby_step_roadmap_9_steps.md) — Kế hoạch 9 Baby Steps (+ Step 10 tùy chọn) & phân tích ranh giới.
-8. [TODO.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/TODO.md) — Checklist công việc theo từng Baby Step & danh sách test kiểm chứng.
+7. [06_baby_step_roadmap_9_steps.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/06_baby_step_roadmap_9_steps.md) — Kế hoạch 9 Baby Steps nền tảng & phân tích ranh giới.
+8. [07_advanced_architecture_and_crates.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/07_advanced_architecture_and_crates.md) — Kiến trúc nâng cao (`BacktestWorkspace`, `OnlineStats`, `SinglePosition`, `ActiveTrade`/`OhlcBar`, `Native-TF` `MtfSeries`, Bộ đếm Hit/Miss `GlobalCache` & 6 Tầng Checklist Hiệu Năng).
+9. [TODO.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/TODO.md) — Checklist công việc theo từng Baby Step (Step 0 $\to$ Step 12) & danh sách test kiểm chứng.

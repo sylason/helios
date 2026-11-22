@@ -239,3 +239,66 @@ fn test_two_stage_auction_commutativity() {
     assert_eq!(w1.as_ref().unwrap().0.scanner_id, w2.as_ref().unwrap().0.scanner_id);
     assert_eq!(w1.unwrap().0.scanner_id, ScannerId::TrendPullback);
 }
+
+#[test]
+fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_commutativity() {
+    // 1. +Inf / -Inf ở confidence.rs PHẢI trả 0.0 (không được clamp thành 1.0!)
+    assert_eq!(HeliosArbiter::compute_confidence(f64::INFINITY, 0.2, 0.5), 0.0);
+    assert_eq!(HeliosArbiter::compute_confidence(f64::NEG_INFINITY, 0.2, 0.5), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(f64::INFINITY, 0.2), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(0.8, f64::INFINITY), 0.0);
+
+    // 2. Proposal NaN ở đầu danh sách KHÔNG được hất cẳng proposal hợp lệ phía sau
+    let p_nan = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: f64::NAN,
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+    let p_ok = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.80,
+        scanner_id: ScannerId::MomentumIgnition,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+    let w_nan = HeliosArbiter::resolve_conflicts(vec![(p_nan, f64::NAN), (p_ok.clone(), 0.80)], 0.15);
+    assert_eq!(w_nan.expect("Proposal hợp lệ phải thắng sau khi bỏ qua NaN").0.scanner_id, ScannerId::MomentumIgnition);
+
+    // 3. conflict_margin âm hoặc NaN phải sanitize về 0.15 (không thiên vị Long khi hòa!)
+    let p_short_tie = Proposal {
+        signal_type: SignalType::Short,
+        raw_score: 0.80,
+        scanner_id: ScannerId::RangeOscillator,
+        suggested_sl: Some(2010.0),
+        suggested_tp: None,
+    };
+    assert!(
+        HeliosArbiter::resolve_conflicts(vec![(p_ok.clone(), 0.80), (p_short_tie.clone(), 0.80)], -0.5).is_none(),
+        "conflict_margin âm phải sanitize về 0.15 -> hòa phải trả Flat (None), không thiên vị Long!"
+    );
+    assert!(
+        HeliosArbiter::resolve_conflicts(vec![(p_ok.clone(), 0.90), (p_short_tie, 0.50)], f64::NAN).is_some(),
+        "conflict_margin = NaN phải fallback về 0.15 -> 0.90 vs 0.50 (diff 0.40 > 0.15) phải có người thắng!"
+    );
+
+    // 4. Giao hoán tuyệt đối (Commutative) khi 2 scanner cùng chiều hòa cả conf lẫn raw_score
+    let p_a = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.80,
+        scanner_id: ScannerId::TrendPullback,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+    let p_b = Proposal {
+        signal_type: SignalType::Long,
+        raw_score: 0.80,
+        scanner_id: ScannerId::MomentumIgnition,
+        suggested_sl: Some(1990.0),
+        suggested_tp: None,
+    };
+    let ab = HeliosArbiter::resolve_conflicts(vec![(p_a.clone(), 0.80), (p_b.clone(), 0.80)], 0.15).unwrap();
+    let ba = HeliosArbiter::resolve_conflicts(vec![(p_b, 0.80), (p_a, 0.80)], 0.15).unwrap();
+    assert_eq!(ab.0.scanner_id, ba.0.scanner_id, "Đảo thứ tự [A, B] và [B, A] khi hòa điểm tuyệt đối phải ra cùng 1 winner!");
+}

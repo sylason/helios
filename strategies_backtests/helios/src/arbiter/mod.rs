@@ -13,6 +13,7 @@ pub use ev_hurdle::*;
 pub use auction::*;
 
 use ferro_trade::strategy::TickContext;
+use smallvec::SmallVec;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
 use crate::config::HeliosConfigV3;
@@ -81,17 +82,42 @@ impl HeliosArbiter {
     }
 
     #[inline]
-    pub fn resolve_conflicts(approved_proposals: Vec<(Proposal, f64)>, conflict_margin: f64) -> Option<(Proposal, f64)> {
+    pub fn resolve_conflicts(
+        approved_proposals: impl IntoIterator<Item = (Proposal, f64)>,
+        conflict_margin: f64,
+    ) -> Option<(Proposal, f64)> {
         auction::resolve_conflicts(approved_proposals, conflict_margin)
     }
 
-    pub fn process_tick(&self, tick: &TickContext, sensors: &HeliosSensors, matrix: &MarketMatrixV3, config: &HeliosConfigV3, debug_mode: bool) -> ArbiterDecision {
+    /// Xử lý tick đầy đủ (kèm dựng biên bản `auction_ledger` cho Live / Paper / Debug / Unit Tests).
+    pub fn process_tick(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+        debug_mode: bool,
+    ) -> ArbiterDecision {
+        self.process_tick_with_ledger(tick, sensors, matrix, config, debug_mode, true)
+    }
+
+    /// Xử lý tick với tùy chọn `record_ledger` (Tiểu chặng 4C-1 — Phương án A2+ + P2):
+    /// - Khi `record_ledger == false && !debug_mode` (GA Optimizer): dùng `SmallVec` trên stack,
+    ///   bỏ qua hoàn toàn việc dựng `auction_ledger` / cấp phát `String` trên Heap (0-malloc fast path).
+    /// - Khi `record_ledger == true || debug_mode`: dựng đầy đủ `auction_ledger` phục vụ Audit Cards & DefenseLedger.
+    /// - Ngưỡng tự tin là 1 nguồn sự thật duy nhất tại 5 gen `min_activation_score` (`confidence > 0.0`).
+    pub fn process_tick_with_ledger(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+        debug_mode: bool,
+        record_ledger: bool,
+    ) -> ArbiterDecision {
         let i = tick.i;
-        
-        let chaos_val = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
-        let min_threshold = config.arbiter.min_confidence_threshold;
         let conflict_margin = config.arbiter.conflict_confidence_margin;
-        let _max_chaos_penalty = config.arbiter.max_chaos_penalty;
+        let capture_ledger = record_ledger || debug_mode;
 
         // 🛡️ TẦNG 1: CẦU DAO ĐIỀU HƯỚNG CHẾ ĐỘ THỊ TRƯỜNG (REGIME GATEKEEPER)
         // Thoát sớm O(1) nếu thị trường rơi vào tử địa (Bão Whipsaw hoặc Sàn biến động chết Flatline).
@@ -123,7 +149,8 @@ impl HeliosArbiter {
             };
         }
 
-        // Tính chaos penalty thực tế (0.0 dưới mô hình Pure Confidence)
+        // Tính chaos penalty thực tế (0.0 dưới mô hình Pure Confidence) & đọc DRY từ gate_eval
+        let chaos_val = gate_eval.current_chaos;
         let chaos_penalty = 0.0;
 
         let current_price = match tick.closes().get(i).copied() {
@@ -132,8 +159,12 @@ impl HeliosArbiter {
         };
         let leverage = config.risk_management.risk_base.leverage.max(1.0);
 
-        let mut scanned_info = Vec::with_capacity(self.scanners.len());
-        let mut approved_proposals: Vec<(Proposal, f64)> = Vec::new();
+        let mut scanned_info = if capture_ledger {
+            Vec::with_capacity(self.scanners.len())
+        } else {
+            Vec::new()
+        };
+        let mut approved_proposals: SmallVec<[(Proposal, f64); 5]> = SmallVec::new();
 
         // 1. LỌC ELIGIBILITY TRƯỚC KHI QUÉT & CHẤM ĐIỂM TỰ TIN O(1) CHO CÁC PROPOSALS (TASK-FORENSIC-08)
         for scanner in &self.scanners {
@@ -143,96 +174,131 @@ impl HeliosArbiter {
             // Triệt tiêu 100% tính toán thừa cho các Playbook không hợp lệ trong chế độ nền hiện tại.
             let (is_eligible, ineligibility_reason) = Self::is_scanner_eligible_for_regime(id, gate_eval.regime);
             if !is_eligible {
-                scanned_info.push((
-                    id,
-                    None,
-                    0.0,
-                    false,
-                    Some(AuctionStatus::RegimeIneligible(gate_eval.regime)),
-                    ineligibility_reason.to_string(),
-                ));
+                if capture_ledger {
+                    scanned_info.push((
+                        id,
+                        None,
+                        0.0,
+                        false,
+                        Some(AuctionStatus::RegimeIneligible(gate_eval.regime)),
+                        ineligibility_reason.to_string(),
+                    ));
+                }
                 continue;
             }
 
             let opt_prop = scanner.scan(tick, sensors, matrix, config);
-            let (conf, passed, rej_status, rej_reason) = if let Some(ref proposal) = opt_prop {
-                let min_act = Self::get_scanner_min_activation(id, config);
-                let confidence = Self::compute_calibrated_confidence(proposal.raw_score, min_act);
+            let Some(proposal) = opt_prop else {
+                if capture_ledger {
+                    scanned_info.push((
+                        id,
+                        None,
+                        0.0,
+                        false,
+                        Some(AuctionStatus::NotTriggered),
+                        "Pattern conditions not met".to_string(),
+                    ));
+                }
+                continue;
+            };
 
-                    // 🛑 CHỐT CHẶN VETO HÌNH HỌC & THANH LÝ SÀN (DIRECTIONAL & LIQUIDATION GUARD)
-                    let risk_base = &config.risk_management.risk_base;
-                    let is_long = proposal.signal_type == SignalType::Long;
-                    let validation_res = if let Some(sl) = proposal.suggested_sl {
-                        RiskManager::validate_structural_sl(is_long, current_price, sl, risk_base)
-                    } else if RiskManager::calculate_safe_sl_distance(risk_base).is_some() {
-                        SlValidationResult::Acceptable
+            let min_act = Self::get_scanner_min_activation(id, config);
+            let confidence = Self::compute_calibrated_confidence(proposal.raw_score, min_act);
+
+            // 🛑 CHỐT CHẶN VETO HÌNH HỌC & THANH LÝ SÀN (DIRECTIONAL & LIQUIDATION GUARD)
+            let risk_base = &config.risk_management.risk_base;
+            let is_long = proposal.signal_type == SignalType::Long;
+            let validation_res = if let Some(sl) = proposal.suggested_sl {
+                RiskManager::validate_structural_sl(is_long, current_price, sl, risk_base)
+            } else if RiskManager::calculate_safe_sl_distance(risk_base).is_some() {
+                SlValidationResult::Acceptable
+            } else {
+                SlValidationResult::LiquidationRiskVeto {
+                    suggested_dist_pct: 0.0,
+                    safe_liq_dist_pct: 0.0,
+                    mmr: RiskManager::resolve_effective_mmr(risk_base.maintenance_margin_rate, leverage),
+                }
+            };
+
+            let (passed, rej_status, rej_reason) = match validation_res {
+                SlValidationResult::LiquidationRiskVeto { suggested_dist_pct, safe_liq_dist_pct, mmr } => {
+                    if capture_ledger {
+                        (
+                            false,
+                            Some(AuctionStatus::LiquidationRiskVeto),
+                            format!(
+                                "SL dist {:.2}% exceeds safe liquidation dist {:.2}% (MMR: {:.2}%, Lev: {:.0}x) - Kamikaze rejection",
+                                suggested_dist_pct * 100.0,
+                                safe_liq_dist_pct * 100.0,
+                                mmr * 100.0,
+                                leverage
+                            ),
+                        )
                     } else {
-                        SlValidationResult::LiquidationRiskVeto {
-                            suggested_dist_pct: 0.0,
-                            safe_liq_dist_pct: 0.0,
-                            mmr: RiskManager::resolve_effective_mmr(risk_base.maintenance_margin_rate, leverage),
-                        }
-                    };
-
-                    match validation_res {
-                        SlValidationResult::LiquidationRiskVeto { suggested_dist_pct, safe_liq_dist_pct, mmr } => {
-                            (
-                                confidence,
-                                false,
-                                Some(AuctionStatus::LiquidationRiskVeto),
-                                format!(
-                                    "SL dist {:.2}% exceeds safe liquidation dist {:.2}% (MMR: {:.2}%, Lev: {:.0}x) - Kamikaze rejection",
-                                    suggested_dist_pct * 100.0,
-                                    safe_liq_dist_pct * 100.0,
-                                    mmr * 100.0,
-                                    leverage
-                                ),
-                            )
-                        }
-                        SlValidationResult::InvalidPrice => {
-                            (
-                                confidence,
-                                false,
-                                Some(AuctionStatus::StructuralRiskVeto),
-                                "Invalid price or suggested SL (NaN or non-positive)".to_string(),
-                            )
-                        }
-                        SlValidationResult::InvertedPrice => {
-                            (
-                                confidence,
-                                false,
-                                Some(AuctionStatus::StructuralRiskVeto),
-                                "Inverted SL: suggested SL violates position direction (Long SL >= price or Short SL <= price)".to_string(),
-                            )
-                        }
-                        SlValidationResult::Acceptable => {
-                            if confidence >= min_threshold {
-                                match Self::validate_ev_hurdle(proposal, current_price, config) {
-                                    Ok(()) => {
-                                        approved_proposals.push((proposal.clone(), confidence));
-                                        (confidence, true, None, String::new())
-                                    }
-                                    Err((status, reason)) => (confidence, false, Some(status), reason),
+                        (false, None, String::new())
+                    }
+                }
+                SlValidationResult::InvalidPrice => {
+                    if capture_ledger {
+                        (
+                            false,
+                            Some(AuctionStatus::StructuralRiskVeto),
+                            "Invalid price or suggested SL (NaN or non-positive)".to_string(),
+                        )
+                    } else {
+                        (false, None, String::new())
+                    }
+                }
+                SlValidationResult::InvertedPrice => {
+                    if capture_ledger {
+                        (
+                            false,
+                            Some(AuctionStatus::StructuralRiskVeto),
+                            "Inverted SL: suggested SL violates position direction (Long SL >= price or Short SL <= price)".to_string(),
+                        )
+                    } else {
+                        (false, None, String::new())
+                    }
+                }
+                SlValidationResult::Acceptable => {
+                    // 🛡️ Tiểu chặng 4C-1 (A2+): Khóa cứng confidence > 0.0 (1 nguồn sự thật duy nhất tại min_activation_score của từng Scanner)
+                    if confidence > 0.0 {
+                        match Self::validate_ev_hurdle(&proposal, current_price, config) {
+                            Ok(()) => {
+                                if capture_ledger {
+                                    approved_proposals.push((proposal.clone(), confidence));
+                                    (true, None, String::new())
+                                } else {
+                                    approved_proposals.push((proposal, confidence));
+                                    continue;
                                 }
-                            } else {
-                                (
-                                    confidence,
-                                    false,
-                                    Some(AuctionStatus::LowConfidence),
-                                    format!("Confidence {:.3} < min_threshold {:.3}", confidence, min_threshold),
-                                )
+                            }
+                            Err((status, reason)) => {
+                                if capture_ledger {
+                                    (false, Some(status), reason)
+                                } else {
+                                    (false, None, String::new())
+                                }
                             }
                         }
+                    } else if capture_ledger {
+                        (
+                            false,
+                            Some(AuctionStatus::LowConfidence),
+                            format!(
+                                "Confidence 0.000 (raw_score {:.3} < min_activation {:.3} or non-finite)",
+                                proposal.raw_score, min_act
+                            ),
+                        )
+                    } else {
+                        (false, None, String::new())
                     }
-            } else {
-                (
-                    0.0,
-                    false,
-                    Some(AuctionStatus::NotTriggered),
-                    "Pattern conditions not met".to_string(),
-                )
+                }
             };
-            scanned_info.push((id, opt_prop, conf, passed, rej_status, rej_reason));
+
+            if capture_ledger {
+                scanned_info.push((id, Some(proposal), confidence, passed, rej_status, rej_reason));
+            }
         }
 
         // TELEMETRY: In biên bản đấu thầu nếu có ít nhất 1 proposal và debug_mode được bật
@@ -243,8 +309,8 @@ impl HeliosArbiter {
 
             if !triggered_proposals.is_empty() {
                 info!(
-                    "⚖️ [ARBITER AUCTION] Bar: {} | Scanned Proposals: {} | Approved: {} | Chaos: {:.3} | Min Conf Thresh: {:.3} | Margin: {:.3}",
-                    i, triggered_proposals.len(), approved_proposals.len(), chaos_val, min_threshold, conflict_margin
+                    "⚖️ [ARBITER AUCTION] Bar: {} | Scanned Proposals: {} | Approved: {} | Chaos: {:.3} | Margin: {:.3}",
+                    i, triggered_proposals.len(), approved_proposals.len(), chaos_val, conflict_margin
                 );
                 for (p, conf, passed, rej_status, rej_reason) in &triggered_proposals {
                     let status_str = if *passed {
@@ -273,23 +339,27 @@ impl HeliosArbiter {
 
         if approved_proposals.is_empty() {
             if debug_mode && scanned_info.iter().any(|(_, opt_p, _, _, _, _)| opt_p.is_some()) {
-                info!("   => [ARBITER RESULT] REJECTED: All proposals failed validation (min_confidence or structural risk)");
+                info!("   => [ARBITER RESULT] REJECTED: All proposals failed validation (min_activation or structural risk)");
             }
-            let auction_ledger = scanned_info
-                .into_iter()
-                .map(|(id, opt_p, conf, _, rej_status, rej_reason)| {
-                    let sig = opt_p.as_ref().map(|p| p.signal_type);
-                    let raw = opt_p.as_ref().map(|p| p.raw_score).unwrap_or(0.0);
-                    AuctionCandidate {
-                        scanner_id: id,
-                        signal_type: sig,
-                        raw_score: raw,
-                        confidence: conf,
-                        status: rej_status.unwrap_or(AuctionStatus::NotTriggered),
-                        reason: rej_reason,
-                    }
-                })
-                .collect();
+            let auction_ledger = if capture_ledger {
+                scanned_info
+                    .into_iter()
+                    .map(|(id, opt_p, conf, _, rej_status, rej_reason)| {
+                        let sig = opt_p.as_ref().map(|p| p.signal_type);
+                        let raw = opt_p.as_ref().map(|p| p.raw_score).unwrap_or(0.0);
+                        AuctionCandidate {
+                            scanner_id: id,
+                            signal_type: sig,
+                            raw_score: raw,
+                            confidence: conf,
+                            status: rej_status.unwrap_or(AuctionStatus::NotTriggered),
+                            reason: rej_reason,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
             return ArbiterDecision {
                 is_approved: false,
@@ -317,57 +387,61 @@ impl HeliosArbiter {
                 );
             }
 
-            let winner_id = proposal.scanner_id;
-            let winner_conf = confidence;
-            let runner_up_conf = scanned_info
-                .iter()
-                .filter(|(id, _, _, passed, _, _)| *id != winner_id && *passed)
-                .map(|(_, _, conf, _, _, _)| *conf)
-                .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let auction_ledger = if capture_ledger {
+                let winner_id = proposal.scanner_id;
+                let winner_conf = confidence;
+                let runner_up_conf = scanned_info
+                    .iter()
+                    .filter(|(id, _, _, passed, _, _)| *id != winner_id && *passed)
+                    .map(|(_, _, conf, _, _, _)| *conf)
+                    .max_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
-            let auction_ledger = scanned_info
-                .into_iter()
-                .map(|(id, opt_p, conf, passed, rej_status, rej_reason)| {
-                    let sig = opt_p.as_ref().map(|p| p.signal_type);
-                    let raw = opt_p.as_ref().map(|p| p.raw_score).unwrap_or(0.0);
-                    let (status, reason) = if id == winner_id {
-                        let base_reason = if let Some(r_conf) = runner_up_conf {
-                            format!("Won auction with confidence {:.3} (Lead: +{:.3} over runner-up)", winner_conf, winner_conf - r_conf)
+                scanned_info
+                    .into_iter()
+                    .map(|(id, opt_p, conf, passed, rej_status, rej_reason)| {
+                        let sig = opt_p.as_ref().map(|p| p.signal_type);
+                        let raw = opt_p.as_ref().map(|p| p.raw_score).unwrap_or(0.0);
+                        let (status, reason) = if id == winner_id {
+                            let base_reason = if let Some(r_conf) = runner_up_conf {
+                                format!("Won auction with confidence {:.3} (Lead: +{:.3} over runner-up)", winner_conf, winner_conf - r_conf)
+                            } else {
+                                format!("Won auction with confidence {:.3} (Sole approved proposal)", winner_conf)
+                            };
+                            let reason_str = if !rej_reason.is_empty() {
+                                format!("{} - {}", base_reason, rej_reason)
+                            } else {
+                                base_reason
+                            };
+                            (AuctionStatus::Won, reason_str)
+                        } else if passed {
+                            let base_reason = if sig == Some(proposal.signal_type) {
+                                format!("Subordinate to winner on same side (Conf: {:.3} < {:.3})", conf, winner_conf)
+                            } else {
+                                format!("Defeated in inter-side face-off (Conf: {:.3} vs {:.3})", conf, winner_conf)
+                            };
+                            let reason_str = if !rej_reason.is_empty() {
+                                format!("{} - {}", base_reason, rej_reason)
+                            } else {
+                                base_reason
+                            };
+                            (AuctionStatus::RunnerUp, reason_str)
                         } else {
-                            format!("Won auction with confidence {:.3} (Sole approved proposal)", winner_conf)
+                            (rej_status.unwrap_or(AuctionStatus::NotTriggered), rej_reason)
                         };
-                        let reason_str = if !rej_reason.is_empty() {
-                            format!("{} - {}", base_reason, rej_reason)
-                        } else {
-                            base_reason
-                        };
-                        (AuctionStatus::Won, reason_str)
-                    } else if passed {
-                        let base_reason = if sig == Some(proposal.signal_type) {
-                            format!("Subordinate to winner on same side (Conf: {:.3} < {:.3})", conf, winner_conf)
-                        } else {
-                            format!("Defeated in inter-side face-off (Conf: {:.3} vs {:.3})", conf, winner_conf)
-                        };
-                        let reason_str = if !rej_reason.is_empty() {
-                            format!("{} - {}", base_reason, rej_reason)
-                        } else {
-                            base_reason
-                        };
-                        (AuctionStatus::RunnerUp, reason_str)
-                    } else {
-                        (rej_status.unwrap_or(AuctionStatus::NotTriggered), rej_reason)
-                    };
 
-                    AuctionCandidate {
-                        scanner_id: id,
-                        signal_type: sig,
-                        raw_score: raw,
-                        confidence: conf,
-                        status,
-                        reason,
-                    }
-                })
-                .collect();
+                        AuctionCandidate {
+                            scanner_id: id,
+                            signal_type: sig,
+                            raw_score: raw,
+                            confidence: conf,
+                            status,
+                            reason,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
             ArbiterDecision {
                 is_approved: true,
@@ -387,27 +461,31 @@ impl HeliosArbiter {
                 info!("   => [ARBITER RESULT] 🛡️ FLAT: Conflict deadlock between Long and Short (|diff| <= margin {:.3})", conflict_margin);
             }
 
-            let auction_ledger = scanned_info
-                .into_iter()
-                .map(|(id, opt_p, conf, passed, rej_status, rej_reason)| {
-                    let sig = opt_p.as_ref().map(|p| p.signal_type);
-                    let raw = opt_p.as_ref().map(|p| p.raw_score).unwrap_or(0.0);
-                    let (status, reason) = if passed {
-                        (AuctionStatus::ConflictEliminated, format!("Opposing signals deadlock (|diff| <= margin {:.3})", conflict_margin))
-                    } else {
-                        (rej_status.unwrap_or(AuctionStatus::NotTriggered), rej_reason)
-                    };
+            let auction_ledger = if capture_ledger {
+                scanned_info
+                    .into_iter()
+                    .map(|(id, opt_p, conf, passed, rej_status, rej_reason)| {
+                        let sig = opt_p.as_ref().map(|p| p.signal_type);
+                        let raw = opt_p.as_ref().map(|p| p.raw_score).unwrap_or(0.0);
+                        let (status, reason) = if passed {
+                            (AuctionStatus::ConflictEliminated, format!("Opposing signals deadlock (|diff| <= margin {:.3})", conflict_margin))
+                        } else {
+                            (rej_status.unwrap_or(AuctionStatus::NotTriggered), rej_reason)
+                        };
 
-                    AuctionCandidate {
-                        scanner_id: id,
-                        signal_type: sig,
-                        raw_score: raw,
-                        confidence: conf,
-                        status,
-                        reason,
-                    }
-                })
-                .collect();
+                        AuctionCandidate {
+                            scanner_id: id,
+                            signal_type: sig,
+                            raw_score: raw,
+                            confidence: conf,
+                            status,
+                            reason,
+                        }
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
             ArbiterDecision {
                 is_approved: false,

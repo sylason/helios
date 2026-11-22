@@ -19,7 +19,7 @@ pub fn validate_ev_hurdle(
     current_price: f64,
     config: &HeliosConfigV3,
 ) -> Result<(), (AuctionStatus, String)> {
-    if !current_price.is_finite() || current_price <= 1e-9 {
+    if !current_price.is_finite() || current_price <= 0.0 {
         return Err((
             AuctionStatus::FrictionalHurdleVeto,
             "Invalid current price (non-positive or NaN)".to_string(),
@@ -34,13 +34,18 @@ pub fn validate_ev_hurdle(
 
     let risk_base = &config.risk_management.risk_base;
     let roundtrip_friction = crate::risk::RiskManager::effective_friction(risk_base);
-    let hurdle_ratio = config.arbiter.min_ev_hurdle_ratio.max(1.0);
+    let raw_ratio = config.arbiter.min_ev_hurdle_ratio;
+    let hurdle_ratio = if raw_ratio.is_finite() && raw_ratio > 0.0 {
+        raw_ratio.max(1.0)
+    } else {
+        2.50
+    };
     let required_hurdle = roundtrip_friction * hurdle_ratio;
 
-    if !tp.is_finite() || tp <= 1e-9 {
+    if !tp.is_finite() || tp <= 0.0 {
         return Err((
             AuctionStatus::FrictionalHurdleVeto,
-            format!("Invalid suggested TP ({:.2}) for scanner {:?}", tp, proposal.scanner_id),
+            format!("Invalid suggested TP ({}) for scanner {:?}", tp, proposal.scanner_id),
         ));
     }
 
@@ -51,7 +56,7 @@ pub fn validate_ev_hurdle(
                 return Err((
                     AuctionStatus::FrictionalHurdleVeto,
                     format!(
-                        "Directional contradiction: Long TP ({:.2}) <= current price ({:.2})",
+                        "Directional contradiction: Long TP ({}) <= current price ({})",
                         tp, current_price
                     ),
                 ));
@@ -62,7 +67,7 @@ pub fn validate_ev_hurdle(
                 return Err((
                     AuctionStatus::FrictionalHurdleVeto,
                     format!(
-                        "Directional contradiction: Short TP ({:.2}) >= current price ({:.2})",
+                        "Directional contradiction: Short TP ({}) >= current price ({})",
                         tp, current_price
                     ),
                 ));
@@ -71,7 +76,7 @@ pub fn validate_ev_hurdle(
     }
 
     let expected_move_pct = (tp - current_price).abs() / current_price;
-    if expected_move_pct < required_hurdle {
+    if !expected_move_pct.is_finite() || !required_hurdle.is_finite() || expected_move_pct < required_hurdle {
         return Err((
             AuctionStatus::FrictionalHurdleVeto,
             format!(

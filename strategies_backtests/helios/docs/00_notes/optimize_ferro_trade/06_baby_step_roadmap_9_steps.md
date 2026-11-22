@@ -1,6 +1,6 @@
-# 🪜 Lộ Trình Tối Ưu Hóa Toàn Diện: Chia Thành 9 Baby Steps
+# 🪜 Lộ Trình Tối Ưu Hóa Toàn Diện: Chia Thành 9 Baby Steps Nền Tảng (+ Step 0 & Step 10..12)
 
-> **Working Note (Còn Điều Chỉnh):** Thứ tự này được thiết kế để **tách phần Độc lập khỏi phần Đan xen**, xử lý từ rủi ro thấp $\rightarrow$ rủi ro cao, đảm bảo mỗi bước chỉ chạm **1 cụm file cô lập** và kiểm chứng được ngay bằng `cargo test` + benchmark.
+> **Working Note (Đã đồng bộ với [`ROADMAP_AND_PROGRESS.md`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/ROADMAP_AND_PROGRESS.md) và [`07_advanced_architecture_and_crates.md`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/07_advanced_architecture_and_crates.md)):** Thứ tự này được thiết kế để **tách phần Độc lập khỏi phần Đan xen**, bắt đầu từ **Step 0 (Đo Baseline Benchmark, Flamegraph & Cache Hit/Miss)**, xử lý từ rủi ro thấp $\rightarrow$ rủi ro cao qua **Steps 1–9**, và nâng cấp kiến trúc sâu ở **Steps 10–12**.
 
 ---
 

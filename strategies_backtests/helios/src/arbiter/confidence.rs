@@ -7,10 +7,10 @@ use crate::config::HeliosConfigV3;
 /// Loại bỏ hình phạt mềm (quadratic chaos penalty) cũ để tránh tình trạng "phạt 2 lần"
 /// và ngăn chặn các setup kém chất lượng lọt qua cửa khi bão bùng phát.
 /// 
-/// - An toàn tuyệt đối với NaN: Trả về 0.0 nếu raw_score là NaN hoặc <= 0.0.
+/// - An toàn tuyệt đối với NaN/±Inf: Trả về 0.0 nếu raw_score không hữu hạn hoặc <= 0.0.
 #[inline]
 pub fn compute_confidence(raw_score: f64, _chaos_index: f64, _max_chaos_penalty: f64) -> f64 {
-    if raw_score.is_nan() || raw_score <= 0.0 {
+    if !raw_score.is_finite() || raw_score <= 0.0 {
         0.0
     } else {
         raw_score.clamp(0.0, 1.0)
@@ -20,10 +20,10 @@ pub fn compute_confidence(raw_score: f64, _chaos_index: f64, _max_chaos_penalty:
 /// 🎯 [TASK-FORENSIC-08] Chuẩn Hóa Điểm Tự Tin Đấu Thầu Trực Tiếp (Direct Calibrated Confidence)
 /// - Nếu `raw_score` đạt từ ngưỡng sàn `min_activation` trở lên -> giữ nguyên `raw_score.clamp(0.0, 1.0)`
 ///   (triệt tiêu lỗi chặt cụt 50% điểm tự tin ngay tại ngưỡng kích hoạt).
-/// - Nếu `raw_score < min_activation`, `NaN`, hoặc `<= 0.0` -> trả về `0.0`.
+/// - Nếu `raw_score < min_activation`, không hữu hạn (`NaN`/`±Inf`), hoặc `<= 0.0` -> trả về `0.0`.
 #[inline]
 pub fn compute_calibrated_confidence(raw_score: f64, min_activation: f64) -> f64 {
-    if raw_score.is_nan() || min_activation.is_nan() || raw_score <= 0.0 {
+    if !raw_score.is_finite() || !min_activation.is_finite() || raw_score <= 0.0 {
         return 0.0;
     }
     let clamped_score = raw_score.clamp(0.0, 1.0);

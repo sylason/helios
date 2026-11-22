@@ -1,6 +1,13 @@
 # ✅ TODO (Working Checklist): Tối Ưu Hóa Toàn Diện Lõi `ferro_trade`
 
-> **Lưu ý:** Đây là **Working Checklist (bản nháp)** tương ứng với lộ trình 9 Baby Steps (+ Step 10 tùy chọn) tại [`06_baby_step_roadmap_9_steps.md`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/06_baby_step_roadmap_9_steps.md). Còn có thể chia tách hoặc gộp lại khi thảo luận `/plan` chi tiết cho từng Step.
+> **Lưu ý:** Đây là **Working Checklist (bản nháp)** tương ứng với lộ trình 13 Baby Steps (Step 0 $\to$ Step 12) tại [`ROADMAP_AND_PROGRESS.md`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/ROADMAP_AND_PROGRESS.md), [`06_baby_step_roadmap_9_steps.md`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/06_baby_step_roadmap_9_steps.md) và [`07_advanced_architecture_and_crates.md`](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/07_advanced_architecture_and_crates.md).
+
+---
+
+## 🏁 Step 0: Đo Baseline Benchmark, Flamegraph & Bộ Đếm Hit/Miss `GlobalCache`
+- [ ] Bổ sung bộ đếm nguyên tử lock-free `CacheTelemetry` (`indicator_hits`, `indicator_misses`, `custom_hits`, `custom_misses` với `Ordering::Relaxed`) vào `GlobalCache`.
+- [ ] Đồng bộ/Tạo mới file Benchmark & Flamegraph bám sát cấu hình thực tế của `walk_forward_smart_seed.rs` (`ETHUSDT`, 9 timeframes `HELIOS_REQUIRED_TIMEFRAMES`, vốn `$60`, đòn bẩy `20x`, phí `0.04%`, đầy đủ `QuoteVolume`/`TakerBuyVolume`/`TradeCount`), hỗ trợ cả **Single DNA Hot-Loop** và **Multi-DNA LHS Batch (1,000 DNA)**.
+- [ ] Chạy và ghi nhận số liệu Baseline gốc (Thời gian ms/run, Tỷ lệ Cache Hit/Miss %, Top hàm tốn CPU trên Flamegraph) vào `ROADMAP_AND_PROGRESS.md`.
 
 ---
 
@@ -94,5 +101,23 @@
 
 ---
 
-## 🌟 Step 10 (Tùy Chọn / Nâng Cao): Không Bung Mảng MTF 43.200 Trong Cache
-- [ ] *(Cần thảo luận kỹ do đụng toàn bộ strategy ngoài `ferro_trade`)* Lưu mảng MTF ở độ dài gốc (`180`–`2.880` phần tử) kèm `lookup_table` dùng chung và cung cấp accessor đọc nhanh trong `TickContext`.
+## 🔄 Step 10: Kiến Trúc `BacktestWorkspace` (Tái Sử Dụng Vùng Nhớ Mỗi Luồng) & `OnlineStats`
+- [ ] Gom các buffer làm việc (`orders`, `trades`, `closed_trades`, `indicator_series`, `actions_buffer`) vào `BacktestWorkspace` có hàm `.reset()` để mỗi luồng Rayon tái sử dụng qua 20,000 cá thể DNA trong 1 phiên tối ưu của 1 Asset (và tự hủy sạch RAM khi phiên kết thúc).
+- [ ] Tích hợp `OnlineStats` (Streaming Peak, MaxDD, Welford Return/Sortino) ngay trong bước tiến nến khi chạy GA (`record_equity_curve = false`), loại bỏ việc ghi và quét lại mảng `equity_curve` 43.200 phần tử.
+- **Kiểm chứng Step 10:** Đối chiếu 1:1 giữa `OnlineStats` và `equity_curve` truyền thống trên toàn bộ test suite.
+
+---
+
+## 🚀 Step 11: Fast-Path Vị Thế Đơn `SinglePosition` (`!hedging`), Tách `ActiveTrade` & `OhlcBar`
+- [ ] Triển khai `PositionStorage::Single(Option<ActiveTrade>)` Fast-Path $O(1)$ khi `!hedging && exclusive_orders` (giữ nguyên nhánh `Multi(Vec<ActiveTrade>)` cho chế độ hedging).
+- [ ] Tách `ActiveTrade` (Hot $\le 64$ bytes vừa khít 1 CPU Cache Line) và `ClosedTrade` (Cold).
+- [ ] Bổ sung mảng `bars: Arc<Vec<OhlcBar>>` (`#[repr(C, align(32))]`) vào `RawDataCache` để `Broker::next` nạp cả 4 giá `Open, High, Low, Close` trong 1 lần đọc Cache Line.
+- **Kiểm chứng Step 11:** Chạy toàn bộ 14/14 bộ Integration Parity Tests của `ferro_trade` và test suite `helios` đảm bảo 0 sai lệch.
+
+---
+
+## 🌐 Step 12: Đọc Chỉ Báo MTF Theo `Native-TF` (`MtfSeries` 0 Nhân Bản Mảng 43.200 Phần Tử)
+- [ ] Lưu mảng chỉ báo HTF ở độ dài gốc (`180`–`2.880` phần tử) trong `GlobalCache` thay vì bung ra mảng 43.200 phần tử (giảm dung lượng cache từ 3–240 lần).
+- [ ] Đóng gói `MtfSeries { values: Arc<Vec<f64>>, lookup: Option<Arc<Vec<usize>>> }` trong `IndicatorManager` theo từng `Handle` lúc `Strategy::init` đăng ký chỉ báo với gen DNA Timeframe tương ứng.
+- [ ] Trong `Strategy::next`, `indicator_val(handle, i)` tự động tra cứu `values[lookup[i]]` với độ chính xác 100% bit-for-bit mà không cần sửa code chiến thuật.
+- **Kiểm chứng Step 12:** Unit test đối chiếu bit-for-bit (`val_native.to_bits() == val_aligned.to_bits()`) trên toàn bộ 9 khung thời gian `HELIOS_REQUIRED_TIMEFRAMES`.

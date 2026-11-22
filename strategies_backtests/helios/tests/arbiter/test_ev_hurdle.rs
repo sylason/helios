@@ -74,7 +74,6 @@ impl TacticalScanner for MockScanner {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.arbiter.min_confidence_threshold = 0.50;
         config.arbiter.min_ev_hurdle_ratio = 2.50;
         config.risk_management.risk_base.leverage = 20.0;
 
@@ -186,7 +185,6 @@ impl TacticalScanner for MockScanner {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.arbiter.min_confidence_threshold = 0.50;
         config.arbiter.min_ev_hurdle_ratio = 2.50;
         config.risk_management.risk_base.leverage = 20.0;
 
@@ -277,5 +275,44 @@ impl TacticalScanner for MockScanner {
             HeliosArbiter::validate_ev_hurdle(&forex_range_veto, 1.1000, &config).is_err(),
             "Forex Explicit TP 2 pips (0.0182% < 0.0375% hurdle) phải bị VETO!"
         );
+    }
+
+    #[test]
+    fn test_ev_hurdle_4c1_sub_cent_token_and_non_finite_ratio_sanitize() {
+        let mut config = HeliosConfigV3::default();
+        // Token giá siêu nhỏ $1e-10 (<= 1e-9 cũ bị bắn hạ oan!):
+        // Entry = 1e-10, TP = 1.005e-10 (+0.50% >= 0.25% hurdle) -> PHẢI PASS!
+        let sub_pass = Proposal {
+            signal_type: SignalType::Long,
+            raw_score: 0.85,
+            scanner_id: ScannerId::RangeOscillator,
+            suggested_sl: Some(0.995e-10),
+            suggested_tp: Some(1.005e-10),
+        };
+        assert!(
+            HeliosArbiter::validate_ev_hurdle(&sub_pass, 1.0e-10, &config).is_ok(),
+            "Token $1e-10 có TP +0.50% >= 0.25% phải PASS EV Hurdle!"
+        );
+
+        let sub_thin = Proposal {
+            signal_type: SignalType::Long,
+            raw_score: 0.85,
+            scanner_id: ScannerId::RangeOscillator,
+            suggested_sl: Some(0.995e-10),
+            suggested_tp: Some(1.001e-10), // +0.10% < 0.25%
+        };
+        assert!(
+            HeliosArbiter::validate_ev_hurdle(&sub_thin, 1.0e-10, &config).is_err(),
+            "Token $1e-10 có TP mỏng +0.10% < 0.25% vẫn phải bị VETO!"
+        );
+
+        // Sanitize min_ev_hurdle_ratio = +Inf hoặc NaN -> fallback 2.50 (không khóa chết Explicit TP!)
+        config.arbiter.min_ev_hurdle_ratio = f64::INFINITY;
+        assert!(
+            HeliosArbiter::validate_ev_hurdle(&sub_pass, 1.0e-10, &config).is_ok(),
+            "min_ev_hurdle_ratio = +Inf phải fallback về 2.50!"
+        );
+        config.arbiter.min_ev_hurdle_ratio = f64::NAN;
+        assert!(HeliosArbiter::validate_ev_hurdle(&sub_thin, 1.0e-10, &config).is_err());
     }
 

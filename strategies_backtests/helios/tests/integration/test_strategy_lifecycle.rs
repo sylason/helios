@@ -75,7 +75,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 69, "Tiểu chặng 4B-2: DNA_WIDTH phải là 69 (71 - 2 gen sau khi rút FlashCrashBreakerConfig về 2 gen trực giao)!");
+    assert_eq!(width, 68, "Tiểu chặng 4C-1: DNA_WIDTH phải là 68 (69 - 1 gen sau khi xóa min_confidence_threshold trùng lặp)!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
@@ -119,7 +119,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_act_score = defs.iter().any(|(name, _)| name.contains("min_activation_score"));
     let has_pb_boundary_z = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_boundary_z"));
     let has_pb_squeeze = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_squeeze_intensity"));
-    assert!(has_min_conf, "defs phải chứa min_confidence_threshold trong ArbiterConfig!");
+    assert!(!has_min_conf, "defs KHÔNG được còn min_confidence_threshold sau Tiểu chặng 4C-1 (Phương án A2+ YAGNI)!");
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong ArbiterConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong ArbiterConfig!");
@@ -229,7 +229,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_anomaly, "defs KHÔNG được chứa tactical_sniper.anomaly!");
     assert!(!has_rsi_ano, "defs KHÔNG được chứa rsi_anomaly!");
     assert!(!has_stoch_range, "defs KHÔNG được chứa stoch_range!");
-    assert!(has_min_conf, "defs phải chứa min_confidence_threshold!");
+    assert!(!has_min_conf, "defs KHÔNG được còn min_confidence_threshold sau Tiểu chặng 4C-1!");
     assert!(!has_spring_tol, "defs không được còn tactical_sniper.absorption.spring_tolerance sau Chặng 2B!");
     assert!(!has_vwma, "defs không được còn gen ma indicators.vwma sau Chặng 2B!");
     assert!(!has_abs_mfi, "defs không được còn tactical_sniper.absorption.mfi_absorption_thresh sau Chặng 2B!");
@@ -320,7 +320,24 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 69, "DNA_WIDTH phải là 69 chiều sau Tiểu chặng 4B-2 (rút FlashCrashBreakerConfig 4 -> 2 gen)!");
+    assert_eq!(width, 68, "DNA_WIDTH phải là 68 chiều sau Tiểu chặng 4C-1 (xóa min_confidence_threshold trùng lặp)!");
+    // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
+    let legacy_arbiter_json = serde_json::json!({
+        "min_confidence_threshold": 0.35,
+        "chaos_veto_threshold": 0.75,
+        "min_natr_threshold": 0.0012,
+        "max_chaos_penalty": 0.50,
+        "min_multiplier_veto": 0.01,
+        "scanner_weight": 0.50,
+        "min_confidence_trending": 0.25,
+        "min_confidence_ranging": 0.25,
+        "min_confidence_compression": 0.20,
+        "min_confidence_chaos": 0.35
+    });
+    let parsed_arbiter: helios::config::ArbiterConfig =
+        serde_json::from_value(legacy_arbiter_json).expect("Legacy ArbiterConfig JSON 8 trường cũ phải deserialize sạch!");
+    assert!((parsed_arbiter.chaos_veto_threshold - 0.75).abs() < 1e-12);
+    assert!((parsed_arbiter.min_natr_friction_mult - 2.25).abs() < 1e-12);
     let expected_4b1_genes: [(&str, f64, f64, f64); 2] = [
         ("macro_regime.min_trending_er", 0.15, 0.65, 0.05),
         ("macro_regime.min_trending_adx", 15.0, 45.0, 2.5),
