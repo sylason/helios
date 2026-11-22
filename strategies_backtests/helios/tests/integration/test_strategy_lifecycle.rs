@@ -52,8 +52,8 @@ fn test_volume_zscore_differentiation_from_price() {
     sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
-    sensors.kc_upper = std::sync::Arc::new(vec![2012.0; len]);
-    sensors.kc_lower = std::sync::Arc::new(vec![1988.0; len]);
+    sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
+    sensors.chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
 
     let config = HeliosConfigV3::default();
@@ -75,10 +75,29 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    let has_micro_natr_tf = defs.iter().any(|(name, _)| name.contains("indicators.micro_natr.timeframe"));
-    let has_micro_natr_period = defs.iter().any(|(name, _)| name.contains("indicators.micro_natr.period"));
-    assert!(has_micro_natr_tf, "defs phải chứa indicators.micro_natr.timeframe!");
-    assert!(has_micro_natr_period, "defs phải chứa indicators.micro_natr.period!");
+    assert_eq!(width, 69, "Chặng 4A: DNA_WIDTH phải là 69 sau khi xóa KeltnerParams (-3) & MicroNAtrParams (-2)!");
+    assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
+    assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
+    let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
+        ("indicators.kama.short_period", 6.0, 18.0, 2.0),
+        ("indicators.adx.period", 8.0, 36.0, 2.0),
+        ("indicators.bbands.period", 10.0, 60.0, 2.0),
+        ("indicators.bbands.nbdev", 1.5, 3.0, 0.25),
+        ("indicators.natr.period", 8.0, 60.0, 2.0),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_4a_genes {
+        let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
+        match &def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
+                let s = step.expect("must have step");
+                assert!((s - exp_step).abs() < 1e-12);
+                let n_steps = (*max - *min) / s;
+                assert!((n_steps - n_steps.round()).abs() < 1e-9);
+            }
+            other => panic!("{} must be Range, got {:?}", suffix, other),
+        }
+    }
     let has_pb_min_clv = defs.iter().any(|(name, _)| name.contains("pullback.min_clv"));
     assert!(has_pb_min_clv, "defs phải chứa tactical_sniper.pullback.min_clv theo TODO-PB-02!");
     let has_base_sl = defs.iter().any(|(name, _)| name.contains("base_sl_atr"));
@@ -282,7 +301,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 74, "DNA_WIDTH phải là 74 chiều sau Chặng 3B (rút RiskStopParams 24 -> 7 gen sống trực giao)!");
+    assert_eq!(width, 69, "DNA_WIDTH phải là 69 chiều sau Chặng 4A (xóa KeltnerParams -3 & MicroNAtrParams -2)!");
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -507,39 +526,25 @@ fn test_dna_width_and_parameter_defs_integrity() {
 }
 
 #[test]
-fn test_keltner_bbands_timeframe_synchronization() {
-    use ferro_trade::strategy::Strategy;
-    use ferro_trade::data::Timeframe;
-    use helios::config::KeltnerParams;
-
-    let mut strategy = HeliosStrategyV3::new(&std::collections::HashMap::new());
-
-    // 1. Kiểm tra đồng bộ qua update_from_dna
-    strategy.config.indicators.bbands.timeframe = Timeframe::T15m;
-    strategy.config.indicators.keltner.timeframe = Timeframe::T4h; // Cố tình làm lệch pha
-
-    let dummy_dna = vec![0.0; HeliosConfigV3::DNA_WIDTH];
-    strategy.update_from_dna(&dummy_dna);
-
-    // Keltner timeframe phải lập tức được ép bám theo bbands.timeframe
-    assert_eq!(
-        strategy.config.indicators.keltner.timeframe, 
-        strategy.config.indicators.bbands.timeframe,
-        "Keltner timeframe PHẢI được tự động đồng bộ theo BBands sau khi nạp DNA!"
-    );
-
-    // 2. Kiểm tra tính tương thích ngược Serde JSON (Serde-Safe)
-    // Kịch bản A: JSON cũ có chứa trường "timeframe"
-    let json_with_tf = r#"{"period": 20, "multiplier": 2.0, "timeframe": "T1h", "ma_type": "EMA"}"#;
-    let parsed_with_tf: Result<KeltnerParams, _> = serde_json::from_str(json_with_tf);
-    assert!(parsed_with_tf.is_ok(), "JSON cũ chứa trường timeframe phải deserialize thành công!");
-    assert_eq!(parsed_with_tf.unwrap().timeframe, Timeframe::T1h);
-
-    // Kịch bản B: JSON mới hoặc thiếu trường "timeframe"
-    let json_without_tf = r#"{"period": 20, "multiplier": 2.0, "ma_type": "EMA"}"#;
-    let parsed_without_tf: Result<KeltnerParams, _> = serde_json::from_str(json_without_tf);
-    assert!(parsed_without_tf.is_ok(), "JSON thiếu trường timeframe phải tự động fallback về default mà không panic!");
-    assert_eq!(parsed_without_tf.unwrap().timeframe, Timeframe::T5m);
+fn test_legacy_keltner_and_micro_natr_json_backward_compat() {
+    use helios::config::IndicatorsConfig;
+    // 🛡️ Chặng 4A: File JSON champion cũ còn chứa key "keltner" và "micro_natr" vẫn phải deserialize an toàn
+    let legacy_json = serde_json::json!({
+        "kama": { "short_period": 10, "long_period": 30, "timeframe": "T15m" },
+        "adx": { "period": 14, "timeframe": "T15m" },
+        "bbands": { "period": 20, "nbdev": 2.25, "timeframe": "T15m" },
+        "bbands_momentum": { "period": 20, "nbdev": 2.0, "timeframe": "T5m" },
+        "keltner": { "period": 20, "multiplier": 1.5, "timeframe": "T1h", "ma_type": "EMA" },
+        "atr": { "period": 14, "timeframe": "T5m" },
+        "natr": { "period": 14, "timeframe": "T15m" },
+        "micro_natr": { "period": 14, "timeframe": "T1m" },
+        "vol_ma": { "period": 20, "timeframe": "T1m" },
+        "price_z_score": { "lookback": 50, "timeframe": "T5m" },
+        "vol_z_score": { "lookback": 50, "timeframe": "T5m" }
+    });
+    let parsed: IndicatorsConfig = serde_json::from_value(legacy_json)
+        .expect("JSON cũ chứa keltner và micro_natr phải deserialize mượt không lỗi!");
+    assert!((parsed.bbands.nbdev - 2.25).abs() < 1e-12);
 }
 
 #[test]
@@ -555,11 +560,6 @@ fn test_update_from_dna_safe_on_empty_sensors() {
 
     // Đảm bảo không gọi from_sensors sinh ma trận rác và matrix vẫn giữ nguyên trạng thái an toàn
     assert!(strategy.matrix.directional_force.is_empty(), "Matrix phải giữ nguyên rỗng khi sensors rỗng");
-    assert_eq!(
-        strategy.config.indicators.keltner.timeframe,
-        strategy.config.indicators.bbands.timeframe,
-        "Keltner timeframe vẫn phải được đồng bộ"
-    );
 }
 
 #[test]

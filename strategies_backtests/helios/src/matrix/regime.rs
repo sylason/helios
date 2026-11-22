@@ -2,70 +2,57 @@
 
 use crate::sensors::HeliosSensors;
 
-/// Tính toán cường độ nén Squeeze (BB/KC) và độ rộng dải Bollinger Band chuẩn hóa (bb_width_norm).
-pub fn compute_squeeze_and_width(sensors: &HeliosSensors) -> (Vec<f64>, Vec<f64>) {
+/// 🚀 1. CƯỜNG ĐỘ NÉN SQUEEZE TRỰC GIAO (CHẶNG 4A — PA 3B+ & HONEST NaN POLICY)
+/// Chuẩn hóa hoàn toàn độc lập với `bbands.nbdev` (khử nhiễu chéo với `AbsorptionScout`):
+///   ratio = ((bb_upper - bb_lower) / bb_nbdev) / (1.5 * bb_atr) = (2 * sigma) / (1.5 * ATR)
+///   squeeze = 1.0 / (1.0 + ratio * ratio) ∈ [0.0, 1.0]
+/// - Khớp 1:1 chuẩn Carter BB(2.0) / KC(1.5): tại ratio = 1.0 -> squeeze = 0.50.
+/// - Honest NaN Policy: trả `f64::NAN` trung thực khi dữ liệu đầu vào `NaN`/`±Inf`, `bb_nbdev <= 0`,
+///   `bu < bl`, hoặc `atr < 0` để tầng `Gatekeeper` nhận diện đúng `DataAnomaly`.
+/// - Nến phẳng hợp lệ (`atr == 0.0`, hữu hạn): trả `0.0` (không chia cho 0, không bịa nén giả).
+pub fn compute_squeeze_intensity(sensors: &HeliosSensors) -> Vec<f64> {
     let len = sensors.closes.len();
-    let mut bb_width_norm = Vec::with_capacity(len);
     let mut squeeze_intensity = Vec::with_capacity(len);
+
+    if !sensors.bb_nbdev.is_finite() || sensors.bb_nbdev <= 0.0 {
+        squeeze_intensity.resize(len, f64::NAN);
+        return squeeze_intensity;
+    }
 
     for i in 0..len {
         let bu = sensors.bb_upper.get(i).copied().unwrap_or(f64::NAN);
         let bl = sensors.bb_lower.get(i).copied().unwrap_or(f64::NAN);
-        let bm = sensors.bb_middle.get(i).copied().unwrap_or(f64::NAN);
-        let bb_w = bu - bl;
+        let atr = sensors.bb_atr.get(i).copied().unwrap_or(f64::NAN);
 
-        // 🛡️ TASK-MAT-08: Kẹp trần 1.0 cho bb_width_norm chống bùng nổ vô tận khi flash crash
-        let norm = if bm > 1e-9 && bb_w.is_finite() {
-            (bb_w.max(0.0) / bm).clamp(0.0, 1.0)
-        } else {
+        let sqz = if !bu.is_finite() || !bl.is_finite() || !atr.is_finite() || bu < bl || atr < 0.0 {
+            f64::NAN
+        } else if atr == 0.0 {
             0.0
-        };
-        bb_width_norm.push(norm);
-
-        let ku = sensors.kc_upper.get(i).copied().unwrap_or(f64::NAN);
-        let kl = sensors.kc_lower.get(i).copied().unwrap_or(f64::NAN);
-        let kc_w = ku - kl;
-
-        // 🚀 TASK-MAT-02 & TASK-MAT-06 (Safe Math Soft Squeeze):
-        // - Mẫu số kc_w > 1e-9 và tử số bb_w hữu hạn
-        // - Khi kc_w <= 1e-9 hoặc dữ liệu không hợp lệ -> sqz_raw = 0.0 (không nén)
-        let sqz_continuous = if kc_w > 1e-9 && bb_w.is_finite() {
-            let ratio = (bb_w.max(0.0) / kc_w).max(0.0);
-            let val = 1.0 / (1.0 + ratio * ratio);
-            val.clamp(0.0, 1.0)
         } else {
-            0.0
+            let bb_w = bu - bl;
+            let ratio = (bb_w / sensors.bb_nbdev) / (1.5 * atr);
+            if ratio.is_finite() {
+                (1.0 / (1.0 + ratio * ratio)).clamp(0.0, 1.0)
+            } else {
+                f64::NAN
+            }
         };
-        squeeze_intensity.push(sqz_continuous);
+
+        squeeze_intensity.push(sqz);
     }
 
-    (squeeze_intensity, bb_width_norm)
+    squeeze_intensity
 }
 
-/// Tính toán sức mạnh xu hướng chuẩn hóa tuyến tính thuần khiết ADX / 100.0 (Occam's Scalpel).
-pub fn compute_trend_strength(sensors: &HeliosSensors) -> Vec<f64> {
-    let len = sensors.closes.len();
-    let mut trend_strength = Vec::with_capacity(len);
-    for i in 0..len {
-        let adx_v = sensors.adx.get(i).copied().unwrap_or(f64::NAN);
-        let val = if adx_v.is_finite() && adx_v > 0.0 {
-            (adx_v / 100.0).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        trend_strength.push(val);
-    }
-    trend_strength
-}
-
-/// 🚀 1. LỰC ĐỊNH HƯỚNG RÒNG CHUẨN HÓA THEO ATR = (DI+ - DI-) / 100.0 ∈ [-1.0, +1.0] (TASK-FORENSIC-05)
+/// 🚀 2. LỰC ĐỊNH HƯỚNG RÒNG CHUẨN HÓA = (DI+ - DI-) / 100.0 ∈ [-1.0, +1.0] (TASK-FORENSIC-05 & HONEST NaN)
 /// Chuẩn hóa đơn vị điểm từ Wilder DI ([0, 100]): phi thứ nguyên tự nhiên, miễn nhiễm Double Lag và bẫy chia mẫu số nhỏ khi đi ngang.
+/// Trả về `f64::NAN` trung thực khi `pdi` hoặc `mdi` không hữu hạn (`NaN`/`±Inf`).
 #[inline]
 pub fn compute_directional_force_point(pdi: f64, mdi: f64) -> f64 {
     if pdi.is_finite() && mdi.is_finite() {
         ((pdi - mdi) / 100.0).clamp(-1.0, 1.0)
     } else {
-        0.0
+        f64::NAN
     }
 }
 
@@ -81,30 +68,26 @@ pub fn compute_directional_force(sensors: &HeliosSensors) -> Vec<f64> {
         .collect()
 }
 
-/// 🚀 2. CHỈ SỐ BÃO HỖN LOẠN WHIPSAW O(1) LIÊN TỤC (TODO-AUDIT-NEW-157 & TODO-AUDIT-NEW-158)
-/// Triệt tiêu hoàn toàn dị tật forward-fill MTF percentile và bẫy nhiễu sàn 0.25 khi flatline.
-/// Hằng số vật lý: 1.0 đơn vị biến động vượt chuẩn (tương đương biến động tăng thêm 100% so với SMA50).
+/// 🚀 3. CHỈ SỐ BÃO HỖN LOẠN WHIPSAW O(1) LIÊN TỤC KHÔNG SỐ MA THUẬT (CHẶNG 4A — PA B & HONEST NaN)
+/// - Dùng `sensors.chaos_er` đồng khung & chu kỳ với `sensors.chaos_ratio` (từ `NAtrParams`), triệt tiêu ô nhiễm khung thời gian.
+/// - Đảo thứ tự `tanh` ra ngoài phép nhân: `energy = (raw_chaos - 1.0).max(0.0) * (1.0 - er.clamp(0, 1))`,
+///   `chaos_index = energy.tanh().clamp(0.0, 1.0)`. Phá bỏ trần cứng `<= 1 - ER` để phủ trọn dải DNA `chaos_veto_threshold [0.50..0.85]`.
+/// - Honest NaN Policy: trả `f64::NAN` khi `raw_chaos` hoặc `raw_er` không hữu hạn hoặc `raw_chaos < 0.0`.
 pub fn compute_chaos_index(sensors: &HeliosSensors) -> Vec<f64> {
-    const CHAOS_EXCESS_BASE_SCALE: f64 = 1.0;
     let len = sensors.closes.len();
     let mut chaos_index = Vec::with_capacity(len);
 
     for i in 0..len {
         let raw_chaos = sensors.chaos_ratio.get(i).copied().unwrap_or(f64::NAN);
-        let raw_er = sensors.efficiency_ratio.get(i).copied().unwrap_or(f64::NAN);
+        let raw_er = sensors.chaos_er.get(i).copied().unwrap_or(f64::NAN);
 
-        let ch = if raw_chaos.is_finite() && raw_er.is_finite() {
-            // c_r: Độ to của sóng vượt mức trung bình lịch sử 50 nến (chaos_ratio = NATR / SMA50)
+        let ch = if raw_chaos.is_finite() && raw_er.is_finite() && raw_chaos >= 0.0 {
             let excess_vol = (raw_chaos - 1.0).max(0.0);
-            let c_r = (excess_vol / CHAOS_EXCESS_BASE_SCALE).tanh();
-
-            // noise: Tỷ lệ giật lắc không định hướng (1.0 - Kaufman ER)
             let noise = (1.0 - raw_er.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-
-            // Bão Whipsaw = Sóng to vượt chuẩn * Hướng đi giật cục
-            (c_r * noise).clamp(0.0, 1.0)
+            let energy = excess_vol * noise;
+            energy.tanh().clamp(0.0, 1.0)
         } else {
-            0.0
+            f64::NAN
         };
 
         chaos_index.push(ch);

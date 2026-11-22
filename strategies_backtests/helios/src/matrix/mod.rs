@@ -10,18 +10,15 @@ use crate::config::HeliosConfigV3;
 pub use config::MatrixConfig;
 
 /// [LEVEL 2: MARKET MATRIX V3.3]
-/// Chứa các dữ liệu đã được chuẩn hóa (Normalized 0.x hoặc -1.0 to 1.0).
-/// Bổ sung thêm các Regime Multipliers chuẩn Quant phục vụ cho Arbiter.
+/// Chứa 3 trục đo vật lý trực giao đã chuẩn hóa (phi thứ nguyên, Honest `NaN` Policy):
+/// - `directional_force`: `[-1.0, +1.0]` từ `(DI+ - DI-) / 100.0` (đồng trục `AdxParams`).
+/// - `chaos_index`: `[0.0, 1.0]` từ `chaos_ratio` & `chaos_er` (đồng trục `NAtrParams`).
+/// - `squeeze_intensity`: `[0.0, 1.0]` từ `bb_w / bb_nbdev` & `bb_atr` (đồng trục `BbandsParams`).
 #[derive(Clone, Debug, Default)]
 pub struct MarketMatrixV3 {
-    // --- 🚀 3 TRỤC ĐO VẬT LÝ TRỰC GIAO ---
-    pub directional_force: Arc<Vec<f64>>, // Lực định hướng ròng (DI+ - DI-) / 100.0 phi thứ nguyên [-1.0, 1.0]
-    pub chaos_index: Arc<Vec<f64>>,       // Chỉ số bão hỗn loạn Whipsaw [0.0, 1.0]
-    pub trend_strength: Arc<Vec<f64>>,    // Sức mạnh xu hướng ADX tuyến tính [0.0, 1.0]
-
-    // --- 🧭 Cường độ Nén & Độ rộng Dải Bollinger/Keltner ---
-    pub squeeze_intensity: Arc<Vec<f64>>,   // Cường độ nén BB/KC [0.0, 1.0]
-    pub bb_width_norm: Arc<Vec<f64>>,       // (Upper - Lower) / Middle kẹp trần [0.0, 1.0]
+    pub directional_force: Arc<Vec<f64>>,
+    pub chaos_index: Arc<Vec<f64>>,
+    pub squeeze_intensity: Arc<Vec<f64>>,
 }
 
 /// Type alias theo chuẩn cấu trúc mới
@@ -40,25 +37,24 @@ impl MarketMatrixV3 {
             return Self::default();
         }
 
-        let (squeeze_intensity, bb_width_norm) = regime::compute_squeeze_and_width(sensors);
-        let trend_strength = regime::compute_trend_strength(sensors);
+        let squeeze_intensity = regime::compute_squeeze_intensity(sensors);
         let directional_force = regime::compute_directional_force(sensors);
         let chaos_index = regime::compute_chaos_index(sensors);
 
         Self {
             directional_force: Arc::new(directional_force),
             chaos_index: Arc::new(chaos_index),
-            trend_strength: Arc::new(trend_strength),
             squeeze_intensity: Arc::new(squeeze_intensity),
-            bb_width_norm: Arc::new(bb_width_norm),
         }
     }
 
-    /// Đọc lực định hướng ròng tại bar `i`, tự động fallback về `(sensors.pdi - sensors.mdi) / 100.0`
-    /// khi `MarketMatrixV3` rỗng hoặc chưa được tính (nhất quán 1:1 qua mọi Scanner & Telemetry).
+    /// Đọc lực định hướng ròng tại bar `i`:
+    /// - Nếu `self.directional_force` có phần tử tại `i`: trả thẳng giá trị đó (kể cả `f64::NAN` tường minh,
+    ///   không nuốt thành fallback — Ticket #1 Chặng 4A).
+    /// - Chỉ fallback sang `(sensors.pdi - sensors.mdi) / 100.0` khi `MarketMatrixV3` rỗng/chưa có bar `i`.
     #[inline]
     pub fn directional_force_or(&self, i: usize, sensors: &HeliosSensors) -> f64 {
-        if let Some(val) = self.directional_force.get(i).copied().filter(|v| v.is_finite()) {
+        if let Some(val) = self.directional_force.get(i).copied() {
             return val;
         }
         let pdi = sensors.pdi.get(i).copied().unwrap_or(f64::NAN);

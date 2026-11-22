@@ -292,7 +292,6 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = Arc::new(vec![0.2; len]);
     matrix.squeeze_intensity = Arc::new(vec![0.3; len]);
-    matrix.trend_strength = Arc::new(vec![0.7; len]);
 
     // 1. Trường hợp chuẩn trên token $0.000010: SL cách 2% (< safe_liq 3.315%) -> duyệt sạch, không clamp
     let decision_ok = ArbiterDecision {

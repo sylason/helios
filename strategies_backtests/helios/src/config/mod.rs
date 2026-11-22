@@ -38,18 +38,6 @@ pub struct HeliosConfigV3 {
     pub circuit_breaker: FlashCrashBreakerConfig,
 }
 
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct WarmupConfig {
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub num: usize,
-}
-
-impl Default for WarmupConfig {
-    fn default() -> Self {
-        Self { num: 50 }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,9 +48,10 @@ mod tests {
         let config = HeliosConfigV3::default();
         assert!(config.indicators.kama.short_period > 0);
         assert!(config.indicators.kama.long_period > 0);
+        assert!(config.indicators.kama.short_period < config.indicators.kama.long_period);
         assert!(config.indicators.adx.period > 0);
         assert!(config.indicators.bbands.period > 0);
-        assert!(config.indicators.keltner.period > 0);
+        assert!(config.indicators.bbands.nbdev > 0.0);
         assert!(config.indicators.atr.period > 0);
         assert!(config.indicators.natr.period > 0);
         assert!(config.indicators.vol_ma.period > 0);
@@ -148,6 +137,35 @@ mod tests {
             assert!(!str_values.contains(&"5m"), "NAtrParams không được chứa 5m");
         } else {
             panic!("timeframe phải là ParamDefinition::Options");
+        }
+
+        // 🧭 Chặng 4A (PA 5E): Neo Vĩ mô đồng nhất cho AdxParams (15m, 1h, 4h — không chứa 1m/5m)
+        let adx_defs = AdxParams::parameter_defs();
+        let adx_tf_def = &adx_defs[1].1;
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = adx_tf_def {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert!(str_values.contains(&"15m"));
+            assert!(str_values.contains(&"1h"));
+            assert!(str_values.contains(&"4h"));
+            assert!(!str_values.contains(&"1m"), "AdxParams không được chứa 1m");
+            assert!(!str_values.contains(&"5m"), "AdxParams không được chứa 5m");
+        } else {
+            panic!("AdxParams::timeframe phải là ParamDefinition::Options");
+        }
+
+        // Bất biến KamaParams: short_period.max (18) < long_period.min (20) & mọi dải chia hết step
+        let kama_defs = KamaParams::parameter_defs();
+        match (&kama_defs[0].1, &kama_defs[1].1) {
+            (
+                ferro_trade::optimizer::ParamDefinition::Range { min: s_min, max: s_max, step: s_step },
+                ferro_trade::optimizer::ParamDefinition::Range { min: l_min, .. },
+            ) => {
+                assert!((*s_min - 6.0).abs() < 1e-12);
+                assert!((*s_max - 18.0).abs() < 1e-12);
+                assert!((s_step.unwrap() - 2.0).abs() < 1e-12);
+                assert!(*s_max < *l_min, "KamaParams::short_period.max phải nhỏ hơn long_period.min");
+            }
+            other => panic!("KamaParams period phải là Range, nhận {:?}", other),
         }
     }
 

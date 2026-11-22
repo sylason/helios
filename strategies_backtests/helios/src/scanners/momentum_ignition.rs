@@ -89,8 +89,8 @@ impl TacticalScanner for MomentumIgnitionScanner {
 
         let prior_squeeze = matrix.squeeze_intensity.get(prev_i).copied().unwrap_or(0.0);
         let min_squeeze = mom_cfg.squeeze_threshold.clamp(0.05, 0.95);
-        if prior_squeeze < min_squeeze {
-            return None; // Không có giai đoạn nén năng lượng trước đó -> nhường xu hướng tiếp diễn cho TrendPullback
+        if !prior_squeeze.is_finite() || prior_squeeze < min_squeeze {
+            return None; // Không có giai đoạn nén năng lượng trước đó hoặc dữ liệu squeeze bất thường -> nhường xu hướng tiếp diễn cho TrendPullback
         }
 
         let is_long_candidate = close > bb_mom_u && prev_close <= prev_bb_mom_u;

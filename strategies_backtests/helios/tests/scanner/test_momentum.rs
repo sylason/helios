@@ -1316,5 +1316,11 @@ mod tests {
         sensors.vol_sma = std::sync::Arc::new(vec![2000.0; len]);
         let prop_dead = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop_dead.is_none(), "Khi cả vol_z <= 0 lẫn vol_1m <= vol_sma, PHẢI VETO thanh khoản cạn!");
+
+        // 🛡️ Chặng 4A Ticket #1: prior_squeeze = NaN (Honest NaN Policy) PHẢI bị chặn (không lọt IEEE 754 NaN < x == false)
+        sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![f64::NAN; len]);
+        let prop_nan_sqz = MomentumIgnitionScanner.scan(&tick, &sensors, &matrix, &config);
+        assert!(prop_nan_sqz.is_none(), "prior_squeeze = NaN phải bị MomentumIgnitionScanner từ chối an toàn!");
     }
 }

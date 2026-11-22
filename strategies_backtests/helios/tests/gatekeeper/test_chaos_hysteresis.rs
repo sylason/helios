@@ -71,7 +71,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.45; 20]); // Macro NATR 0.45% > (0.10% fee + 0.12% alpha = 0.22%)
-        sensors.micro_natr = Arc::new(vec![0.08; 20]); // Micro NATR 0.08% > 0.04%
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -84,7 +83,6 @@ impl MockTickEnv {
         assert_eq!(eval.regime, MarketRegime::Trending);
         assert!(!eval.is_hysteresis_active);
         assert!((eval.market_natr_pct - 0.45).abs() < 1e-4, "Market NATR phải là 0.45%");
-        assert!((eval.micro_natr_pct - 0.08).abs() < 1e-4, "Micro NATR phải là 0.08%");
     }
 
     #[test]
@@ -96,7 +94,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.10; 20]); // Macro NATR 0.10% < 0.22% (Sàn chi phí 0.10% + DNA Alpha 0.12%)
-        sensors.micro_natr = Arc::new(vec![0.08; 20]);
         sensors.atr_sl = Arc::new(vec![2.0; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
 
@@ -121,7 +118,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.04; 20]);       // EUR/USD Macro NATR 0.04% >= 0.035%
-        sensors.micro_natr = Arc::new(vec![0.02; 20]); // Micro NATR 0.02% >= sàn Taker 0.005%
         sensors.atr_sl = Arc::new(vec![0.0004; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -158,7 +154,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.85; 20]);       // Vùng chop nhiễu của Memecoin
-        sensors.micro_natr = Arc::new(vec![0.30; 20]);
         sensors.atr_sl = Arc::new(vec![0.01; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -181,25 +176,44 @@ impl MockTickEnv {
     }
 
     #[test]
-    fn test_gatekeeper_micro_flatline_veto() {
-        // 🛡️ CHỐNG BẪY MÙ 4H (NEW-NATR-4H-BLIND):
-        // Dù Macro NATR 4h rất cao (1.50%), nhưng nếu nến vi mô phẳng lì que tăm (0.02% < 0.04%) thì PHẢI VETO!
-        let config = HeliosConfigV3::default();
-        let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.5, 1999.5, 2000.0);
+    fn test_gatekeeper_pa4d_plus_allows_compressed_micro_and_reacts_to_live_spread() {
+        // 🛡️ Chặng 4A (PA 4D+ / Ticket #4 & #4B):
+        // 1. Nến 1m nén chặt (atr_sl = 0.02% giá) trong thị trường vĩ mô khỏe KHÔNG bị veto oan.
+        let mut config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.1, 1999.9, 2000.0);
         let tick = env.tick(10);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        sensors.natr = Arc::new(vec![1.50; 20]); // Macro NATR 4h 1.50% rất cao
-        sensors.micro_natr = Arc::new(vec![0.02; 20]); // Micro NATR que tăm 0.02% < 0.04%
-        sensors.atr_sl = Arc::new(vec![0.4; 20]);
+        sensors.natr = Arc::new(vec![0.45; 20]);
+        sensors.atr_sl = Arc::new(vec![0.4; 20]); // 0.02% giá — vùng nén Squeeze BTC/Spot/Forex
+        sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        sensors.adx = Arc::new(vec![30.0; 20]);
+        matrix.squeeze_intensity = Arc::new(vec![0.70; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
 
         let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(!eval.passed, "Nến vi mô que tăm không đủ bù phí Taker phải bị VETO!");
-        assert_eq!(eval.veto_reason, Some(GateVetoReason::MicroFlatline));
-        assert_eq!(eval.regime, MarketRegime::VolatilityFlatline);
-        assert!((eval.micro_natr_pct - 0.02).abs() < 1e-4);
+        assert!(eval.passed, "PA 4D+: Nến nén vi mô 0.02% trong Macro khỏe phải PASS!");
+        assert_eq!(eval.veto_reason, None);
+
+        // 2. Khi sàn mất thanh khoản làm live_spread_pct giãn vọt (0.50%), MacroFlatline tự động nâng sàn & VETO!
+        config.risk_management.risk_base.live_spread_pct = 0.0050; // 0.50% spread
+        let eval_spread = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(!eval_spread.passed, "live_spread_pct = 0.50% phải kích hoạt MacroFlatline!");
+        assert_eq!(eval_spread.veto_reason, Some(GateVetoReason::MacroFlatline));
+        assert!(eval_spread.fee_floor_pct >= 0.58 - 1e-9);
+
+        // 3. Ticket #4B: min_natr_threshold = NaN hoặc âm KHÔNG được tắt hay đục thủng sàn phí!
+        config.risk_management.risk_base.live_spread_pct = 0.0;
+        config.arbiter.min_natr_threshold = f64::NAN;
+        sensors.natr = Arc::new(vec![0.05; 20]); // 0.05% < roundtrip_fee 0.10%
+        let eval_nan_alpha = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_nan_alpha.veto_reason, Some(GateVetoReason::MacroFlatline));
+
+        config.arbiter.min_natr_threshold = -0.05;
+        let eval_neg_alpha = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_neg_alpha.veto_reason, Some(GateVetoReason::MacroFlatline));
+        assert!((eval_neg_alpha.required_min_natr_pct - eval_neg_alpha.fee_floor_pct).abs() < 1e-12);
     }
 
     #[test]
@@ -213,7 +227,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.45; 20]); // Macro NATR 0.45% > 0.22%
-        sensors.micro_natr = Arc::new(vec![0.05; 20]); // Micro NATR 0.05% >= 0.04%
         sensors.atr_sl = Arc::new(vec![1.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -237,7 +250,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.45; 10]);
-        sensors.micro_natr = Arc::new(vec![0.08; 10]);
         sensors.atr_sl = Arc::new(vec![0.0; 10]); // ATR = 0.0 lỗi dữ liệu
         matrix.chaos_index = Arc::new(vec![0.30; 10]);
 
@@ -255,7 +267,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.25; 20]);
-        sensors.micro_natr = Arc::new(vec![0.08; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         matrix.chaos_index = Arc::new(vec![0.75; 20]); // 0.75 >= 0.65 threshold
 
@@ -273,7 +284,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.25; 20]);
-        sensors.micro_natr = Arc::new(vec![0.08; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         // Bar 8: 0.70 (kích hoạt bão >= 0.65)
         // Bar 9: 0.62 (chưa hạ dưới t_exit = 0.55)
@@ -299,7 +309,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.25; 20]);
-        sensors.micro_natr = Arc::new(vec![0.08; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -330,7 +339,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![f64::NAN; 10]);
-        sensors.micro_natr = Arc::new(vec![0.08; 10]);
         sensors.atr_sl = Arc::new(vec![10.0; 10]);
         matrix.chaos_index = Arc::new(vec![0.30; 10]);
 
@@ -339,22 +347,35 @@ impl MockTickEnv {
         assert_eq!(eval.veto_reason, Some(GateVetoReason::DataAnomaly));
         assert_eq!(eval.regime, MarketRegime::DataAnomaly);
 
-        // Test Micro NATR chứa NaN
-        sensors.natr = Arc::new(vec![0.25; 10]);
-        sensors.micro_natr = Arc::new(vec![f64::NAN; 10]);
+        // Ticket #4 & #4B: Test ±Inf & NATR âm -> DataAnomaly
+        sensors.natr = Arc::new(vec![f64::INFINITY; 10]);
         sensors.atr_sl = Arc::new(vec![10.0; 10]);
-        let eval_micro_nan = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(!eval_micro_nan.passed);
-        assert_eq!(eval_micro_nan.veto_reason, Some(GateVetoReason::DataAnomaly));
-        assert_eq!(eval_micro_nan.regime, MarketRegime::DataAnomaly);
+        let eval_inf = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_inf.veto_reason, Some(GateVetoReason::DataAnomaly));
 
-        // Test ATR_SL chứa NaN
-        sensors.micro_natr = Arc::new(vec![0.08; 10]);
+        sensors.natr = Arc::new(vec![-0.1; 10]);
+        let eval_neg_natr = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_neg_natr.veto_reason, Some(GateVetoReason::DataAnomaly));
+
+        // Test ATR_SL chứa NaN hoặc +Inf
+        sensors.natr = Arc::new(vec![0.45; 10]);
         sensors.atr_sl = Arc::new(vec![f64::NAN; 10]);
         let eval2 = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(!eval2.passed);
         assert_eq!(eval2.veto_reason, Some(GateVetoReason::DataAnomaly));
-        assert_eq!(eval2.regime, MarketRegime::DataAnomaly);
+
+        sensors.atr_sl = Arc::new(vec![f64::INFINITY; 10]);
+        let eval_atr_inf = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_atr_inf.veto_reason, Some(GateVetoReason::DataAnomaly));
+
+        // Token siêu nhỏ $1e-10 (không còn bị floor 1e-9 chặn oan!)
+        let mut env_subcent = MockTickEnv::with_prices(10, 1e-10, 1.001e-10, 0.999e-10, 1e-10);
+        let tick_subcent = env_subcent.tick(5);
+        sensors.atr_sl = Arc::new(vec![1e-12; 10]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
+        sensors.adx = Arc::new(vec![30.0; 10]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; 10]);
+        let eval_subcent = RegimeGatekeeper::evaluate(&tick_subcent, &sensors, &matrix, &config);
+        assert!(eval_subcent.passed, "Token giá siêu nhỏ $1e-10 phải PASS Gatekeeper!");
     }
 
     #[test]
@@ -468,4 +489,29 @@ impl MockTickEnv {
         matrix.squeeze_intensity = Arc::new(vec![0.50; 10]);
         let regime = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
         assert_eq!(regime, MarketRegime::DataAnomaly);
+    }
+
+    #[test]
+    fn test_gatekeeper_chaos_hysteresis_breaks_on_nan_lookback() {
+        // Ticket #1: NaN nằm giữa cửa sổ lookback 5 nến phải ngắt vòng lặp an toàn (không xuyên qua NaN để khóa bão cũ)
+        let config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.005, 1999.995, 2000.0);
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+
+        sensors.natr = Arc::new(vec![0.45; 20]);
+        sensors.atr_sl = Arc::new(vec![10.0; 20]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        sensors.adx = Arc::new(vec![30.0; 20]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
+
+        let mut chaos_vec = vec![0.30; 20];
+        chaos_vec[8] = 0.80;      // Bão cũ ở bar 8
+        chaos_vec[9] = f64::NAN;  // Đứt dữ liệu ở bar 9
+        chaos_vec[10] = 0.60;     // Bar 10 nằm trong [t_exit=0.55, t_enter=0.65]
+        matrix.chaos_index = Arc::new(chaos_vec);
+
+        let tick = env.tick(10);
+        let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(eval.passed, "NaN ở bar 9 phải ngắt lookback hysteresis, không kéo bão từ bar 8 sang bar 10!");
     }

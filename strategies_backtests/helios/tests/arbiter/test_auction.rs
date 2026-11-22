@@ -78,7 +78,6 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
-    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]); // 0.10% > 0.04% micro floor
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
@@ -151,7 +150,6 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
-    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
@@ -222,7 +220,6 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
-    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]); // 0.10% > 0.04% micro floor
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
@@ -339,7 +336,6 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
     let config = HeliosConfigV3::default();
     let mut sensors = HeliosSensors::default();
     sensors.natr = Arc::new(vec![0.30; len]);
-    sensors.micro_natr = Arc::new(vec![0.10; len]);
     sensors.atr_sl = Arc::new(vec![10.0; len]);
     sensors.adx = Arc::new(vec![12.0; len]); // RangeBound
     sensors.efficiency_ratio = Arc::new(vec![0.15; len]);
@@ -408,7 +404,6 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
     // Cấu hình thị trường RangeBound (ADX = 12.0 < 25.0, ER = 0.10 < 0.35, Squeeze = 0.50)
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
-    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![12.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.10; len]);
@@ -504,7 +499,6 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
     // Cấu hình thị trường Trending mạnh mẽ (ADX = 32.0 >= 25.0, ER = 0.45 >= 0.35)
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
-    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![32.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
@@ -602,7 +596,6 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
 
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
-    sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![32.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);

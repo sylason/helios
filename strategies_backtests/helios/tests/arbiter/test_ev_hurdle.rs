@@ -81,7 +81,6 @@ impl TacticalScanner for MockScanner {
         // Cấu hình thị trường RangeBound (hợp lệ cho ClimaxReversal và RangeOscillator)
         let mut sensors = HeliosSensors::default();
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
-        sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.adx = std::sync::Arc::new(vec![12.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.10; len]);
@@ -193,7 +192,6 @@ impl TacticalScanner for MockScanner {
 
         let mut sensors = HeliosSensors::default();
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
-        sensors.micro_natr = std::sync::Arc::new(vec![0.10; len]);
         // ATR 1 nến vi mô chỉ 2.0 USD trên nền giá 2000.0 (0.10% < 0.25% hurdle của cả thương vụ)
         sensors.atr_sl = std::sync::Arc::new(vec![2.0; len]);
         sensors.adx = std::sync::Arc::new(vec![32.0; len]);

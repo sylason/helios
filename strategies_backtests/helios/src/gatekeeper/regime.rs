@@ -17,7 +17,7 @@ pub fn classify_macro_regime(
     if let Some(reason) = veto_reason {
         return match reason {
             GateVetoReason::FlashCrashFreeze => MarketRegime::TurbulentChaos,
-            GateVetoReason::MacroFlatline | GateVetoReason::MicroFlatline => MarketRegime::VolatilityFlatline,
+            GateVetoReason::MacroFlatline => MarketRegime::VolatilityFlatline,
             GateVetoReason::ChaosWhipsaw => MarketRegime::TurbulentChaos,
             GateVetoReason::DataAnomaly => MarketRegime::DataAnomaly,
         };
@@ -28,10 +28,10 @@ pub fn classify_macro_regime(
     let opt_adx = sensors.adx.get(i).copied();
     let opt_sq = matrix.squeeze_intensity.get(i).copied();
 
-    // 🛑 PHÁT HIỆN DỊ TẬT SỐ HỌC: Nếu có mảng cảm biến mà giá trị là NaN -> DataAnomaly
-    if opt_er.map(|v| v.is_nan()).unwrap_or(false)
-        || opt_adx.map(|v| v.is_nan()).unwrap_or(false)
-        || opt_sq.map(|v| v.is_nan()).unwrap_or(false)
+    // 🛑 PHÁT HIỆN DỊ TẬT SỐ HỌC: Nếu có mảng cảm biến mà giá trị là NaN/±Inf -> DataAnomaly
+    if opt_er.map(|v| !v.is_finite()).unwrap_or(false)
+        || opt_adx.map(|v| !v.is_finite()).unwrap_or(false)
+        || opt_sq.map(|v| !v.is_finite()).unwrap_or(false)
     {
         return MarketRegime::DataAnomaly;
     }

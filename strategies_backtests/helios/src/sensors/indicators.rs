@@ -20,11 +20,11 @@ pub fn compute_orderflow_imbalance_point(vol: f64, taker_buy_vol: Option<f64>) -
 
 /// [LEVEL 1: RAW SENSORS]
 /// Chứa các con trỏ dữ liệu thô (Raw Indicators) lấy trực tiếp từ Factory.
-/// Đây là "Đôi mắt" của Helios V3.3, được trang bị hệ thống Cảm biến Độc lập Per-Playbook.
-#[derive(Clone, Debug, Default)]
+/// Đây là "Đôi mắt" của Helios V3.3, với 3 trục Vĩ mô đồng khung trực giao & cụm Vi mô tách bạch.
+#[derive(Clone, Debug)]
 pub struct HeliosSensors {
     // --- Raw Price & Volume Data ---
-    pub closes: Arc<Vec<f64>>, 
+    pub closes: Arc<Vec<f64>>,
     pub highs: Arc<Vec<f64>>,
     pub lows: Arc<Vec<f64>>,
     pub volumes: Arc<Vec<f64>>,
@@ -37,34 +37,72 @@ pub struct HeliosSensors {
     /// để vòng lặp `next()` trên Forex thoát sớm `O(1)` mà không phải tra `HashMap` mỗi nến.
     pub orderflow_initialized: bool,
 
-    // --- Environment & Chaos ---
+    // --- Macro Environment & Chaos (đồng trục NAtrParams: 15m..4h) ---
     pub natr: Arc<Vec<f64>>,
-    pub micro_natr: Arc<Vec<f64>>,
     pub chaos_ratio: Arc<Vec<f64>>,
-    pub efficiency_ratio: Arc<Vec<f64>>,
+    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `natr`/`chaos_ratio` cho `chaos_index` (Chặng 4A PA B)
+    pub chaos_er: Arc<Vec<f64>>,
+
+    // --- Micro Z-Scores ---
     pub z_score: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
-    
-    // --- Trend & Regime (ADX / DI & KAMA Midline) ---
+
+    // --- Macro Trend & Regime (đồng trục AdxParams: 15m..4h) & KAMA Midline ---
+    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `adx` phục vụ duy nhất `MacroRegime::Trending` (Chặng 4A PA 5E)
+    pub efficiency_ratio: Arc<Vec<f64>>,
     pub adx: Arc<Vec<f64>>,
     pub pdi: Arc<Vec<f64>>,
     pub mdi: Arc<Vec<f64>>,
     pub kama_mid: Arc<Vec<f64>>,
-    
-    // --- Volatility & Squeeze ---
+
+    // --- Volatility & Squeeze (đồng trục BbandsParams: 5m..4h) ---
     pub bb_upper: Arc<Vec<f64>>,
     pub bb_middle: Arc<Vec<f64>>,
     pub bb_lower: Arc<Vec<f64>>,
-    pub kc_upper: Arc<Vec<f64>>,
-    pub kc_lower: Arc<Vec<f64>>,
+    /// ATR đồng khung & chu kỳ với `bbands` thay thế hoàn toàn `KeltnerChannel` khi tính `squeeze_intensity` (Chặng 4A PA 3B+)
+    pub bb_atr: Arc<Vec<f64>>,
+    /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_upper/bb_lower` (gắn liền 1:1 tránh lệch khi hot-swap DNA)
+    pub bb_nbdev: f64,
     pub bb_mom_upper: Arc<Vec<f64>>,
     pub bb_mom_lower: Arc<Vec<f64>>,
 
     // --- Absorption Sensor (Volume SMA) ---
     pub vol_sma: Arc<Vec<f64>>,
 
-    // --- Risk & Execution ---
+    // --- Risk & Execution (Micro ATR Ruler: 1m..5m) ---
     pub atr_sl: Arc<Vec<f64>>,
+}
+
+impl Default for HeliosSensors {
+    fn default() -> Self {
+        Self {
+            closes: Arc::default(),
+            highs: Arc::default(),
+            lows: Arc::default(),
+            volumes: Arc::default(),
+            orderflow_imbalance: Arc::default(),
+            orderflow_initialized: false,
+            natr: Arc::default(),
+            chaos_ratio: Arc::default(),
+            chaos_er: Arc::default(),
+            z_score: Arc::default(),
+            vol_z_score: Arc::default(),
+            efficiency_ratio: Arc::default(),
+            adx: Arc::default(),
+            pdi: Arc::default(),
+            mdi: Arc::default(),
+            kama_mid: Arc::default(),
+            bb_upper: Arc::default(),
+            bb_middle: Arc::default(),
+            bb_lower: Arc::default(),
+            bb_atr: Arc::default(),
+            bb_nbdev: 2.0,
+            bb_mom_upper: Arc::default(),
+            bb_mom_lower: Arc::default(),
+            vol_sma: Arc::default(),
+            atr_sl: Arc::default(),
+        }
+    }
 }
 
 impl HeliosSensors {

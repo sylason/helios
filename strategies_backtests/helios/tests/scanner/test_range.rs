@@ -1127,8 +1127,6 @@ mod tests {
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
-        matrix.trend_strength = std::sync::Arc::new(vec![0.20; len]);
         matrix.directional_force = std::sync::Arc::new(vec![-0.05; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1195,8 +1193,6 @@ mod tests {
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
-        matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1260,8 +1256,6 @@ mod tests {
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
-        matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1316,9 +1310,7 @@ mod tests {
         partial_sensors.bb_upper = std::sync::Arc::new(vec![105.0; len]);
         partial_sensors.bb_middle = std::sync::Arc::new(vec![100.0; len]);
         partial_sensors.bb_lower = std::sync::Arc::new(vec![95.0; len]);
-        let mut partial_matrix = MarketMatrixV3::default();
-        partial_matrix.bb_width_norm = std::sync::Arc::new(vec![0.10; len]);
-        partial_matrix.trend_strength = std::sync::Arc::new(vec![0.02; len]);
+        let partial_matrix = MarketMatrixV3::default();
 
         let result2 = scanner.scan(&tick, &partial_sensors, &partial_matrix, &config);
         assert!(result2.is_none(), "RangeOscScanner phải trả về None mà không panic khi atr_sl rỗng!");
@@ -1378,8 +1370,6 @@ mod tests {
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
-        matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
@@ -1454,8 +1444,6 @@ mod tests {
         sensors.vol_z_score = std::sync::Arc::new(vec![0.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.bb_width_norm = std::sync::Arc::new(vec![0.02; len]);
-        matrix.trend_strength = std::sync::Arc::new(vec![0.15; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);

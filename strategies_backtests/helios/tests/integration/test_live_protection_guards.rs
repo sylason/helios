@@ -304,8 +304,8 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
     sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
-    sensors.kc_upper = std::sync::Arc::new(vec![2025.0; len]);
-    sensors.kc_lower = std::sync::Arc::new(vec![1975.0; len]);
+    sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
+    sensors.chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
 
     let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -356,8 +356,6 @@ fn test_structural_sl_per_playbook_integrity() {
     // 3. Kiểm tra RangeOscScanner
     sensors.closes = std::sync::Arc::new(vec![1981.0; len]); // Gần BB Lower (1980)
     let mut matrix_range = MarketMatrixV3::from_sensors(&config, &sensors);
-    matrix_range.trend_strength = std::sync::Arc::new(vec![0.2; len]);
-    matrix_range.bb_width_norm = std::sync::Arc::new(vec![0.04; len]);
     matrix_range.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
     let mut opens_range = vec![2000.0; len];
@@ -486,7 +484,6 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.lows = std::sync::Arc::new(vec![1990.0; len]);
     sensors.volumes = std::sync::Arc::new(vec![1000.0; len]);
     sensors.natr = std::sync::Arc::new(vec![1.5; len]);
-    sensors.micro_natr = std::sync::Arc::new(vec![1.0; len]);
     sensors.z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
@@ -497,8 +494,8 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
-    sensors.kc_upper = std::sync::Arc::new(vec![2012.0; len]);
-    sensors.kc_lower = std::sync::Arc::new(vec![1988.0; len]);
+    sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
+    sensors.chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
 
     // ==========================================
@@ -510,7 +507,8 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
 
     let mut er_vec_storm = vec![0.5; len];
     er_vec_storm[len - 1] = 0.0; // Thị trường hoàn toàn nhiễu loạn giật cục
-    sensors.efficiency_ratio = std::sync::Arc::new(er_vec_storm);
+    sensors.efficiency_ratio = std::sync::Arc::new(er_vec_storm.clone());
+    sensors.chaos_er = std::sync::Arc::new(er_vec_storm);
 
     strategy.sensors = sensors.clone();
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);

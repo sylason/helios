@@ -74,8 +74,6 @@ impl Strategy for HeliosStrategyV3 {
             return;
         }
         self.config.update_from_dna(dna);
-        // 🛡️ TASK-MAT-05: Đồng bộ hóa cấu hình Keltner timeframe theo BBands
-        self.config.indicators.keltner.timeframe = self.config.indicators.bbands.timeframe;
         // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop (tight <= normal <= loose)
         self.config.risk_management.stop_management.enforce_tsl_hierarchy();
 
@@ -87,8 +85,6 @@ impl Strategy for HeliosStrategyV3 {
     }
 
     fn init(&mut self, ctx: &mut InitContext) {
-        // 🛡️ TASK-MAT-05: Khóa cứng đồng bộ 100% Timeframe của Keltner Channel theo Bollinger Bands (Serde-Safe)
-        self.config.indicators.keltner.timeframe = self.config.indicators.bbands.timeframe;
         // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop khi khởi tạo
         self.config.risk_management.stop_management.enforce_tsl_hierarchy();
 

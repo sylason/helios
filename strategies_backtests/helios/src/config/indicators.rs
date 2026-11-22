@@ -1,8 +1,6 @@
-
 use serde::Deserialize;
 use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 use ferro_trade::data::Timeframe;
-use ferro_trade::indicators::identifier::MaType;
 
 #[derive(Debug, Clone, Deserialize, Default, DnaMappableMacro)]
 pub struct IndicatorsConfig {
@@ -15,16 +13,11 @@ pub struct IndicatorsConfig {
     pub bbands: BbandsParams,
     #[dna(nest)]
     pub bbands_momentum: BbandsMomentumParams,
-    #[dna(nest)]
-    pub keltner: KeltnerParams,
 
     #[dna(nest)]
     pub atr: AtrParams,
     #[dna(nest)]
     pub natr: NAtrParams,
-    #[dna(nest)]
-    #[serde(default)]
-    pub micro_natr: MicroNAtrParams,
     #[dna(nest)]
     pub vol_ma: VolMaParams,
 
@@ -36,9 +29,11 @@ pub struct IndicatorsConfig {
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct KamaParams {
-    #[dna(min = 2.0, max = 18.0, step = 4.0)]
+    /// Chu kỳ ER nội bộ của KAMA (cận dưới 6 để triệt tiêu dị tật ER(2) = 1.00 trên random walk,
+    /// trần 18 luôn nhỏ hơn long_period.min = 20 để bảo toàn bất biến short_period < long_period)
+    #[dna(min = 6.0, max = 18.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub short_period: usize, 
+    pub short_period: usize,
     #[dna(min = 20.0, max = 80.0, step = 4.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub long_period: usize,
@@ -59,10 +54,14 @@ impl Default for KamaParams {
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct AdxParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
+    /// Chu kỳ Wilder ADX & ER đồng trục cho MacroRegime + Directional Force:
+    /// - Cận dưới 8 khớp E[ER_RW(8)] ≈ 0.35 với ngưỡng min_trending_er = 0.35
+    /// - Trần 36 cắt bỏ vùng chết ADX < 25 & warmup mù 26.5 ngày trên 4h
+    #[dna(min = 8.0, max = 36.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub period: usize, 
-    #[dna(subset = "5m, 15m, 1h, 4h")]
+    pub period: usize,
+    /// 🧭 NEO KHUNG VĨ MÔ (Macro Anchor): Đồng bộ chuẩn >= 15m với KAMA & NATR (chỉ chọn 15m, 1h, 4h)
+    #[dna(subset = "15m, 1h, 4h")]
     pub timeframe: Timeframe,
 }
 
@@ -75,13 +74,14 @@ impl Default for AdxParams {
     }
 }
 
-
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct BbandsParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
+    /// Chu kỳ Bollinger Bands (đồng trục với bb_atr tính squeeze_intensity trực giao & biên AbsorptionScout)
+    #[dna(min = 10.0, max = 60.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(min = 1.0, max = 5.0, step = 1.0)]
+    /// Độ rộng độ lệch chuẩn phục vụ độc quyền AbsorptionScout (squeeze_intensity đã khử triệt tiêu nbdev)
+    #[dna(min = 1.5, max = 3.0, step = 0.25)]
     pub nbdev: f64,
     #[dna(subset = "5m, 15m, 1h, 4h")]
     pub timeframe: Timeframe,
@@ -120,33 +120,6 @@ impl Default for BbandsMomentumParams {
 }
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct KeltnerParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub period: usize,
-    #[dna(min = 1.0, max = 5.0, step = 1.0)]
-    pub multiplier: f64,
-    #[dna(skip)]
-    #[serde(default = "default_timeframe")]
-    pub timeframe: Timeframe,
-    #[dna(options="SMA,EMA,WMA,HMA,RMA,DMA,DEMA,TMA,TEMA,WSMA,SMM,SWMA,TRIMA,LinReg,Vidya")]
-    pub ma_type: MaType,
-}
-
-impl Default for KeltnerParams {
-    fn default() -> Self {
-        Self {
-            period: 20,
-            multiplier: 1.5,
-            timeframe: Timeframe::T15m,
-            ma_type: MaType::EMA,
-        }
-    }
-}
-
-fn default_timeframe() -> Timeframe { Timeframe::T5m }
-
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct AtrParams {
     #[dna(min = 5.0, max = 60.0, step = 1.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
@@ -166,7 +139,8 @@ impl Default for AtrParams {
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct NAtrParams {
-    #[dna(min = 8.0, max = 80.0, step = 3.0)]
+    /// Chu kỳ NATR & Chaos đồng trục (8..60, step 2: đồng nhất trần 60 với BBands/ATR, không siết khung 15m)
+    #[dna(min = 8.0, max = 60.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
     #[dna(subset = "15m, 1h, 4h")]
@@ -178,24 +152,6 @@ impl Default for NAtrParams {
         Self {
             period: 14,
             timeframe: Timeframe::T15m,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct MicroNAtrParams {
-    #[dna(min = 5.0, max = 30.0, step = 1.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub period: usize,
-    #[dna(subset = "1m, 3m, 5m")]
-    pub timeframe: Timeframe,
-}
-
-impl Default for MicroNAtrParams {
-    fn default() -> Self {
-        Self {
-            period: 14,
-            timeframe: Timeframe::T1m,
         }
     }
 }

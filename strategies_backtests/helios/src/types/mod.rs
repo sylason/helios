@@ -56,10 +56,8 @@ pub enum GateVetoReason {
     FlashCrashFreeze,
     /// Bão biến động hỗn loạn (Chaos Index >= threshold hoặc đang trong dải trễ Hysteresis)
     ChaosWhipsaw,
-    /// Sàn biến động vĩ mô không bù nổi chi phí vị thế (Macro NATR < Roundtrip Fee + Min Alpha)
+    /// Sàn biến động vĩ mô không bù nổi chi phí vị thế (Macro NATR < Roundtrip Friction + Min Alpha)
     MacroFlatline,
-    /// Sàn thanh khoản vi mô chết / que tăm (Micro NATR < Single-leg Taker Fee)
-    MicroFlatline,
     /// Bất thường dữ liệu (NaN, Inf, hoặc chưa đủ warmup)
     DataAnomaly,
 }
@@ -70,7 +68,6 @@ impl GateVetoReason {
             GateVetoReason::FlashCrashFreeze => "FLASH_CRASH_FREEZE",
             GateVetoReason::ChaosWhipsaw => "CHAOS_WHIPSAW",
             GateVetoReason::MacroFlatline => "MACRO_FLATLINE",
-            GateVetoReason::MicroFlatline => "MICRO_FLATLINE",
             GateVetoReason::DataAnomaly => "DATA_ANOMALY",
         }
     }
@@ -81,7 +78,7 @@ impl GateVetoReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MarketRegime {
     #[default]
-    VolatilityFlatline, // 🛑 Tử địa thanh khoản (NATR vi mô/vĩ mô < Sàn chi phí)
+    VolatilityFlatline, // 🛑 Tử địa thanh khoản (Macro NATR < Sàn chi phí ma sát + Min Alpha)
     TurbulentChaos,     // 🌪️ Bão biến động hỗn loạn (Chaos Index >= 0.70 hoặc dính Hysteresis)
     DataAnomaly,        // ⚠️ Dữ liệu bất thường hoặc chứa NaN/Inf
     Trending,           // 📈 Xu hướng bền vững có trớn (đồng thuận kép ER >= 0.35 và ADX >= 25.0)

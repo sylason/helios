@@ -11,8 +11,8 @@ use crate::config::HeliosConfigV3;
 ///   + Kiểm tra tính nhất quán phương hướng: Long đòi hỏi TP > Price, Short đòi hỏi TP < Price.
 ///   + Kiểm tra biên độ: |TP - Price| / Price >= Required_Hurdle.
 /// - Track 2 (Dynamic TP / `suggested_tp == None`): Các chiến lược thả nổi TP để Trailing Stop quản lý
-///   (TrendPullback, MomentumIgnition, AbsorptionScout, AnomalyFade) không có trần TP cố định để kẹp EV.
-///   Sàn biến động kinh tế (NATR MTF & Micro NATR) và tính hợp lệ của `atr_sl` đã được `Gatekeeper` bảo chứng ở tuyến trước.
+///   (TrendPullback, MomentumIgnition, AbsorptionScout) không có trần TP cố định để kẹp EV.
+///   Sàn biến động kinh tế vĩ mô (`MacroFlatline`) và tính hợp lệ của `atr_sl` đã được `Gatekeeper` bảo chứng ở tuyến trước.
 #[inline]
 pub fn validate_ev_hurdle(
     proposal: &Proposal,
@@ -27,7 +27,7 @@ pub fn validate_ev_hurdle(
     }
 
     // Track 2 (Dynamic TP / suggested_tp == None): Các chiến lược thả nổi TP để Trailing Stop quản lý
-    // không có trần chốt lời cố định để kẹp EV. Sàn biến động kinh tế (MTF & Micro NATR) đã được Gatekeeper bảo chứng ở tuyến trước.
+    // không có trần chốt lời cố định để kẹp EV. Sàn biến động kinh tế vĩ mô đã được Gatekeeper bảo chứng ở tuyến trước.
     let Some(tp) = proposal.suggested_tp else {
         return Ok(());
     };

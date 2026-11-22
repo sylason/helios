@@ -111,7 +111,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.micro_natr = Arc::new(vec![0.10; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]); // ATR = 10.0
         let mut vol_z = vec![0.0; len];
         vol_z[10] = 4.5; // Z_vol = 4.5 >= 4.0
@@ -167,7 +166,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.micro_natr = Arc::new(vec![0.10; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.vol_z_score = Arc::new(vec![0.5; len]); // Volume Z thấp bình thường
         matrix.chaos_index = Arc::new(vec![0.20; len]);
@@ -213,7 +211,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.micro_natr = Arc::new(vec![0.10; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         sensors.adx = Arc::new(vec![30.0; len]);
@@ -314,7 +311,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.micro_natr = Arc::new(vec![0.10; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         sensors.adx = Arc::new(vec![30.0; len]);
@@ -364,7 +360,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.micro_natr = Arc::new(vec![0.10; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         sensors.adx = Arc::new(vec![30.0; len]);
@@ -443,7 +438,6 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.micro_natr = Arc::new(vec![0.10; len]);
         sensors.atr_sl = Arc::new(vec![10.0 * 5.0_f64.sqrt(); len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         sensors.adx = Arc::new(vec![30.0; len]);

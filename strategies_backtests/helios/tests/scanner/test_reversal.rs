@@ -82,8 +82,6 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2050.0; len]);
         sensors.bb_middle = std::sync::Arc::new(vec![2040.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.kc_upper = std::sync::Arc::new(vec![2055.0; len]);
-        sensors.kc_lower = std::sync::Arc::new(vec![1975.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
 
         let mut config = HeliosConfigV3::default();
@@ -154,6 +152,8 @@ mod tests {
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
 
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.reversal.z_score_threshold = 2.5;
@@ -235,6 +235,8 @@ mod tests {
         sensors.kama_mid = Arc::new(vec![2100.0; len]);
         sensors.atr_sl = Arc::new(vec![15.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        sensors.pdi = Arc::new(vec![20.0; len]);
+        sensors.mdi = Arc::new(vec![20.0; len]);
 
         // 1A: Chỉ nhúng nhẹ (z_score = -0.80, chưa đạt ngưỡng 2.00) -> PHẢI VETO để không giẫm chân RangeOscillator!
         sensors.z_score = Arc::new(vec![-0.80; len]);
@@ -350,6 +352,8 @@ mod tests {
         sensors.kama_mid = Arc::new(vec![2090.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        sensors.pdi = Arc::new(vec![20.0; len]);
+        sensors.mdi = Arc::new(vec![20.0; len]);
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         let im = IndicatorManager::new();
         let tr = Vec::new();
@@ -459,6 +463,8 @@ mod tests {
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
 
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
@@ -549,6 +555,8 @@ mod tests {
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
 
         let config = HeliosConfigV3::default();
 
@@ -825,6 +833,8 @@ mod tests {
         sensors.z_score = std::sync::Arc::new(vec![-3.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
 
         let config = HeliosConfigV3::default();
 
@@ -891,6 +901,8 @@ mod tests {
         sensors.kama_mid = std::sync::Arc::new(vec![2100.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
+        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
 
         let config = HeliosConfigV3::default();
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);

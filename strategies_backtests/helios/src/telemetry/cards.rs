@@ -98,12 +98,22 @@ impl DecisionCardFormatter {
         };
         let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(0.0);
         let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(0.0);
-        let micro_natr_pct = if price > 0.0 { (atr_sl / price) * 100.0 } else { 0.0 };
+        let micro_natr_pct = if price.is_finite() && price > 0.0 && atr_sl.is_finite() {
+            (atr_sl / price) * 100.0
+        } else {
+            0.0
+        };
 
         // Matrix snapshot
         let dir_force_atr = matrix.directional_force_or(i, sensors);
         let squeeze_intensity = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
-        let trend_strength = matrix.trend_strength.get(i).copied().unwrap_or(0.0);
+        let trend_strength = sensors
+            .adx
+            .get(i)
+            .copied()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (v / 100.0).clamp(0.0, 1.0))
+            .unwrap_or(0.0);
         let chaos_index = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
 
         let mut lines = Vec::new();
@@ -244,12 +254,22 @@ impl DecisionCardFormatter {
         };
         let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(0.0);
         let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(0.0);
-        let micro_natr_pct = if price > 0.0 { (atr_sl / price) * 100.0 } else { 0.0 };
+        let micro_natr_pct = if price.is_finite() && price > 0.0 && atr_sl.is_finite() {
+            (atr_sl / price) * 100.0
+        } else {
+            0.0
+        };
 
         // Matrix snapshot
         let dir_force_atr = matrix.directional_force_or(i, sensors);
         let squeeze_intensity = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
-        let trend_strength = matrix.trend_strength.get(i).copied().unwrap_or(0.0);
+        let trend_strength = sensors
+            .adx
+            .get(i)
+            .copied()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (v / 100.0).clamp(0.0, 1.0))
+            .unwrap_or(0.0);
         let chaos_index = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
 
         let mut lines = Vec::new();

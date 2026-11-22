@@ -17,27 +17,45 @@ pub struct SensorManager;
 impl SensorManager {
     /// Kiểm định và nạp các cảm biến thô từ ngữ cảnh khởi tạo chiến lược
     pub fn init_sensors(ctx: &mut InitContext, ind: &IndicatorsConfig) -> HeliosSensors {
-        // 🛡️ [TODO-AUDIT-NEW-57 / H-MOD-07]: Khử bỏ Silent Abort, áp dụng Fail-Fast dứt khoát
-        let is_zero_period = ind.natr.period == 0 || ind.micro_natr.period == 0 ||
-            ind.kama.short_period == 0 || ind.kama.long_period == 0 ||
-            ind.adx.period == 0 || ind.bbands.period == 0 || ind.bbands_momentum.period == 0 || ind.atr.period == 0 ||
-            ind.vol_ma.period == 0 ||
-            ind.price_z_score.lookback == 0 || ind.vol_z_score.lookback == 0;
+        // 🛡️ [TODO-AUDIT-NEW-57 / H-MOD-07 / Chặng 4A]: Khử bỏ Silent Abort, áp dụng Fail-Fast dứt khoát
+        let is_zero_period = ind.natr.period == 0
+            || ind.kama.short_period == 0
+            || ind.kama.long_period == 0
+            || ind.adx.period == 0
+            || ind.bbands.period == 0
+            || ind.bbands_momentum.period == 0
+            || ind.atr.period == 0
+            || ind.vol_ma.period == 0
+            || ind.price_z_score.lookback == 0
+            || ind.vol_z_score.lookback == 0;
 
         if is_zero_period {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
-                NATR: {}, MicroNATR: {}, KAMA: ({},{}), ADX: {}, BB: {}, ATR: {}, VolMA: {}, \
-                PriceZ: {}, VolZ: {}",
-                ind.natr.period, ind.micro_natr.period, ind.kama.short_period, ind.kama.long_period,
-                ind.adx.period, ind.bbands.period, ind.atr.period, ind.vol_ma.period,
+                NATR: {}, KAMA: ({},{}), ADX: {}, BB: {}, BB_Mom: {}, \
+                ATR: {}, VolMA: {}, PriceZ: {}, VolZ: {}",
+                ind.natr.period, ind.kama.short_period, ind.kama.long_period,
+                ind.adx.period, ind.bbands.period, ind.bbands_momentum.period,
+                ind.atr.period, ind.vol_ma.period,
                 ind.price_z_score.lookback, ind.vol_z_score.lookback
             );
             panic!("🚨 [HELIOS V3 FATAL] Critical indicator period is 0 in init(). Aborting to prevent silent zero-trade failure!");
         }
 
+        if !ind.bbands.nbdev.is_finite()
+            || ind.bbands.nbdev <= 0.0
+            || !ind.bbands_momentum.nbdev.is_finite()
+            || ind.bbands_momentum.nbdev <= 0.0
+        {
+            tracing::error!(
+                "🚨 [HELIOS V3 FATAL] Invalid BBands nbdev in init()! BB: {}, BB_Mom: {}",
+                ind.bbands.nbdev, ind.bbands_momentum.nbdev
+            );
+            panic!("🚨 [HELIOS V3 FATAL] Invalid BBands nbdev (non-finite or <= 0.0) in init()!");
+        }
+
         let mut s = HeliosSensors::default();
-        
+
         s.closes = ctx.closes().clone();
         s.highs = ctx.highs().clone();
         s.lows = ctx.lows().clone();
@@ -55,42 +73,38 @@ impl SensorManager {
             s.orderflow_imbalance = Arc::new(imb);
         }
 
+        // Trục Vĩ mô 1 (NAtrParams): Sàn kinh tế & Chỉ số bão Chaos đồng khung/chu kỳ (Chặng 4A PA B)
         s.natr = ctx.natr(ind.natr.timeframe, "NATR", ind.natr.period);
-        s.micro_natr = ctx.natr(ind.micro_natr.timeframe, "NATR_Micro", ind.micro_natr.period);
         s.chaos_ratio = ctx.chaos_ratio(ind.natr.timeframe, "ChaosRatio", ind.natr.period);
-        s.efficiency_ratio = ctx.efficiency_ratio(ind.kama.timeframe, "ER", ind.kama.short_period);
+        s.chaos_er = ctx.efficiency_ratio(ind.natr.timeframe, "ChaosER", ind.natr.period);
 
+        // Trục Vĩ mô 2 (AdxParams): MacroRegime (ADX + ER đồng trục) & Directional Force (Chặng 4A PA 5E)
+        s.efficiency_ratio = ctx.efficiency_ratio(ind.adx.timeframe, "ER", ind.adx.period);
         let (adx, pdi, mdi) = ctx.adx(ind.adx.timeframe, "ADX", ind.adx.period);
         s.adx = adx;
         s.pdi = pdi;
         s.mdi = mdi;
 
+        // Trục Vĩ mô 3 (KamaParams): Đường cân bằng động MTF độc lập cho TrendPullback & Reversal
         s.kama_mid = ctx.kama(ind.kama.timeframe, "KAMA", ind.kama.short_period, 2, ind.kama.long_period);
 
+        // Trục Nén Chiến Thuật (BbandsParams): BBands + ATR đồng khung/chu kỳ + lưu gắn liền bb_nbdev (Chặng 4A PA 3B+)
         let (bb_u, bb_m, bb_l) = ctx.bbands(ind.bbands.timeframe, "BB", ind.bbands.period, ind.bbands.nbdev);
         s.bb_upper = bb_u;
         s.bb_middle = bb_m;
         s.bb_lower = bb_l;
+        s.bb_atr = ctx.atr(ind.bbands.timeframe, "ATR_BB", ind.bbands.period);
+        s.bb_nbdev = ind.bbands.nbdev;
 
+        // Cụm Cảm Biến Vi Mô (Execution & Triggers)
         let (bb_mom_u, _, bb_mom_l) = ctx.bbands(
-            ind.bbands_momentum.timeframe, 
-            "BB_Mom", 
-            ind.bbands_momentum.period, 
+            ind.bbands_momentum.timeframe,
+            "BB_Mom",
+            ind.bbands_momentum.period,
             ind.bbands_momentum.nbdev
         );
         s.bb_mom_upper = bb_mom_u;
         s.bb_mom_lower = bb_mom_l;
-
-        // 🛡️ TASK-MAT-05: Khóa cứng đồng bộ 100% Timeframe của Keltner Channel theo Bollinger Bands (Serde-Safe)
-        let (kc_u, _kc_m, kc_l) = ctx.keltner(
-            ind.bbands.timeframe, 
-            "KC", 
-            ind.keltner.period as u32, 
-            ind.keltner.multiplier, 
-            ind.keltner.ma_type.clone()
-        );
-        s.kc_upper = kc_u;
-        s.kc_lower = kc_l;
 
         s.vol_sma = ctx.volume_sma(ind.vol_ma.timeframe, "VolSMA", ind.vol_ma.period);
         s.z_score = ctx.z_score(ind.price_z_score.timeframe, "PriceZScore", ind.price_z_score.lookback);

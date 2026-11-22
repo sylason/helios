@@ -26,7 +26,10 @@ pub fn check_chaos_hysteresis(
         let mut storm_locked = false;
 
         for j in (start_idx..i).rev() {
-            let val = matrix.chaos_index.get(j).copied().unwrap_or(0.0);
+            let val = matrix.chaos_index.get(j).copied().unwrap_or(f64::NAN);
+            if !val.is_finite() {
+                break;
+            }
             if val >= t_enter {
                 storm_locked = true;
                 break;
