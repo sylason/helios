@@ -106,18 +106,17 @@ impl MockTickEnv {
 
     #[test]
     fn test_gatekeeper_permits_forex_low_volatility() {
-        // 🛡️ TODO-AUDIT-NEW-61 (H-CFG-06): Forex biến động thấp KHÔNG được bị VETO oan.
-        // Phí Forex: taker 0.005%, slippage 0.005% => roundtrip = (2*0.005% + 0.005%) = 0.015%
-        // DNA min_natr_threshold = 0.0002 (cận dưới mới) => alpha 0.02% => required = 0.035%
+        // 🛡️ TODO-AUDIT-NEW-61 + Tiểu chặng 4B-3 (Cách M2+): Forex biến động thấp tự co giãn theo phí sàn!
+        // Phí Forex: taker 0.005%, slippage 0.005% => effective_friction = 0.015%
+        // Với mult = 2.25 (default): required = 0.015% * 2.25 = 0.03375% <= NATR 0.04% => PASS!
         let mut config = HeliosConfigV3::default();
         config.risk_management.risk_base.taker_fee_rate = 0.00005;
         config.risk_management.risk_base.slippage_allowance_pct = 0.00005;
-        config.arbiter.min_natr_threshold = 0.0002;
 
         let mut env = MockTickEnv::with_prices(20, 1.0000, 1.0002, 0.9998, 1.0000);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
-        sensors.natr = Arc::new(vec![0.04; 20]);       // EUR/USD Macro NATR 0.04% >= 0.035%
+        sensors.natr = Arc::new(vec![0.04; 20]);       // EUR/USD Macro NATR 0.04% >= 0.03375%
         sensors.atr_sl = Arc::new(vec![0.0004; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -126,34 +125,33 @@ impl MockTickEnv {
 
         let tick = env.tick(10);
         let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(eval.passed, "Forex NATR 0.04% phải PASS khi alpha DNA = 0.02%!");
+        assert!(eval.passed, "Forex NATR 0.04% phải PASS ngay ở default mult = 2.25!");
         assert_eq!(eval.veto_reason, None);
         assert_eq!(eval.regime, MarketRegime::Trending);
-        assert!((eval.required_min_natr_pct - 0.035).abs() < 1e-9, "required = 0.015% phí + 0.02% alpha");
+        assert!((eval.required_min_natr_pct - 0.03375).abs() < 1e-9, "required = 0.015% * 2.25");
 
-        // 🧪 Nhóm đối chứng: cận dưới DNA cũ (0.0008) => required = 0.095% => VETO oan 100% nến Forex
-        config.arbiter.min_natr_threshold = 0.0008;
-        let tick_old = env.tick(10);
-        let eval_old = RegimeGatekeeper::evaluate(&tick_old, &sensors, &matrix, &config);
-        assert!(!eval_old.passed, "Dải DNA cũ phải tái hiện bẫy tê liệt Forex");
-        assert_eq!(eval_old.veto_reason, Some(GateVetoReason::MacroFlatline));
-        assert_eq!(eval_old.regime, MarketRegime::VolatilityFlatline);
+        // 🧪 Nhóm đối chứng: khi GA tăng mult = 4.0 => required = 0.06% > 0.04% => VETO MacroFlatline
+        config.arbiter.min_natr_friction_mult = 4.0;
+        let tick_strict = env.tick(10);
+        let eval_strict = RegimeGatekeeper::evaluate(&tick_strict, &sensors, &matrix, &config);
+        assert!(!eval_strict.passed, "Forex NATR 0.04% < 0.06% phải bị MacroFlatline VETO");
+        assert_eq!(eval_strict.veto_reason, Some(GateVetoReason::MacroFlatline));
+        assert_eq!(eval_strict.regime, MarketRegime::VolatilityFlatline);
     }
 
     #[test]
     fn test_gatekeeper_filters_memecoin_high_noise() {
-        // 🛡️ TODO-AUDIT-NEW-61 (H-CFG-06): Memecoin đi ngang nhiễu (NATR 0.85%) phải bị lọc
-        // khi GA đặt alpha 1.50% (vượt trần cũ 0.30%). Phí mặc định => roundtrip 0.10% => required = 1.60%
+        // 🛡️ TODO-AUDIT-NEW-61 + Tiểu chặng 4B-3 (Cách M2+): Memecoin đi ngang nhiễu (NATR 0.85%) bị lọc
+        // ngay trong dải DNA hợp lệ (mult = 10.0x * 0.10% = 1.00% > 0.85%)!
         let mut config = HeliosConfigV3::default();
-        config.arbiter.min_natr_threshold = 0.0150;
-        let roundtrip_fee_pct = (config.risk_management.risk_base.taker_fee_rate * 2.0
-            + config.risk_management.risk_base.slippage_allowance_pct) * 100.0;
-        let expected_required = roundtrip_fee_pct + 1.50;
+        config.arbiter.min_natr_friction_mult = 10.0;
+        let roundtrip_fee_pct = helios::risk::RiskManager::effective_friction(&config.risk_management.risk_base) * 100.0;
+        let expected_required = roundtrip_fee_pct * 10.0;
 
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.005, 1999.995, 2000.0);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
-        sensors.natr = Arc::new(vec![0.85; 20]);       // Vùng chop nhiễu của Memecoin
+        sensors.natr = Arc::new(vec![0.85; 20]);       // Vùng chop nhiễu của Memecoin (< 1.00%)
         sensors.atr_sl = Arc::new(vec![0.01; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         sensors.adx = Arc::new(vec![30.0; 20]);
@@ -162,12 +160,12 @@ impl MockTickEnv {
 
         let tick = env.tick(10);
         let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(!eval.passed, "Memecoin NATR 0.85% < required phải bị VETO!");
+        assert!(!eval.passed, "Memecoin NATR 0.85% < required 1.00% phải bị VETO!");
         assert_eq!(eval.veto_reason, Some(GateVetoReason::MacroFlatline));
         assert_eq!(eval.regime, MarketRegime::VolatilityFlatline);
         assert!((eval.required_min_natr_pct - expected_required).abs() < 1e-9);
 
-        // 🧪 Nhóm đối chứng: pha bứt phá thật (NATR 2.00% > required) => PASS
+        // 🧪 Nhóm đối chứng: pha bứt phá thật (NATR 2.00% > 1.00%) => PASS
         sensors.natr = Arc::new(vec![2.00; 20]);
         let tick_burst = env.tick(10);
         let eval_burst = RegimeGatekeeper::evaluate(&tick_burst, &sensors, &matrix, &config);
@@ -177,7 +175,7 @@ impl MockTickEnv {
 
     #[test]
     fn test_gatekeeper_pa4d_plus_allows_compressed_micro_and_reacts_to_live_spread() {
-        // 🛡️ Chặng 4A (PA 4D+ / Ticket #4 & #4B):
+        // 🛡️ Chặng 4A (PA 4D+ / Ticket #4 & #4B) + Tiểu chặng 4B-3 (Cách M2+):
         // 1. Nến 1m nén chặt (atr_sl = 0.02% giá) trong thị trường vĩ mô khỏe KHÔNG bị veto oan.
         let mut config = HeliosConfigV3::default();
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.1, 1999.9, 2000.0);
@@ -196,24 +194,26 @@ impl MockTickEnv {
         assert!(eval.passed, "PA 4D+: Nến nén vi mô 0.02% trong Macro khỏe phải PASS!");
         assert_eq!(eval.veto_reason, None);
 
-        // 2. Khi sàn mất thanh khoản làm live_spread_pct giãn vọt (0.50%), MacroFlatline tự động nâng sàn & VETO!
-        config.risk_management.risk_base.live_spread_pct = 0.0050; // 0.50% spread
+        // 2. Khi sàn mất thanh khoản làm live_spread_pct giãn vọt (0.50%), MacroFlatline nhân toàn bộ effective_friction * mult & VETO!
+        config.risk_management.risk_base.live_spread_pct = 0.0050; // 0.50% spread -> effective = 0.58%
         let eval_spread = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
         assert!(!eval_spread.passed, "live_spread_pct = 0.50% phải kích hoạt MacroFlatline!");
         assert_eq!(eval_spread.veto_reason, Some(GateVetoReason::MacroFlatline));
-        assert!(eval_spread.fee_floor_pct >= 0.58 - 1e-9);
+        assert!((eval_spread.fee_floor_pct - 0.58).abs() < 1e-9);
+        assert!((eval_spread.required_min_natr_pct - 0.58 * 2.25).abs() < 1e-9);
 
-        // 3. Ticket #4B: min_natr_threshold = NaN hoặc âm KHÔNG được tắt hay đục thủng sàn phí!
+        // 3. Ticket #4B + 4B-3: min_natr_friction_mult = NaN hoặc < 1.0 KHÔNG được đục thủng sàn phí (kẹp cứng >= 1.0x)!
         config.risk_management.risk_base.live_spread_pct = 0.0;
-        config.arbiter.min_natr_threshold = f64::NAN;
+        config.arbiter.min_natr_friction_mult = f64::NAN;
         sensors.natr = Arc::new(vec![0.05; 20]); // 0.05% < roundtrip_fee 0.10%
-        let eval_nan_alpha = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert_eq!(eval_nan_alpha.veto_reason, Some(GateVetoReason::MacroFlatline));
+        let eval_nan_mult = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_nan_mult.veto_reason, Some(GateVetoReason::MacroFlatline));
+        assert!((eval_nan_mult.required_min_natr_pct - eval_nan_mult.fee_floor_pct).abs() < 1e-12);
 
-        config.arbiter.min_natr_threshold = -0.05;
-        let eval_neg_alpha = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert_eq!(eval_neg_alpha.veto_reason, Some(GateVetoReason::MacroFlatline));
-        assert!((eval_neg_alpha.required_min_natr_pct - eval_neg_alpha.fee_floor_pct).abs() < 1e-12);
+        config.arbiter.min_natr_friction_mult = 0.25; // Dưới sàn vật lý 1.0x
+        let eval_sub_mult = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_sub_mult.veto_reason, Some(GateVetoReason::MacroFlatline));
+        assert!((eval_sub_mult.required_min_natr_pct - eval_sub_mult.fee_floor_pct).abs() < 1e-12);
     }
 
     #[test]
@@ -617,5 +617,268 @@ impl MockTickEnv {
         assert_eq!(
             RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
             MarketRegime::Trending
+        );
+    }
+
+    // =========================================================================
+    // 🛡️ BỘ UNIT TESTS TIỂU CHẶNG 4B-3: CHAOS 4B + FLOOR M2+ + DRY FRICTION
+    // =========================================================================
+
+    #[test]
+    fn test_chaos_4b3_mtf_hysteresis_persists_across_full_15m_and_4h_candle() {
+        // 🛡️ BUG CHẾT LÂM SÀNG CŨ (lookback_bars = 5):
+        // Nến 4h thứ 1 (bar 0..240) có bão chaos_index = 0.80 >= 0.65.
+        // Nến 4h thứ 2 (bar 240..480) hạ nhẹ về 0.60 (trong dải trễ [0.55, 0.65)).
+        // Code cũ tự mở khóa ngay ở bar 244 (phút thứ 4)!
+        // Cách 4B đếm bậc chuyển MTF PHẢI giữ khóa trọn vẹn tới tận phút cuối bar 479!
+        let config = HeliosConfigV3::default();
+        let len = 500;
+        let mut env = MockTickEnv::with_prices(len, 2000.0, 2000.5, 1999.5, 2000.0);
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+
+        sensors.natr = Arc::new(vec![0.50; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        sensors.adx = Arc::new(vec![30.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+
+        let mut chaos_vec = vec![0.30; len];
+        for v in chaos_vec.iter_mut().take(240) {
+            *v = 0.80; // Nến 4h bão lớn
+        }
+        for v in chaos_vec.iter_mut().take(480).skip(240) {
+            *v = 0.60; // Nến 4h kế tiếp nằm trong dải trễ [0.55, 0.65)
+        }
+        matrix.chaos_index = Arc::new(chaos_vec);
+
+        // Kiểm tra tại bar 250 (10 phút sau -> code cũ ĐÃ HỎNG ở bar 244!) và bar 479 (phút cuối cùng của nến 4h!)
+        for &idx in &[250usize, 479usize] {
+            let tick = env.tick(idx);
+            let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+            assert!(
+                !eval.passed && eval.veto_reason == Some(GateVetoReason::ChaosWhipsaw) && eval.is_hysteresis_active,
+                "Hysteresis MTF phải giữ khóa bão trọn nến 4h tại bar {}!",
+                idx
+            );
+        }
+
+        // Sang bar 480: nến 4h mới tụt xuống 0.30 < t_exit (0.55) -> giải phóng sạch sẽ!
+        let tick_clear = env.tick(480);
+        let eval_clear = RegimeGatekeeper::evaluate(&tick_clear, &sensors, &matrix, &config);
+        assert!(eval_clear.passed, "Khi nến 4h mới hạ xuống 0.30 < 0.55 phải mở khóa ngay!");
+        assert!(!eval_clear.is_hysteresis_active);
+    }
+
+    #[test]
+    fn test_chaos_4b3_sanitize_thresholds_prevent_permanent_lock_and_neg_chaos() {
+        let mut config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.5, 1999.5, 2000.0);
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+
+        sensors.natr = Arc::new(vec![0.50; 20]);
+        sensors.atr_sl = Arc::new(vec![10.0; 20]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        sensors.adx = Arc::new(vec![30.0; 20]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
+
+        // 1. Chống khóa vĩnh viễn khi delta >= t_enter (VD t_enter = 0.40, delta = 0.80 -> t_exit kẹp >= 0.01):
+        // Bar 8 bão 0.80, Bar 9 & 10 thị trường phẳng yên bình 0.0 < 0.01 -> PHẢI MỞ KHÓA!
+        config.arbiter.chaos_veto_threshold = 0.40;
+        config.arbiter.chaos_hysteresis_delta = 0.80;
+        let mut chaos_vec = vec![0.0; 20];
+        chaos_vec[8] = 0.80;
+        matrix.chaos_index = Arc::new(chaos_vec);
+        let tick = env.tick(10);
+        let eval_unlock = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(
+            eval_unlock.passed,
+            "delta >= t_enter phải bị kẹp t_exit >= 0.01 để chaos = 0.0 vẫn mở khóa được!"
+        );
+
+        // 2. Config bẩn t_enter = NaN hoặc <= 0.0 -> sanitize fallback 0.65 (chặn bão 0.80, cho qua 0.30)
+        config.arbiter.chaos_veto_threshold = f64::NAN;
+        config.arbiter.chaos_hysteresis_delta = -0.5;
+        matrix.chaos_index = Arc::new(vec![0.80; 20]);
+        let eval_nan_enter = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_nan_enter.veto_reason, Some(GateVetoReason::ChaosWhipsaw));
+        assert!((eval_nan_enter.chaos_threshold - 0.65).abs() < 1e-12);
+
+        config.arbiter.chaos_veto_threshold = -1.0;
+        matrix.chaos_index = Arc::new(vec![0.30; 20]);
+        let eval_neg_enter = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(eval_neg_enter.passed, "t_enter <= 0 phải fallback về 0.65, không đóng băng vĩnh viễn!");
+
+        // 3. current_chaos < 0.0 -> DataAnomaly ở Gatekeeper & floor::check_economic_floor(NaN) -> DataAnomaly
+        matrix.chaos_index = Arc::new(vec![-0.1; 20]);
+        let eval_neg_chaos = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert_eq!(eval_neg_chaos.veto_reason, Some(GateVetoReason::DataAnomaly));
+        assert_eq!(eval_neg_chaos.regime, MarketRegime::DataAnomaly);
+
+        assert_eq!(
+            helios::gatekeeper::floor::check_economic_floor(f64::NAN, 0.2),
+            Some(GateVetoReason::DataAnomaly)
+        );
+        assert_eq!(
+            helios::gatekeeper::floor::check_economic_floor(0.5, -0.1),
+            Some(GateVetoReason::DataAnomaly)
+        );
+    }
+
+    #[test]
+    fn test_floor_4b3_friction_mult_scales_forex_crypto_memecoin_and_legacy_json() {
+        // 1. Bảo toàn đẳng thức Telemetry: fee_floor_pct + min_alpha_pct == required_min_natr_pct
+        let config = HeliosConfigV3::default();
+        let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.5, 1999.5, 2000.0);
+        let tick = env.tick(10);
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+        sensors.natr = Arc::new(vec![0.50; 20]);
+        sensors.atr_sl = Arc::new(vec![10.0; 20]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        sensors.adx = Arc::new(vec![30.0; 20]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
+        matrix.chaos_index = Arc::new(vec![0.20; 20]);
+
+        let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(eval.passed);
+        assert!((eval.fee_floor_pct - 0.10).abs() < 1e-9);
+        assert!((eval.required_min_natr_pct - 0.225).abs() < 1e-9);
+        assert!((eval.fee_floor_pct + eval.min_alpha_pct - eval.required_min_natr_pct).abs() < 1e-12);
+
+        // 2. Tương thích ngược JSON cũ: min_natr_threshold = 0.0012 KHÔNG được map nhầm sang min_natr_friction_mult!
+        let legacy_arbiter = serde_json::json!({
+            "min_confidence_threshold": 0.25,
+            "chaos_veto_threshold": 0.70,
+            "min_natr_threshold": 0.0012
+        });
+        let parsed: helios::config::ArbiterConfig =
+            serde_json::from_value(legacy_arbiter).expect("Legacy ArbiterConfig JSON phải deserialize sạch!");
+        assert!((parsed.min_natr_friction_mult - 2.25).abs() < 1e-12);
+        assert!((parsed.chaos_veto_threshold - 0.70).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_scanners_4b3_dry_effective_friction_reacts_to_live_spread() {
+        use helios::arbiter::TacticalScanner;
+        use helios::scanners::absorption::AbsorptionScanner;
+        use helios::scanners::range_osc::RangeOscScanner;
+
+        // 1. AbsorptionScanner: dải BB rộng 20.0 (1.0% giá = 2000), ATR = 10.0.
+        // Bình thường (live_spread = 0.0): roundtrip = 0.001 -> min_width = 10 + 2*0.001*2000 = 14.0 <= 20.0 (PASS sàn)
+        // Khi live_spread giãn lên 0.0040 (0.40%): effective_friction = 0.0048 -> min_width = 10 + 2*0.0048*2000 = 29.2 > 20.0 (VETO!)
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.absorption.min_activation_score = 0.05;
+        config.tactical_sniper.absorption.squeeze_threshold = 0.50;
+        let len = 10;
+        let mut highs = vec![2005.0; len];
+        let mut lows = vec![1990.0; len];
+        let mut closes = vec![1998.0; len];
+        highs[5] = 1999.0;
+        lows[5] = 1989.0;  // quét xuống sát bb_lower = 1990 (%B_low <= 0)
+        closes[5] = 1998.0; // rút chân mạnh CLV = +0.80, vẫn <= bb_middle = 2000
+
+        let raw_abs = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![1992.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![2000.0; len]),
+            custom_columns: HashMap::new(),
+        };
+        let view_abs = DataView::new(raw_abs);
+        let ind_mgr = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+        let tick_abs = TickContext {
+            i: 5,
+            equity: 1000.0,
+            data_view: &view_abs,
+            indicator_manager: &ind_mgr,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+        sensors.bb_upper = Arc::new(vec![2010.0; len]);
+        sensors.bb_middle = Arc::new(vec![2000.0; len]);
+        sensors.bb_lower = Arc::new(vec![1990.0; len]); // bb_width = 20.0
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_z_score = Arc::new(vec![2.5; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.75; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        assert!(
+            AbsorptionScanner.scan(&tick_abs, &sensors, &matrix, &config).is_some(),
+            "AbsorptionScanner phải bắn tín hiệu khi spread bình thường!"
+        );
+        config.risk_management.risk_base.live_spread_pct = 0.0040;
+        assert!(
+            AbsorptionScanner.scan(&tick_abs, &sensors, &matrix, &config).is_none(),
+            "AbsorptionScanner PHẢI VETO khi live_spread_pct giãn rộng vượt sàn kinh tế dải BB!"
+        );
+
+        // 2. RangeOscScanner: hộp [1970..2030] cao 60.0 (3.0% giá = 2000), ATR = 10.0.
+        // Bình thường (live_spread = 0.0): 3 * 0.001 * 2000 = 6.0 <= 60.0 (PASS)
+        // Khi live_spread giãn lên 0.012 (1.2%): effective_friction = 0.0128 -> 3 * 0.0128 * 2000 = 76.8 > 60.0 (VETO!)
+        config.risk_management.risk_base.live_spread_pct = 0.0;
+        config.tactical_sniper.range.min_activation_score = 0.05;
+        let r_len = 45;
+        let mut hi_r = vec![2005.0; r_len];
+        let mut lo_r = vec![1995.0; r_len];
+        let mut cl_r = vec![2000.0; r_len];
+        // Bằng chứng hộp thật: chạm biên trên 2030 & biên dưới 1970 rồi hồi về POC = 2000
+        hi_r[15] = 2030.0;
+        lo_r[20] = 1970.0;
+        hi_r[25] = 2005.0;
+        lo_r[34] = 1972.0;
+        hi_r[34] = 1982.0;
+        cl_r[34] = 1974.0;
+        lo_r[35] = 1969.0;  // quét dưới VAL = 1970
+        hi_r[35] = 1984.0;
+        cl_r[35] = 1982.0;  // bật mạnh trong vùng gần VAL, delta_norm = (1982-2000)/30 = -0.60, CLV = +0.733
+        let raw_r = RawDataCache {
+            datetime: Arc::new(vec![0i64; r_len]),
+            open: Arc::new(vec![1975.0; r_len]),
+            high: Arc::new(hi_r),
+            low: Arc::new(lo_r),
+            close: Arc::new(cl_r),
+            volume: Arc::new(vec![1000.0; r_len]),
+            custom_columns: HashMap::new(),
+        };
+        let view_r = DataView::new(raw_r);
+        let tick_r = TickContext {
+            i: 35,
+            equity: 1000.0,
+            data_view: &view_r,
+            indicator_manager: &ind_mgr,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+        sensors.atr_sl = Arc::new(vec![10.0; r_len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; r_len]);
+        sensors.vol_z_score = Arc::new(vec![0.5; r_len]);
+        sensors.bb_upper = Arc::new(vec![2030.0; r_len]);
+        sensors.bb_middle = Arc::new(vec![2000.0; r_len]);
+        sensors.bb_lower = Arc::new(vec![1970.0; r_len]); // box_height = 60.0
+        matrix.squeeze_intensity = Arc::new(vec![0.20; r_len]);
+        matrix.directional_force = Arc::new(vec![0.0; r_len]);
+
+        assert!(
+            RangeOscScanner.scan(&tick_r, &sensors, &matrix, &config).is_some(),
+            "RangeOscScanner phải bắn tín hiệu khi spread bình thường!"
+        );
+        config.risk_management.risk_base.live_spread_pct = 0.012;
+        assert!(
+            RangeOscScanner.scan(&tick_r, &sensors, &matrix, &config).is_none(),
+            "RangeOscScanner PHẢI VETO khi live_spread_pct giãn rộng vượt sàn kinh tế hộp!"
         );
     }

@@ -150,9 +150,10 @@ pub fn manage_trailing_stop(
     let friction = effective_friction(risk_base);
     let min_sl_pct = min_sl_dist_pct(risk_base);
 
-    // Đồng bộ hệ quy chiếu Chaos [0..1] với Gatekeeper (sửa lỗi cũ so sánh [0..1] > 2.0 luôn false!)
+    // Đồng bộ hệ quy chiếu Chaos [0..1] và sanitize ngưỡng bão 1 nguồn sự thật với Gatekeeper (Tiểu chặng 4B-3)
     let current_chaos = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
-    let is_chaos = current_chaos.is_finite() && current_chaos >= config.arbiter.chaos_veto_threshold;
+    let chaos_enter = crate::gatekeeper::chaos::sanitize_chaos_enter(config.arbiter.chaos_veto_threshold);
+    let is_chaos = current_chaos.is_finite() && current_chaos >= chaos_enter;
 
     let current_ts_ms = tick.current_timestamp_ms();
     let delta_t_ms = tick.candle_interval_ms().unwrap_or(60_000).max(1);

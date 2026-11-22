@@ -122,11 +122,9 @@ impl TacticalScanner for RangeOscScanner {
             return None;
         }
 
-        // Sàn kinh tế đa tài sản: biên độ hộp phải vượt cả ngưỡng ATR lẫn 3x tổng ma sát phí + trượt giá 2 chiều
+        // Sàn kinh tế đa tài sản (DRY Tiểu chặng 4B-3): biên độ hộp phải vượt cả ngưỡng ATR lẫn 3x ma sát hiệu dụng (gồm live_spread_pct)
         let min_box_atr = range_cfg.min_box_atr.clamp(1.50, 5.00);
-        let roundtrip_friction = (2.0 * config.risk_management.risk_base.taker_fee_rate
-            + config.risk_management.risk_base.slippage_allowance_pct)
-            .max(0.0_f64);
+        let roundtrip_friction = RiskManager::effective_friction(&config.risk_management.risk_base);
         let min_economic_height = (min_box_atr * current_atr).max(3.0 * roundtrip_friction * close);
         if box_height < min_economic_height {
             return None;

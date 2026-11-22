@@ -13,22 +13,20 @@ pub struct ArbiterConfig {
     #[serde(default = "default_min_confidence_threshold")]
     pub min_confidence_threshold: f64,
 
-    /// 🌪️ NGƯỠNG CẮT CẦU DAO BÃO HỖN LOẠN (0.50 -> 0.85, Step 0.05 -> 8 nấc)
-    #[dna(min = 0.50, max = 0.85, step = 0.05)]
+    /// 🌪️ NGƯỠNG CẮT CẦU DAO BÃO HỖN LOẠN (Tiểu chặng 4B-3: 0.40 -> 0.95, Step 0.05 -> 12 nấc)
+    /// Phủ trọn từ Forex/SPY nhạy whipsaw (0.40) tới BTC/ETH (0.65) tới Altcoin/Memecoin siêu nóng (0.95).
+    #[dna(min = 0.40, max = 0.95, step = 0.05)]
     #[serde(default = "default_chaos_veto_threshold")]
     pub chaos_veto_threshold: f64,
 
-    /// 📉 BIÊN LỢI NHUẬN RÒNG VI MÔ TỐI THIỂU (DNA Net Alpha) VƯỢT TRÊN SÀN CHI PHÍ SINH TỒN (0.0002 -> 0.0030, Step 0.0001 -> 28 nấc)
-    /// Effective_Min_NATR = 2 * taker_fee_rate + slippage_allowance_pct + min_natr_threshold
-    /// 🛡️ Kẹp trần an toàn chống bẫy GA Overfitting (lạm dụng Gatekeeper làm phanh lách luật khóa 74%-96% thời gian).
-    /// Dải [0.0002, 0.0030] (tương đương Alpha 0.02% -> 0.30%) phủ trọn phổ biến động:
-    /// - Forex: ~0.02% - 0.03%
-    /// - BTC: ~0.05% - 0.20%
-    /// - ETH: ~0.10% - 0.30%
-    /// - Altcoins/Memecoin: ~0.20% - 0.30% (Sàn chi phí thực tế roundtrip_fee_pct luôn bảo vệ độc lập).
-    #[dna(min = 0.0002, max = 0.0030, step = 0.0001)]
-    #[serde(default = "default_min_natr_threshold")]
-    pub min_natr_threshold: f64,
+    /// 📉 BỘI SỐ SÀN KINH TẾ VĨ MÔ TRÊN CHI PHÍ MA SÁT HIỆU DỤNG (Tiểu chặng 4B-3 — Cách M2+)
+    /// Required_Min_NATR = effective_friction * min_natr_friction_mult * 100.0
+    /// Phi thứ nguyên 100%, tự co giãn theo phí từng sàn (Forex 0.015%..0.15%, Stock 0.02%..0.20%,
+    /// Crypto BTC/ETH 0.10%..1.00%, Memecoin 0.15%..1.50%), luôn bảo toàn sàn tối thiểu >= 1.0x chi phí sàn.
+    /// Cố tình không gắn serde(alias = "min_natr_threshold") để tránh map sai thứ nguyên % cũ sang bội số.
+    #[dna(min = 1.00, max = 10.00, step = 0.25)]
+    #[serde(default = "default_min_natr_friction_mult")]
+    pub min_natr_friction_mult: f64,
 
     /// 🛡️ BIÊN ĐỘ HỒI PHỤC AN TOÀN HYSTERESIS (Mặc định 0.10)
     #[serde(default = "default_chaos_hysteresis_delta")]
@@ -76,7 +74,7 @@ impl Default for ArbiterConfig {
         Self {
             min_confidence_threshold: default_min_confidence_threshold(),
             chaos_veto_threshold: default_chaos_veto_threshold(),
-            min_natr_threshold: default_min_natr_threshold(),
+            min_natr_friction_mult: default_min_natr_friction_mult(),
             chaos_hysteresis_delta: default_chaos_hysteresis_delta(),
             max_chaos_penalty: default_max_chaos_penalty(),
             conflict_confidence_margin: default_conflict_confidence_margin(),
@@ -93,7 +91,7 @@ impl Default for ArbiterConfig {
 
 fn default_min_confidence_threshold() -> f64 { 0.20 }
 fn default_chaos_veto_threshold() -> f64 { 0.65 }
-fn default_min_natr_threshold() -> f64 { 0.0012 }
+fn default_min_natr_friction_mult() -> f64 { 2.25 }
 fn default_chaos_hysteresis_delta() -> f64 { 0.10 }
 fn default_max_chaos_penalty() -> f64 { 0.50 }
 fn default_conflict_confidence_margin() -> f64 { 0.15 }

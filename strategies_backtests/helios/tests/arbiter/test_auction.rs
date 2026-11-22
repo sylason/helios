@@ -73,11 +73,11 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     let mut config = HeliosConfigV3::default();
     config.arbiter.min_confidence_threshold = 0.50;
     config.arbiter.chaos_veto_threshold = 0.65;
-    config.arbiter.min_natr_threshold = 0.0010;
+    config.arbiter.min_natr_friction_mult = 2.0;
     config.risk_management.risk_base.leverage = 20.0;
 
     let mut sensors = HeliosSensors::default();
-    sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > 2.0 * 0.10% = 0.20%
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
@@ -215,11 +215,11 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
     let mut config = HeliosConfigV3::default();
     config.arbiter.min_confidence_threshold = 0.50;
     config.arbiter.chaos_veto_threshold = 0.65;
-    config.arbiter.min_natr_threshold = 0.0010;
+    config.arbiter.min_natr_friction_mult = 2.0;
     config.risk_management.risk_base.leverage = 20.0;
 
     let mut sensors = HeliosSensors::default();
-    sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > min_natr_threshold (0.0010)
+    sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > 2.0 * 0.10% = 0.20%
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);

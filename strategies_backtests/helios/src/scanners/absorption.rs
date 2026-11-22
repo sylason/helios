@@ -93,11 +93,10 @@ impl TacticalScanner for AbsorptionScanner {
             return None;
         }
 
-        // Chốt sàn kinh tế: Biên độ dải BB tối thiểu phải trang trải nổi 1 ATR + ma sát phí/trượt giá 2 chiều
+        // Chốt sàn kinh tế (DRY Tiểu chặng 4B-3): Biên độ dải BB tối thiểu phải trang trải nổi 1 ATR + ma sát hiệu dụng (gồm live_spread_pct)
         let bb_width = bb_upper - bb_lower;
         let risk_base = &config.risk_management.risk_base;
-        let roundtrip_friction =
-            (2.0 * risk_base.taker_fee_rate + risk_base.slippage_allowance_pct).max(0.0);
+        let roundtrip_friction = RiskManager::effective_friction(risk_base);
         let min_required_width = raw_atr + 2.0 * roundtrip_friction * close;
         if !bb_width.is_finite() || bb_width <= 0.0 || bb_width < min_required_width {
             return None;

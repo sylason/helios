@@ -113,26 +113,33 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_breakout = defs.iter().any(|(name, _)| name.contains("cooldown_breakout_atr_mult"));
     let has_min_conf = defs.iter().any(|(name, _)| name.contains("min_confidence_threshold"));
     let has_chaos_veto = defs.iter().any(|(name, _)| name.contains("chaos_veto_threshold"));
-    let has_min_natr = defs.iter().any(|(name, _)| name.contains("min_natr_threshold"));
+    let has_old_min_natr = defs.iter().any(|(name, _)| name.contains("min_natr_threshold"));
+    let has_min_natr_mult = defs.iter().any(|(name, _)| name.contains("min_natr_friction_mult"));
     let has_max_chaos = defs.iter().any(|(name, _)| name.contains("max_chaos_penalty"));
     let has_act_score = defs.iter().any(|(name, _)| name.contains("min_activation_score"));
     let has_pb_boundary_z = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_boundary_z"));
     let has_pb_squeeze = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_squeeze_intensity"));
     assert!(has_min_conf, "defs phải chứa min_confidence_threshold trong ArbiterConfig!");
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong ArbiterConfig!");
-    assert!(has_min_natr, "defs phải chứa min_natr_threshold trong ArbiterConfig!");
-    // 🛡️ Kẹp trần an toàn chống bẫy GA Overfitting: Khóa dải [0.0002, 0.0030], step 0.0001 (28 nấc đều không lệch biên)
-    let min_natr_def = defs.iter().find(|(name, _)| name.contains("min_natr_threshold")).map(|(_, d)| d);
-    match min_natr_def {
-        Some(ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step }) => {
-            assert!((min - 0.0002).abs() < 1e-12, "min_natr_threshold.min phải = 0.0002, nhận {}", min);
-            assert!((max - 0.0030).abs() < 1e-12, "min_natr_threshold.max phải = 0.0030, nhận {}", max);
-            let s = step.expect("min_natr_threshold phải có step");
-            assert!((s - 0.0001).abs() < 1e-12, "min_natr_threshold.step phải = 0.0001, nhận {}", s);
-            let n_steps = (max - min) / s;
-            assert!((n_steps - n_steps.round()).abs() < 1e-9, "Dải phải chia hết cho step (chống Discrete Binning Bias)");
+    assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
+    assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong ArbiterConfig!");
+    // 🛡️ Tiểu chặng 4B-3: Xác minh dải Universal chia hết step cho chaos_veto_threshold & min_natr_friction_mult
+    let expected_4b3_genes: [(&str, f64, f64, f64); 2] = [
+        ("arbiter.chaos_veto_threshold", 0.40, 0.95, 0.05),
+        ("arbiter.min_natr_friction_mult", 1.00, 10.00, 0.25),
+    ];
+    for (suffix, exp_min, exp_max, exp_step) in expected_4b3_genes {
+        let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
+        match &def.1 {
+            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
+                let s = step.expect("must have step");
+                assert!((s - exp_step).abs() < 1e-12);
+                let n_steps = (*max - *min) / s;
+                assert!((n_steps - n_steps.round()).abs() < 1e-9, "Dải {} phải chia hết step!", suffix);
+            }
+            other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
-        other => panic!("min_natr_threshold phải là ParamDefinition::Range, nhận {:?}", other),
     }
     // 🛡️ Chặng 3B: Xác minh trọn bộ 7 gen DNA trực giao của RiskStopParams (chia hết step đều đặn)
     let expected_risk_stop_genes: [(&str, f64, f64, f64); 7] = [

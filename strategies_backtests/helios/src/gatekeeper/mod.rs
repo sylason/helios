@@ -72,19 +72,22 @@ impl RegimeGatekeeper {
         let current_high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
         let current_low = tick.lows().get(i).copied().unwrap_or(f64::NAN);
 
-        // 🛡️ Chặng 4A (PA 4D+ / Ticket #4 & #4B): Đồng bộ nguồn sự thật ma sát duy nhất (đã gồm live_spread_pct)
-        // và sanitize min_natr_threshold chống NaN/âm vô hiệu hóa sàn kinh tế.
+        // 🛡️ Chặng 4A PA 4D+ & Tiểu chặng 4B-3 (Cách M2+):
+        // Đồng bộ nguồn sự thật ma sát duy nhất (đã gồm live_spread_pct) và nhân bội số phi thứ nguyên >= 1.0x.
+        // Giữ bất biến fee_floor_pct + min_alpha_pct == required_min_natr_pct cho Telemetry DefenseLedger.
         let risk_base = &config.risk_management.risk_base;
         let roundtrip_fee_pct = crate::risk::RiskManager::effective_friction(risk_base) * 100.0;
-        let min_alpha_pct = if config.arbiter.min_natr_threshold.is_finite() {
-            config.arbiter.min_natr_threshold.max(0.0) * 100.0
+        let friction_mult = if config.arbiter.min_natr_friction_mult.is_finite() {
+            config.arbiter.min_natr_friction_mult.max(1.0)
         } else {
-            0.0
+            1.0
         };
-        let required_min_natr_pct = roundtrip_fee_pct + min_alpha_pct;
-        let t_enter = config.arbiter.chaos_veto_threshold;
+        let required_min_natr_pct = roundtrip_fee_pct * friction_mult;
+        let min_alpha_pct = (required_min_natr_pct - roundtrip_fee_pct).max(0.0);
+        let t_enter = chaos::sanitize_chaos_enter(config.arbiter.chaos_veto_threshold);
 
         if !current_chaos.is_finite()
+            || current_chaos < 0.0
             || !market_natr_pct.is_finite()
             || market_natr_pct < 0.0
             || !current_atr_sl.is_finite()
@@ -123,12 +126,17 @@ impl RegimeGatekeeper {
             return build_eval(MarketRegime::TurbulentChaos, Some(veto), false, true);
         }
 
-        // 2.2: Chốt chặn Sàn Kinh Tế Vĩ Mô (Macro Economic Floor)
+        // 2.2: Chốt chặn Sàn Kinh Tế Vĩ Mô (Macro Economic Floor — Cách M2+)
         if let Some(veto) = floor::check_economic_floor(market_natr_pct, required_min_natr_pct) {
-            return build_eval(MarketRegime::VolatilityFlatline, Some(veto), false, false);
+            let regime = if veto == GateVetoReason::DataAnomaly {
+                MarketRegime::DataAnomaly
+            } else {
+                MarketRegime::VolatilityFlatline
+            };
+            return build_eval(regime, Some(veto), false, false);
         }
 
-        // 3: Chốt chặn Bão Chaos Whipsaw (Stateless Hysteresis Lookback K = 5 bars)
+        // 3: Chốt chặn Bão Chaos Whipsaw (Tiểu chặng 4B-3 — Cách 4B: Stateless MTF-Transition Schmitt Trigger)
         let (chaos_veto, is_hyst) = chaos::check_chaos_hysteresis(matrix, i, current_chaos, t_enter, config.arbiter.chaos_hysteresis_delta);
         if let Some(veto) = chaos_veto {
             return build_eval(MarketRegime::TurbulentChaos, Some(veto), is_hyst, false);
