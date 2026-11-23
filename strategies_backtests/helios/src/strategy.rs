@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use ferro_trade::optimizer::params::ParamValue;
 use ferro_trade::optimizer::DnaMappable;
-use ferro_trade::strategy::{InitContext, Strategy, TickContext};
+use ferro_trade::strategy::{InitContext, RuntimeMarketContext, Strategy, TickContext};
 
 use crate::config::HeliosConfigV3;
 use crate::sensors::HeliosSensors;
@@ -116,6 +116,55 @@ impl Strategy for HeliosStrategyV3 {
         // Nếu sensors rỗng (ví dụ trước khi init trong BacktestBuilder::run_with_dna), giữ matrix ở trạng thái default để tránh cấp phát thừa.
         if !self.sensors.closes.is_empty() {
             self.matrix = MarketMatrixV3::from_sensors(&self.config, &self.sensors);
+        }
+    }
+
+    fn update_market_context(&mut self, ctx: &RuntimeMarketContext) {
+        let rb = &mut self.config.risk_management.risk_base;
+        if let Some(v) = ctx.leverage {
+            if v.is_finite() && (1.0..=2000.0).contains(&v) {
+                rb.leverage = v;
+            }
+        }
+        if let Some(v) = ctx.max_capital_pct {
+            if v.is_finite() && v > 0.0 && v <= 0.99 {
+                rb.max_margin_pct = v;
+            }
+        }
+        if let Some(v) = ctx.risk_per_trade_pct {
+            if v.is_finite() && v > 0.0 && v <= 0.50 {
+                rb.risk_per_trade_pct = v;
+            }
+        }
+        if let Some(v) = ctx.min_order_usd {
+            if v.is_finite() && v >= 0.0 {
+                rb.min_order_usd = v;
+            }
+        }
+        if let Some(v) = ctx.taker_fee_rate {
+            if v.is_finite() && (0.0..0.05).contains(&v) {
+                rb.taker_fee_rate = v;
+            }
+        }
+        if let Some(v) = ctx.slippage_allowance_pct {
+            if v.is_finite() && (0.0..0.10).contains(&v) {
+                rb.slippage_allowance_pct = v;
+            }
+        }
+        if let Some(v) = ctx.maintenance_margin_rate {
+            if v.is_finite() && (0.0..0.50).contains(&v) {
+                rb.maintenance_margin_rate = v;
+            }
+        }
+        if let Some(v) = ctx.live_spread_pct {
+            if v.is_finite() && (0.0..0.20).contains(&v) {
+                rb.live_spread_pct = v;
+            }
+        }
+        if let Some(v) = ctx.exchange_min_sl_pct {
+            if v.is_finite() && (0.0..0.20).contains(&v) {
+                rb.exchange_min_sl_pct = v;
+            }
         }
     }
 
@@ -344,5 +393,94 @@ impl Strategy for HeliosStrategyV3 {
 impl Default for HeliosStrategyV3 {
     fn default() -> Self {
         Self::new(&std::collections::HashMap::new())
+    }
+}
+
+#[cfg(test)]
+mod market_context_tests {
+    use super::*;
+
+    #[test]
+    fn test_update_market_context_valid_bounds_and_zero_allowed() {
+        let mut strat = HeliosStrategyV3::default();
+
+        // Chấp nhận mọi giá trị hợp lệ bao gồm 0.0 cho Spot/Forex (mmr = 0.0, min_order_usd = 0.0, fee = 0.0)
+        let ctx = RuntimeMarketContext {
+            leverage: Some(50.0),
+            max_capital_pct: Some(0.10),
+            risk_per_trade_pct: Some(0.02),
+            min_order_usd: Some(0.0),
+            taker_fee_rate: Some(0.0),
+            slippage_allowance_pct: Some(0.0005),
+            maintenance_margin_rate: Some(0.0),
+            live_spread_pct: Some(0.0012),
+            exchange_min_sl_pct: Some(0.0003),
+        };
+        strat.update_market_context(&ctx);
+
+        let rb = &strat.config.risk_management.risk_base;
+        assert_eq!(rb.leverage, 50.0);
+        assert_eq!(rb.max_margin_pct, 0.10);
+        assert_eq!(rb.risk_per_trade_pct, 0.02);
+        assert_eq!(rb.min_order_usd, 0.0);
+        assert_eq!(rb.taker_fee_rate, 0.0);
+        assert_eq!(rb.slippage_allowance_pct, 0.0005);
+        assert_eq!(rb.maintenance_margin_rate, 0.0);
+        assert_eq!(rb.live_spread_pct, 0.0012);
+        assert_eq!(rb.exchange_min_sl_pct, 0.0003);
+    }
+
+    #[test]
+    fn test_update_market_context_rejects_nan_inf_and_invalid_ranges() {
+        let mut strat = HeliosStrategyV3::default();
+        let before = strat.config.risk_management.risk_base.clone();
+
+        let bad_ctx = RuntimeMarketContext {
+            leverage: Some(f64::NAN),
+            max_capital_pct: Some(1.5),
+            risk_per_trade_pct: Some(-0.01),
+            min_order_usd: Some(-5.0),
+            taker_fee_rate: Some(0.10),
+            slippage_allowance_pct: Some(f64::INFINITY),
+            maintenance_margin_rate: Some(0.60),
+            live_spread_pct: Some(-0.001),
+            exchange_min_sl_pct: Some(0.50),
+        };
+        strat.update_market_context(&bad_ctx);
+
+        let after = &strat.config.risk_management.risk_base;
+        assert_eq!(after.leverage, before.leverage);
+        assert_eq!(after.max_margin_pct, before.max_margin_pct);
+        assert_eq!(after.risk_per_trade_pct, before.risk_per_trade_pct);
+        assert_eq!(after.min_order_usd, before.min_order_usd);
+        assert_eq!(after.taker_fee_rate, before.taker_fee_rate);
+        assert_eq!(after.slippage_allowance_pct, before.slippage_allowance_pct);
+        assert_eq!(after.maintenance_margin_rate, before.maintenance_margin_rate);
+        assert_eq!(after.live_spread_pct, before.live_spread_pct);
+        assert_eq!(after.exchange_min_sl_pct, before.exchange_min_sl_pct);
+    }
+
+    #[test]
+    fn test_update_market_context_is_orthogonal_to_dna() {
+        let mut strat = HeliosStrategyV3::default();
+        let ctx = RuntimeMarketContext {
+            leverage: Some(35.0),
+            max_capital_pct: Some(0.12),
+            min_order_usd: Some(105.0),
+            maintenance_margin_rate: Some(0.0065),
+            live_spread_pct: Some(0.0008),
+            ..Default::default()
+        };
+        strat.update_market_context(&ctx);
+
+        let dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
+        strat.update_from_dna(&dna);
+
+        let rb = &strat.config.risk_management.risk_base;
+        assert_eq!(rb.leverage, 35.0);
+        assert_eq!(rb.max_margin_pct, 0.12);
+        assert_eq!(rb.min_order_usd, 105.0);
+        assert_eq!(rb.maintenance_margin_rate, 0.0065);
+        assert_eq!(rb.live_spread_pct, 0.0008);
     }
 }

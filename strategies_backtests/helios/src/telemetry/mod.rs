@@ -23,7 +23,7 @@ use crate::types::ScannerId;
 /// - `>= 1e-6`: 8 chữ số thập phân (Memecoin sub-cent `PEPE 0.00001045`)
 /// - `< 1e-6`: ký hiệu khoa học `3e` (siêu sub-cent `1.230e-10`)
 /// - Chống `-0.00` và `NaN/±Inf` (`N/A`).
-pub(crate) fn format_adaptive_price(v: f64) -> String {
+pub fn format_adaptive_price(v: f64) -> String {
     if !v.is_finite() {
         return "N/A".to_string();
     }

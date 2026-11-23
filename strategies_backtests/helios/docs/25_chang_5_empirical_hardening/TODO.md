@@ -1,0 +1,67 @@
+# ✅ TODO Chặng 5: Kiểm Chứng Thực Nghiệm & Gia Cố Hệ Thống (`Empirical Hardening`)
+
+> **Quy tắc vận hành:** Cập nhật `[x]` ngay sau khi hoàn thành và pass test từng tiểu mục. Mọi lỗi/edge case mới phát sinh trong quá trình chạy Walk-Forward hoặc review code đều được bổ sung trực tiếp vào đây (và ghi nguyên nhân gốc vào `Errors.md` nếu là lỗi toán học/logic).
+
+---
+
+## 🔹 Tiểu Chặng 5A: Thiết Bị Đo, Sizing Parity & Runtime Context (`PARTIAL — Quay lại hoàn thiện 5A-Complete sau 5E`)
+### Pha 1: `5A-Clean` (✅ Hoàn tất Pha 1 — `2026-11-23`)
+- [x] **5A-1:** Đồng bộ `MAX_CAPITAL_FRACTION = 0.10` (10% vốn gốc) tại `walk_forward_smart_seed.rs` và dẫn xuất `min_order_usd` động từ `MarketFilter` (`max(min_notional, min_qty * price) * 1.05`, xóa hardcode `$21`).
+- [x] **5A-2:** Thêm `RuntimeMarketContext` (9 trường `Copy`, `Non-DNA`) + hook `Strategy::update_market_context` + `BacktestBuilder::market_context` vào `ferro_trade` & `helios`; truyền 1:1 xuống `ProspectorRunner` (GA + WFE), `HeliosBridge` (Diagnostic) và `AssetActor::sync_runtime_market_context()` (gọi tại `with_strategy`, sau đóng lệnh, và `apply_dna`). Giữ `Helios::sizing.rs` tinh khiết.
+- [x] **5A-3a:** Bổ sung `StatItem::WinRatePct` vào `helios_bridge.rs:L440-444` để sửa lỗi `Win Rate: 0.0%` trên mọi chu kỳ WFE/Diagnostic.
+- [x] **5A-3b:** Sửa `asset_actor.rs:L715-774` để không in nhầm thẻ `ORDER APPROVED` khi toàn bộ action bị `REVENGE RE-ENTRY` / `COOLDOWN` chặn (vẫn xả sạch telemetry buffer).
+- [x] **5A-3c:** Thêm **1 dòng `Active DNA Snapshot`** trong `AssetActor::apply_dna` + nối `| Margin: $X (Y%)` trên dòng `[OPEN]` của `paper_trader.rs`.
+- [x] **5A-3d:** Nâng cấp `visual_report.rs`: tô đủ 4 màu Regime (`FlashCrashFreeze`, `ChaosWhipsaw`, `VolatilityFlatline`, `DataAnomaly`), độ chính xác giá thích ứng mọi asset (BTC ➔ Forex ➔ Memecoin `< 1e-5`) + `priceFormat` JS, và thêm cột `MFE% / MAE%`.
+- [x] **Test Cases 5A-Clean:**
+  - [x] Unit tests trong `helios` cho `update_market_context` (`3/3` mới + tổng `212/212` pass, 0 lib warnings).
+  - [x] Unit test trong `ferro_trade` xác nhận `BacktestBuilder::market_context` truyền context vào `run_with_dna` & `run_with_params` trước `init()` (`1/1` pass).
+  - [x] Unit tests trong `bot_engine` (`83/83` pass, 0 warnings; `walk_forward_smart_seed` check exit 0): `AssetActor::sync_runtime_market_context` đẩy context vào strategy; `visual_report` render đủ `FlashCrashFreeze` + độ chính xác 8–10dp cho coin giá nhỏ (`0.00851234` / `0.00000812`) + cột `MFE%/MAE%`.
+
+### Pha 2: `5A-Complete` (⏳ Chưa hoàn thiện — Quay lại sau khi xong `5E` và đọc lại codebase `trading_bot` Engine mới)
+- [ ] **5A-4 (Sau 5E):** Đọc lại toàn bộ codebase `trading_bot` Engine sau khi người dùng tái thiết kế; nối bảng SQLite `asset_configs` đa-sàn `(exchange_id, market_type, symbol)`.
+- [ ] **5A-5 (Sau 5E):** Kiểm toán & tích hợp **Pre-Flight Minimum Capital & Order-Size Validator** ở tầng `trading_bot` mới + xóa hardcode `notional < 5.0` ở `OrderExecutor` + nối `@bookTicker` vào `live_spread_pct`.
+- [ ] **5A-6 (Sau 5E):** Chạy lại toàn bộ test tích hợp & Walk-Forward xác nhận sau khi ghép hoàn chỉnh `trading_bot` mới.
+
+---
+
+## 🔹 Tiểu Chặng 5B: Tầng Vĩ Mô (`MacroRegime`, `Chaos_Idx` & `Gatekeeper`)
+- [ ] **5B-1:** Khảo sát phân phối thực nghiệm của `Chaos_Idx` trên nhiều tài sản/khung giờ (BTC, ETH, Alt/Memecoin); hiệu chuẩn lại công thức phi thứ nguyên để `Chaos_Idx` phân bố lành mạnh trên `[0..1]` (hết bệnh 55% `= 0.000` & max `0.334`) và rà soát dải `min–max` DNA `chaos_veto_threshold`.
+- [ ] **5B-2:** Giải phẫu từng nến ca thực nghiệm `2026-11-20 15:00–20:37` (rơi `-8.5%` vẫn kẹt `RANGE_BOUND` 5.5 tiếng); đối chất & thiết kế nâng cấp chuyển pha `MacroRegime` nhanh hơn trên sóng `Impulsive Trend` mà không sinh whipsaw.
+- [ ] **5B-3:** Kiểm toán hành vi `FlashCrashFreeze` (ca `11-20 16:02` và `11-21 03:11`) và pha chuyển giao `Freeze -> Post-Shock`.
+- [ ] **Test Cases 5B:**
+  - [ ] Test phân phối `Chaos_Idx` trên dữ liệu tổng hợp (êm ả / xu hướng sạch / giật 2 chiều hỗn loạn) đảm bảo `ChaosWhipsaw` kích hoạt đúng lúc bão giật và không chặn oan xu hướng sạch.
+  - [ ] Test chuyển pha `MacroRegime` trên kịch bản sóng rơi/tăng mạnh đa nến (`-4%` trong 30–45m) chuyển sang `Trending` kịp thời (khóa `Reversal`, mở `TrendPB`).
+
+---
+
+## 🔹 Tiểu Chặng 5C: Entry Precision 5 Scanners & Kiểm Toán Toàn Bộ Dải DNA
+- [ ] **5C-1:** Giải phẫu `ClimaxReversal` trên 2 cụm bắt dao rơi (#021–#023, #027–#028); bổ sung cơ chế xác nhận hãm đà / kiệt lực định lượng phi thứ nguyên để nâng tỷ lệ Thuận/Ngược từ `0.54x` lên `> 1.2x` mà không làm liệt scanner.
+- [ ] **5C-2:** Đánh giá lại thời điểm vào nhịp hồi của `TrendPullback` (ca #024 -> #025, #031) sau khi `5B-2` hoàn tất.
+- [ ] **5C-3:** Kiểm toán cụm lệnh `MomentumIgnition` điểm thấp (#01–#05, `Vol_Z < 0`, `Conf ~ 0.10`); tối ưu lọc nhiễu đầu sóng mà vẫn giữ nguyên khả năng bắt sóng lớn (#008, #014, #020).
+- [ ] **5C-4:** Rà soát toàn diện `RangeOscillator`, `AbsorptionScout` và toàn bộ bảng `min–max–step` của 68 gen DNA đảm bảo bao phủ mọi trường hợp khả thi vật lý (Crypto/Forex/Stock/Memecoin), không có vùng chết vô nghĩa.
+- [ ] **Test Cases 5C:**
+  - [ ] Regression test `ClimaxReversal` từ chối bắt đáy khi giá vẫn đang rơi thẳng tốc độ cao chưa có dấu hiệu hãm đà, và vẫn duyệt khi xuất hiện cạn kiệt thật sự.
+  - [ ] Boundary test toàn bộ DNA genes ở biên `min` và biên `max` (0 panic, 0 NaN/Inf, không vô hiệu hóa chốt chặn sinh tồn).
+
+---
+
+## 🔹 Tiểu Chặng 5D: Gia Cố `Risk V4` (Khóa Lãi Fixed-TP & Gồng Sóng Lớn)
+- [ ] **5D-1:** Thiết kế & kiểm chứng cơ chế khóa lãi cho nhánh **Fixed-TP** (`RangeOsc` / `Reversal`) giải quyết triệt để ca #009 (`MFE +25.3% = 58% TP` ➔ đóng âm `-6.7%`) mà không siết nhầm nhiễu `+8%–10% ROE`.
+- [ ] **5D-2:** Phân tích và tối ưu đệm Trailing Stop cho nhánh **Open-Runner** (`MomentumIgnition` / `TrendPB` / `Absorption`) trên sóng `Impulsive Trend` (ca #020 & #025) để gồng được sóng `+75%..+200% ROE`.
+- [ ] **5D-3:** Chốt trạng thái `Cooldown` (mặc định tắt hoặc chỉ giữ làm tùy chọn bảo vệ cực đoan) và rà soát lại `Impulse Stagnation` / `Zombie Z3+`.
+- [ ] **Test Cases 5D:**
+  - [ ] Unit test Fixed-TP đạt ngưỡng `% TP` tự kéo SL lên `Net BE` (giữ nguyên Monotonic Ratchet & chống `-2021`).
+  - [ ] Unit test lệnh Open-Runner trong sóng mở rộng không bị quét sớm bởi nhiễu bình thường và giữ lãi mượt khi sóng đảo chiều.
+
+---
+
+## 🔹 Tiểu Chặng 5E: Stress-Test Đa Tài Sản, OOS Dài Hạn & Nghiệm Thu Chặng 5
+- [ ] **5E-1:** Chạy Walk-Forward OOS dài (**15–30 ngày**) trên `ETHUSDT` hoặc `BTCUSDT` + `/helios-autopsy` 7 khối.
+- [ ] **5E-2:** Chạy Walk-Forward OOS trên Altcoin biến động cao (VD: `SOLUSDT` / `SUIUSDT`) + `/helios-autopsy`.
+- [ ] **5E-3:** Chạy Walk-Forward OOS trên Coin mỏng / Memecoin (VD: `1000PEPEUSDT` / `DOGEUSDT`) + `/helios-autopsy`.
+- [ ] **5E-4:** Kiểm tra đa đòn bẩy (`5x / 10x / 20x`), dữ liệu thiếu nến/gap, và nghiệm thu toàn bộ tiêu chí thoát Chặng 5 (sẵn sàng cho Chặng 6, mở rộng Scanner Pha 3 & tính năng `Nuke`).
+
+---
+
+## 📝 Nhật Ký Phát Sinh Mới (Cập Nhật Động Trong Quá Trình Test)
+- *(Chưa có mục phát sinh ngoài danh sách 5A–5E; sẽ bổ sung ngay khi các vòng Walk-Forward tiếp theo phát hiện thêm hiện tượng mới.)*
