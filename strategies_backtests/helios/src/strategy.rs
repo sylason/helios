@@ -20,6 +20,7 @@ use ferro_trade::strategy::{InitContext, Strategy, TickContext};
 use crate::config::HeliosConfigV3;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
+use crate::gatekeeper::MarketRegime;
 use crate::arbiter::{HeliosArbiter, AuctionStatus};
 use crate::risk::RiskManager;
 use tracing::warn;
@@ -40,6 +41,33 @@ pub struct HeliosStrategyV3 {
     pub defense_ledger: Option<DefenseLedger>,
     /// Chữ ký và mốc thời gian của lần phát Thẻ Đỏ VETO gần nhất (hỗ trợ First-Strike & Suppression chống spam)
     pub last_veto_signature: Option<(String, i64)>,
+}
+
+impl HeliosStrategyV3 {
+    /// Chỉ định các trạng thái VETO thực sự từ đề xuất đã trigger (Tiểu chặng 4C-2 — Phương án B++ / C2):
+    /// Loại trừ `RegimeIneligible` (phân luồng nền bình thường) để cắt spam Thẻ Đỏ giả và bảo toàn Hourly Heartbeat.
+    #[inline]
+    fn is_actionable_veto(status: AuctionStatus) -> bool {
+        matches!(
+            status,
+            AuctionStatus::StructuralRiskVeto
+                | AuctionStatus::LiquidationRiskVeto
+                | AuctionStatus::FrictionalHurdleVeto
+                | AuctionStatus::ConflictEliminated
+        )
+    }
+
+    /// Nối thông điệp telemetry trong cùng 1 tick (mượn rời field để an toàn Borrow Checker, không ghi đè mất tin)
+    #[inline]
+    fn append_telemetry(slot: &mut Option<String>, msg: String) {
+        match slot {
+            Some(existing) => {
+                existing.push('\n');
+                existing.push_str(&msg);
+            }
+            None => *slot = Some(msg),
+        }
+    }
 }
 
 impl Strategy for HeliosStrategyV3 {
@@ -73,6 +101,13 @@ impl Strategy for HeliosStrategyV3 {
             );
             return;
         }
+        if !dna.iter().all(|v| v.is_finite()) {
+            warn!(
+                "⚠️ [DNA NON-FINITE GUARD] Phát hiện gen NaN/±Inf trong mảng DNA {} phần tử -> Bỏ qua nạp để bảo vệ toàn bộ cấu hình!",
+                dna.len()
+            );
+            return;
+        }
         self.config.update_from_dna(dna);
         // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop (tight <= normal <= loose)
         self.config.risk_management.stop_management.enforce_tsl_hierarchy();
@@ -94,6 +129,11 @@ impl Strategy for HeliosStrategyV3 {
     }
 
     fn next(&mut self, tick: &mut TickContext) {
+        // Dọn khe telemetry của nến trước ngay đầu tick (0 memory leak, 0 rò tin cũ sang nến mới)
+        if self.last_decision_telemetry.is_some() {
+            self.last_decision_telemetry = None;
+        }
+
         let i = tick.i;
         if self.sensors.atr_sl.len() <= i || self.matrix.chaos_index.len() <= i {
             return;
@@ -114,37 +154,57 @@ impl Strategy for HeliosStrategyV3 {
             return;
         }
 
-        // 🎯 KHỐI 3 (TASK-ARB-05 / TODO-AUDIT-NEW-54): Đánh giá Gatekeeper & Đấu thầu tập trung 1 lần duy nhất tại Arbiter
-        let decision = self.arbiter.process_tick(tick, &self.sensors, &self.matrix, &self.config, self.debug_mode);
+        // 🎯 KHỐI 3 (TASK-ARB-05 / TODO-AUDIT-NEW-54 / Tiểu chặng 4C-2):
+        // Đánh giá Gatekeeper & Đấu thầu tập trung 1 lần duy nhất tại Arbiter.
+        // Trong GA (telemetry_enabled = false, debug_mode = false, defense_ledger = None): kích hoạt 0-malloc SmallVec fast path!
+        let record_ledger = self.telemetry_enabled || self.debug_mode || self.defense_ledger.is_some();
+        let decision = self.arbiter.process_tick_with_ledger(
+            tick,
+            &self.sensors,
+            &self.matrix,
+            &self.config,
+            self.debug_mode,
+            record_ledger,
+        );
+
+        let candle_ts = if self.defense_ledger.is_some() || self.telemetry_enabled {
+            tick.data_view.raw_cache().datetime.get(tick.i).copied().unwrap_or(0) / 1_000_000
+        } else {
+            0
+        };
 
         // 🛡️ THEO DÕI MA TRẬN PHÒNG THỦ VỐN (Zero-cost trong GA, Some trong Live/Paper)
         // Tái sử dụng trực tiếp decision.gate_eval, triệt tiêu hoàn toàn lệnh gọi Gatekeeper::evaluate lần 2!
         if let Some(ref mut ledger) = self.defense_ledger {
             // Tầng 1: Chuyển đổi trạng thái Gatekeeper (Vào bão / Ra bão)
-            let candle_ts = tick.data_view.raw_cache().datetime.get(tick.i).copied().unwrap_or(0) / 1_000_000;
             let squeeze = self.matrix.squeeze_intensity.get(tick.i).copied().unwrap_or(0.0);
             let dir_force = self.matrix.directional_force_or(tick.i, &self.sensors);
 
             if let Some(msg) = ledger.on_gatekeeper_tick(tick.i, candle_ts, &decision.gate_eval) {
-                self.last_decision_telemetry = Some(msg);
-            } else if self.last_decision_telemetry.is_none() {
+                Self::append_telemetry(&mut self.last_decision_telemetry, msg);
+            } else {
                 let price = tick.closes().get(tick.i).copied().unwrap_or(0.0);
                 if let Some(hb_msg) = ledger.check_hourly_heartbeat(tick.i, candle_ts, price, &decision.gate_eval, dir_force, squeeze) {
-                    self.last_decision_telemetry = Some(hb_msg);
+                    Self::append_telemetry(&mut self.last_decision_telemetry, hb_msg);
                 }
             }
 
-            // Tầng 2: Chốt chặn Boundary Guard của TrendPB (Gatekeeper đã phân tách Trending nên không còn cổng Squeeze riêng)
-            let pb_cfg = &self.config.tactical_sniper.pullback;
-            let z_score = self.sensors.z_score.get(tick.i).copied().unwrap_or(0.0);
-            ledger.on_trend_pb_tick(
-                squeeze,
-                1.0,
-                dir_force,
-                pb_cfg.min_directional_force.max(1e-4),
-                z_score,
-                pb_cfg.max_boundary_z,
-            );
+            // Tầng 2: Chốt chặn Boundary Guard của TrendPB — chỉ ghi nhận khi thị trường thật sự đang ở chế độ Trending
+            // và đồng bộ 1:1 ngưỡng đã làm sạch qua `TacticalPullbackParams` (6A DRY)
+            if decision.gate_eval.passed && decision.gate_eval.regime == MarketRegime::Trending {
+                let pb_cfg = &self.config.tactical_sniper.pullback;
+                let z_score = self.sensors.z_score.get(tick.i).copied().unwrap_or(f64::NAN);
+                if dir_force.is_finite() && z_score.is_finite() {
+                    ledger.on_trend_pb_tick(
+                        squeeze,
+                        1.0,
+                        dir_force,
+                        pb_cfg.effective_min_directional_force(),
+                        z_score,
+                        pb_cfg.effective_max_boundary_z(),
+                    );
+                }
+            }
         }
 
         if decision.is_approved {
@@ -157,6 +217,16 @@ impl Strategy for HeliosStrategyV3 {
                 &self.sensors,
                 self.debug_mode,
             ) else {
+                if self.debug_mode || self.telemetry_enabled {
+                    let drop_msg = format!(
+                        "⚠️ [RISK ENTRY DROPPED] Bar: {} | Winner: {:?} | Signal: {:?} | prepare_entry_order returned None",
+                        i, decision.winning_scanner, decision.final_signal
+                    );
+                    warn!("{}", drop_msg);
+                    if self.telemetry_enabled {
+                        Self::append_telemetry(&mut self.last_decision_telemetry, drop_msg);
+                    }
+                }
                 return;
             };
 
@@ -177,18 +247,21 @@ impl Strategy for HeliosStrategyV3 {
 
             // 🎯 QUANT DECISION TELEMETRY: Dựng biên bản kiểm toán quyết định phê duyệt mở lệnh
             if self.telemetry_enabled {
-                self.last_decision_telemetry = Some(DecisionCardFormatter::format_approved_card(
-                    tick,
-                    &self.sensors,
-                    &self.matrix,
-                    plan.signal,
-                    &decision,
-                    plan.entry_price,
-                    plan.initial_sl,
-                    plan.size_fraction,
-                    plan.leverage,
-                    sl_clamped_note,
-                ));
+                Self::append_telemetry(
+                    &mut self.last_decision_telemetry,
+                    DecisionCardFormatter::format_approved_card(
+                        tick,
+                        &self.sensors,
+                        &self.matrix,
+                        plan.signal,
+                        &decision,
+                        plan.entry_price,
+                        plan.initial_sl,
+                        plan.size_fraction,
+                        plan.leverage,
+                        sl_clamped_note,
+                    ),
+                );
             }
         } else {
             // Cập nhật Sổ Cái các cú VETO từ chối mở lệnh
@@ -196,38 +269,29 @@ impl Strategy for HeliosStrategyV3 {
                 ledger.on_auction_decision(&decision);
             }
 
-            // 🛑 QUANT DECISION TELEMETRY: Xuất Thẻ Đỏ VETO nếu có proposal bị Sniper Guard, Liquidation Guard, Phân luồng Thẩm quyền hoặc Gatekeeper VETO
+            // 🛑 QUANT DECISION TELEMETRY: Xuất Thẻ Đỏ VETO khi có đề xuất thực sự bị chặn bởi
+            // Sniper/Liquidation/EV Hurdle Guard hoặc đối đầu hòa ConflictEliminated (duyệt 1 lượt DRY)
             if self.telemetry_enabled {
-                let has_structural_veto = decision.auction_ledger.iter().any(|c| {
-                    c.status == AuctionStatus::StructuralRiskVeto
-                        || c.status == AuctionStatus::LiquidationRiskVeto
-                        || matches!(c.status, AuctionStatus::RegimeIneligible(_))
-                        || c.status == AuctionStatus::FrictionalHurdleVeto
-                });
-                let has_candidates = decision.auction_ledger.iter().any(|c| c.status != AuctionStatus::NotTriggered);
-                if has_structural_veto || (decision.gate_veto.is_some() && has_candidates) {
-                    let candle_ts = tick.data_view.raw_cache().datetime.get(tick.i).copied().unwrap_or(0) / 1_000_000;
-
-                    // Tạo chữ ký VETO đại diện: Scanner đầu tiên bị veto + Trạng thái
-                    let primary_veto = decision.auction_ledger.iter()
-                        .find(|c| c.status != AuctionStatus::NotTriggered && c.status != AuctionStatus::LowConfidence)
-                        .map(|c| format!("{}:{:?}", c.scanner_id.as_str(), c.status))
-                        .unwrap_or_else(|| format!("GATE:{:?}", decision.gate_veto));
+                if let Some(primary) = decision
+                    .auction_ledger
+                    .iter()
+                    .find(|c| Self::is_actionable_veto(c.status))
+                {
+                    let primary_veto = format!("{}:{:?}", primary.scanner_id.as_str(), primary.status);
 
                     // Giao thức First-Strike & Suppression: Chỉ xuất thẻ lần đầu; nén nếu lặp lại cùng lý do trong vòng 30 phút
+                    // An toàn tuyệt đối giữa 2 chế độ timestamp thật (ms) và fallback bar_idx (khi mất timestamp)
                     let should_emit = match &self.last_veto_signature {
-                        Some((last_sig, last_ts)) => {
-                            if last_sig == &primary_veto {
-                                if candle_ts > 0 && *last_ts > 0 {
-                                    candle_ts.saturating_sub(*last_ts) >= 30 * 60 * 1000
-                                } else {
-                                    tick.i.saturating_sub(*last_ts as usize) >= 30
-                                }
+                        Some((last_sig, last_ts)) if last_sig == &primary_veto => {
+                            if candle_ts > 0 && *last_ts > 0 {
+                                candle_ts.saturating_sub(*last_ts) >= 30 * 60 * 1000
+                            } else if candle_ts == 0 && *last_ts >= 0 && (*last_ts as usize) <= tick.i {
+                                tick.i.saturating_sub(*last_ts as usize) >= 30
                             } else {
                                 true
                             }
                         }
-                        None => true,
+                        _ => true,
                     };
 
                     if should_emit {
@@ -235,14 +299,17 @@ impl Strategy for HeliosStrategyV3 {
                         self.last_veto_signature = Some((primary_veto, record_ts));
                         let price = tick.closes().get(tick.i).copied().unwrap_or(0.0);
                         let leverage = self.config.risk_management.risk_base.leverage.max(1.0);
-                        self.last_decision_telemetry = Some(DecisionCardFormatter::format_veto_card(
-                            tick,
-                            &self.sensors,
-                            &self.matrix,
-                            &decision,
-                            price,
-                            leverage,
-                        ));
+                        Self::append_telemetry(
+                            &mut self.last_decision_telemetry,
+                            DecisionCardFormatter::format_veto_card(
+                                tick,
+                                &self.sensors,
+                                &self.matrix,
+                                &decision,
+                                price,
+                                leverage,
+                            ),
+                        );
                     }
                 }
             }
@@ -251,7 +318,13 @@ impl Strategy for HeliosStrategyV3 {
 
     fn set_telemetry_enabled(&mut self, enabled: bool) {
         self.telemetry_enabled = enabled;
-        self.defense_ledger = if enabled { Some(DefenseLedger::new()) } else { None };
+        if enabled {
+            self.defense_ledger.get_or_insert_with(DefenseLedger::new);
+        } else {
+            self.defense_ledger = None;
+            self.last_decision_telemetry = None;
+            self.last_veto_signature = None;
+        }
     }
 
     fn take_decision_telemetry(&mut self) -> Option<String> {

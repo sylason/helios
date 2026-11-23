@@ -77,6 +77,30 @@ impl Default for TacticalPullbackParams {
     }
 }
 
+impl TacticalPullbackParams {
+    /// Lực định hướng ròng tối thiểu hiệu dụng đã làm sạch (`[0.025, 0.30]`, fallback `0.05` nếu `NaN/±Inf`)
+    #[inline]
+    pub fn effective_min_directional_force(&self) -> f64 {
+        let raw = if self.min_directional_force.is_finite() {
+            self.min_directional_force
+        } else {
+            default_pullback_min_directional_force()
+        };
+        raw.clamp(0.025, 0.30)
+    }
+
+    /// Trần Z-Score Boundary Guard hiệu dụng đã làm sạch (`[0.60, 2.60]`, fallback `1.60` nếu `NaN/±Inf`)
+    #[inline]
+    pub fn effective_max_boundary_z(&self) -> f64 {
+        let raw = if self.max_boundary_z.is_finite() {
+            self.max_boundary_z
+        } else {
+            default_pullback_max_boundary_z()
+        };
+        raw.clamp(0.60, 2.60)
+    }
+}
+
 /// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (Săn cú bứt phá thật sau vùng nén bằng Nến + Volume + Pure Orderflow)
 /// Chặng 2A: Gỡ bỏ 3 gen thừa (`rsi_threshold`, `w_volume`, `min_mtf_headroom_rr`) -> Giữ 9 gen trực giao dải rộng (11-20 bước).
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]

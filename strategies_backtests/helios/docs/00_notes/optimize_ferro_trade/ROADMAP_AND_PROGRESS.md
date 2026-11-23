@@ -29,26 +29,16 @@
 
 ---
 
-### 🏁 STEP 0: Đo Baseline Benchmark, Flamegraph & Bộ Đếm Hit/Miss `GlobalCache`
-> **Mục tiêu:** Thiết lập đồng hồ đo tốc độ thực nghiệm và đo tỷ lệ Cache Hit/Miss trên đúng cấu hình chạy thật của `walk_forward_smart_seed.rs` trước khi sửa code tối ưu.
+### 🏁 STEP 0: Đo Baseline Benchmark & Flamegraph Cho Backtest Đơn Lẻ (`benchmark_ferro_flamegraph.rs`)
+> **Mục tiêu:** Thiết lập đồng hồ đo tốc độ thực nghiệm đơn luồng (Single-Threaded Single Backtest) trên đúng cấu hình chạy thật của `walk_forward_smart_seed.rs` mà **không cần sửa code thêm bộ đếm Hit/Miss vào `ferro_trade`**.
 
-- [ ] **`[STEP0-01]` Bổ sung Bộ đếm Hit/Miss Nguyên Tử (`CacheTelemetry`) vào `GlobalCache`:**
-  - **File:** [global_cache.rs](file:///e:/Projects/Automations/trading_backtest/ferro_trade/src/data/global_cache.rs)
-  - **Chi tiết sửa:** Thêm `indicator_hits: AtomicU64`, `indicator_misses: AtomicU64`, `custom_hits: AtomicU64`, `custom_misses: AtomicU64` (`Ordering::Relaxed`) cùng hàm `reset_telemetry()` và `telemetry_snapshot()` trả về số lượt Hit, Miss, tỷ lệ Hit Rate (%), `entry_count()` và `weighted_size()`.
-- [ ] **`[STEP0-02]` Đồng bộ/Xây dựng file Benchmark & Flamegraph bám sát `walk_forward_smart_seed.rs`:**
-  - **Phát hiện kiểm toán các file example hiện tại:**
-    1. Trong `trading_bot/bot_engine/examples/`:
-       - `walk_forward_smart_seed.rs`: File chuẩn mực đang được dùng thường xuyên (`ETHUSDT`, 40 ngày train = 57,600 nến 1m, 9 khung thời gian `HELIOS_REQUIRED_TIMEFRAMES`: `3m, 5m, 10m, 15m, 30m, 1h, 2h, 3h, 4h`, vốn `$60`, đòn bẩy `20x`, phí `0.04%`, `fractional_unit = 0.0001`, đầy đủ 3 cột `QuoteVolume`, `TakerBuyVolume`, `TradeCount`).
-       - `live_demo_runner_non_opt.rs`: Chạy GA 1 lần đầu trên 30 ngày, sau đó cứ mỗi 15 phút gọi `HeliosBridge::diagnostic_backtest(&window_candles, &champion_dna)` (chưa phải file chuyên xuất Flamegraph/Benchmark).
-       - `test_fast_resample_binance.rs`: Chỉ đo tốc độ `fast_resample_ohlcv` vs Polars, không chạy `HeliosStrategyV3`.
-       - Ngoài ra, trong `HeliosBridge::diagnostic_backtest_with_eval_and_config` ([helios_bridge.rs:421-464](file:///e:/Projects/Automations/trading_backtest/trading_bot/bot_engine/src/optimizer/helios_bridge.rs#L421-L464)), mỗi lần chạy backtest đơn lẻ đều gọi `BacktestBuilder::build()` (đã chạy `precompute_timeframes`) rồi ở dòng `453-458` lại tạo `Prospector::new` (mở kết nối SQLite `ferro_backlog.db`) và gọi `prospector.precompute_mtf_data(&backtest)` lần thứ 2!
-    2. Trong `strategies_backtests/helios/examples/v3_run_helios.rs` & `ferro_trade/examples/benchmark.rs`:
-       - `v3_run_helios.rs` đã **obsolete**: hardcode mảng `rank_1_dna` 110 gen cũ, chỉ nạp 5 timeframes từ CSV thiếu `QuoteVolume`/`TakerBuyVolume`/`TradeCount`, vốn `$1000`, `margin(1.0)` và bật `HELIOS_DEBUG=1`.
-       - `ferro_trade/examples/benchmark.rs` chỉ chạy chiến thuật đồ chơi `SmaCrossProspector`.
-  - **Chi tiết thực hiện:** Tạo/cập nhật công cụ đo chuẩn hóa (tách hoàn toàn bước nạp DB/Resample ra khỏi vùng đo `Instant::now()` của vòng lặp `run_with_dna`) với 2 bài đo:
-    - **Benchmark 1 (Single DNA Hot-Loop — 1,000 vòng trên cùng 1 Champion DNA):** Đo tốc độ thuần của `init() + next() + stats()` khi Cache Hit 100%.
-    - **Benchmark 2 (Multi-DNA LHS Batch — 1,000 DNA ngẫu nhiên sinh bằng Latin Hypercube Sampling):** Đo tốc độ thực tế của 1 thế hệ GA (vừa Cache Hit vừa Cache Miss) và in bảng thống kê `CacheTelemetry` + xuất Flamegraph.
-- [ ] **`[STEP0-03]` Ghi nhận Baseline Số Liệu Gốc vào Bảng Tổng Hợp.**
+- [x] **`[STEP0-01]` Xây dựng file Benchmark & Flamegraph đơn lẻ `trading_bot/bot_engine/examples/benchmark_ferro_flamegraph.rs`:**
+  - **Cấu hình khớp 1:1 với `walk_forward_smart_seed.rs`:** `ETHUSDT`, cửa sổ 40 ngày = `57.600` nến 1m từ SQLite, 9 khung thời gian `HELIOS_REQUIRED_TIMEFRAMES` (`3m, 5m, 10m, 15m, 30m, 1h, 2h, 3h, 4h`), vốn `$60`, đòn bẩy `20x`, phí `0.04%`, `fractional_unit = 0.0001`, đầy đủ 9 cột DataFrame (`QuoteVolume`, `TakerBuyVolume`, `TradeCount`) và 11 `StatItem`.
+  - **Đo trực tiếp trên 1 bộ DNA duy nhất qua 3 pha:**
+    1. **Pha 0 (Setup & MTF Precompute):** Đo thời gian `candles_to_df` và `BacktestBuilder::build()` (resample 9 khung thời gian).
+    2. **Pha 1 (1 Lần Đơn Lẻ Cold vs. Warm):** Đo `Cold Run #1` (100% Cache Miss) và `Warm Run #2` (100% Cache Hit) ngay trên cùng bộ DNA đó.
+    3. **Pha 2 (Vòng lặp thu mẫu Flamegraph):** Chạy **50 vòng Cold** (`clear_indicators()` trước mỗi vòng) + **200 vòng Warm** (giữ nguyên `GlobalCache`) để 1 bức Flamegraph thu đủ mẫu CPU cho cả tầng tính toán Indicators lẫn tầng `Broker` / `Stats` / `Cache Hit`.
+- [ ] **`[STEP0-02]` Ghi nhận Baseline Số Liệu Gốc vào Bảng Tổng Hợp.**
 
 ---
 

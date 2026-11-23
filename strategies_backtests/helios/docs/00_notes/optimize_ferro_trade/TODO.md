@@ -4,10 +4,9 @@
 
 ---
 
-## 🏁 Step 0: Đo Baseline Benchmark, Flamegraph & Bộ Đếm Hit/Miss `GlobalCache`
-- [ ] Bổ sung bộ đếm nguyên tử lock-free `CacheTelemetry` (`indicator_hits`, `indicator_misses`, `custom_hits`, `custom_misses` với `Ordering::Relaxed`) vào `GlobalCache`.
-- [ ] Đồng bộ/Tạo mới file Benchmark & Flamegraph bám sát cấu hình thực tế của `walk_forward_smart_seed.rs` (`ETHUSDT`, 9 timeframes `HELIOS_REQUIRED_TIMEFRAMES`, vốn `$60`, đòn bẩy `20x`, phí `0.04%`, đầy đủ `QuoteVolume`/`TakerBuyVolume`/`TradeCount`), hỗ trợ cả **Single DNA Hot-Loop** và **Multi-DNA LHS Batch (1,000 DNA)**.
-- [ ] Chạy và ghi nhận số liệu Baseline gốc (Thời gian ms/run, Tỷ lệ Cache Hit/Miss %, Top hàm tốn CPU trên Flamegraph) vào `ROADMAP_AND_PROGRESS.md`.
+## 🏁 Step 0: Đo Baseline Benchmark & Flamegraph Cho Backtest Đơn Lẻ (`benchmark_ferro_flamegraph.rs`)
+- [x] Tạo file mới `trading_bot/bot_engine/examples/benchmark_ferro_flamegraph.rs` bám sát cấu hình thực tế của `walk_forward_smart_seed.rs` (`ETHUSDT`, 40 ngày = `57.600` nến 1m, 9 timeframes `HELIOS_REQUIRED_TIMEFRAMES`, vốn `$60`, đòn bẩy `20x`, phí `0.04%`, đầy đủ `QuoteVolume`/`TakerBuyVolume`/`TradeCount`), đo trên 1 bộ DNA duy nhất (1 Cold + 1 Warm + vòng lặp 50 Cold / 200 Warm cho Flamegraph).
+- [ ] Chạy và ghi nhận số liệu Baseline gốc (Thời gian Cold ms/run, Warm ms/run, phân rã chi phí) vào `ROADMAP_AND_PROGRESS.md`.
 
 ---
 

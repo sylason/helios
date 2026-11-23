@@ -569,3 +569,438 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     assert_eq!(ledger_2.prev_gate_veto, None, "Ledger phải giải phóng veto khi tan bão!");
     assert_eq!(ledger_2.zones.len(), 1, "Ledger phải đóng lại 1 zone bão đã qua!");
 }
+
+#[test]
+fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shift() {
+    #[derive(Clone)]
+    struct FixedMockScanner {
+        id: ScannerId,
+        proposal: Option<Proposal>,
+    }
+    impl TacticalScanner for FixedMockScanner {
+        fn id(&self) -> ScannerId { self.id }
+        fn scan(
+            &self,
+            _tick: &TickContext,
+            _sensors: &HeliosSensors,
+            _matrix: &MarketMatrixV3,
+            _config: &HeliosConfigV3,
+        ) -> Option<Proposal> {
+            self.proposal.clone()
+        }
+        fn clone_box(&self) -> Box<dyn TacticalScanner> {
+            Box::new(self.clone())
+        }
+    }
+
+    let len = 50;
+    let i = len - 1;
+    let base_ts_ms: i64 = 1_700_000_000_000;
+    let make_cache = |ts_ms: i64| RawDataCache {
+        datetime: Arc::new(vec![ts_ms * 1_000_000; len]),
+        open: Arc::new(vec![2000.0; len]),
+        high: Arc::new(vec![2005.0; len]),
+        low: Arc::new(vec![1995.0; len]),
+        close: Arc::new(vec![2000.0; len]),
+        volume: Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+
+    let mut sensors = HeliosSensors::default();
+    sensors.closes = Arc::new(vec![2000.0; len]);
+    sensors.natr = Arc::new(vec![1.5; len]);
+    sensors.z_score = Arc::new(vec![0.0; len]);
+    sensors.vol_z_score = Arc::new(vec![0.0; len]);
+    sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+    sensors.adx = Arc::new(vec![32.0; len]);
+    sensors.pdi = Arc::new(vec![28.0; len]);
+    sensors.mdi = Arc::new(vec![18.0; len]);
+    sensors.kama_mid = Arc::new(vec![2000.0; len]);
+    sensors.bb_upper = Arc::new(vec![2010.0; len]);
+    sensors.bb_middle = Arc::new(vec![2000.0; len]);
+    sensors.bb_lower = Arc::new(vec![1990.0; len]);
+    sensors.bb_atr = Arc::new(vec![10.0; len]);
+    sensors.chaos_ratio = Arc::new(vec![0.4; len]);
+    sensors.chaos_er = Arc::new(vec![0.5; len]);
+    sensors.atr_sl = Arc::new(vec![10.0; len]);
+    sensors.vol_sma = Arc::new(vec![1000.0; len]);
+
+    let indicator_manager = IndicatorManager::new();
+    let trades = Vec::new();
+
+    // 1. Không spam Thẻ Đỏ giả từ RegimeIneligible & không đè Hourly Heartbeat
+    let mut strategy = HeliosStrategyV3::new(&HashMap::new());
+    strategy.set_telemetry_enabled(true);
+    strategy.sensors = sensors.clone();
+    strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
+
+    let dv0 = DataView::new(make_cache(base_ts_ms));
+    let mut actions = SmallVec::new();
+    let mut tick0 = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv0,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick0);
+    assert!(
+        strategy.take_decision_telemetry().is_none(),
+        "RegimeIneligible bình thường ở Trending không được phát Thẻ Đỏ VETO giả!"
+    );
+    assert!(strategy.last_veto_signature.is_none());
+
+    let dv60 = DataView::new(make_cache(base_ts_ms + 60 * 60 * 1000));
+    let mut tick60 = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv60,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick60);
+    let hb = strategy.take_decision_telemetry().expect("Sau 60 phút phải phát Hourly Heartbeat!");
+    assert!(hb.contains("[MARKET HEARTBEAT"), "Heartbeat không được bị VETO giả nuốt mất!");
+    assert!(!hb.contains("ORDER DEFENSE VETO"));
+
+    // 2. ConflictEliminated (C2) phát Thẻ Đỏ, nén trong 30 phút, và không kẹt khi mất/âm timestamp
+    let mut conflict_arbiter = HeliosArbiter::new();
+    conflict_arbiter.add_scanner(Box::new(FixedMockScanner {
+        id: ScannerId::TrendPullback,
+        proposal: Some(Proposal {
+            signal_type: SignalType::Long,
+            raw_score: 0.80,
+            scanner_id: ScannerId::TrendPullback,
+            suggested_sl: Some(1990.0),
+            suggested_tp: None,
+        }),
+    }));
+    conflict_arbiter.add_scanner(Box::new(FixedMockScanner {
+        id: ScannerId::MomentumIgnition,
+        proposal: Some(Proposal {
+            signal_type: SignalType::Short,
+            raw_score: 0.78,
+            scanner_id: ScannerId::MomentumIgnition,
+            suggested_sl: Some(2010.0),
+            suggested_tp: None,
+        }),
+    }));
+    strategy.arbiter = conflict_arbiter;
+
+    let dv_c1 = DataView::new(make_cache(base_ts_ms + 70 * 60 * 1000));
+    let mut tick_c1 = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv_c1,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick_c1);
+    let c1_card = strategy.take_decision_telemetry().expect("ConflictEliminated phải phát Thẻ Đỏ VETO!");
+    assert!(c1_card.contains("ORDER DEFENSE VETO"));
+    assert!(c1_card.contains("[CONFLICT-FLAT]"));
+
+    // Sau 5 phút cùng ConflictEliminated -> phải bị nén & đầu tick đã reset về None
+    let dv_c2 = DataView::new(make_cache(base_ts_ms + 75 * 60 * 1000));
+    let mut tick_c2 = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv_c2,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick_c2);
+    assert!(
+        strategy.take_decision_telemetry().is_none(),
+        "Cùng ConflictEliminated trong vòng 30 phút phải bị nén!"
+    );
+
+    // Chuyển đột ngột sang thiếu timestamp (candle_ts == 0) -> không kẹt nén vĩnh viễn
+    let dv_no_ts = DataView::new(make_cache(0));
+    let mut tick_no_ts = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv_no_ts,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick_no_ts);
+    assert!(
+        strategy.take_decision_telemetry().is_some(),
+        "Chuyển từ epoch ms sang candle_ts == 0 không được kẹt nén vĩnh viễn!"
+    );
+
+    // Giả lập last_ts âm bị hỏng -> không wrap sang usize::MAX
+    strategy.last_veto_signature = Some(("TREND_PB:ConflictEliminated".to_string(), -5));
+    strategy.next(&mut tick_no_ts);
+    assert!(
+        strategy.take_decision_telemetry().is_some(),
+        "last_ts < 0 phải tự phục hồi phát lại, không được ép âm sang usize!"
+    );
+
+    // 3. Gatekeeper DISENGAGED trùng nến với ConflictEliminated -> nối đủ cả 2 tin (không ghi đè)
+    strategy.last_veto_signature = None;
+    let mut storm_sensors = sensors.clone();
+    let mut storm_chaos = vec![0.4; len];
+    storm_chaos[i] = 3.5;
+    let mut storm_er = vec![0.5; len];
+    storm_er[i] = 0.0;
+    storm_sensors.chaos_ratio = Arc::new(storm_chaos);
+    storm_sensors.chaos_er = Arc::new(storm_er);
+    strategy.sensors = storm_sensors;
+    strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
+
+    let dv_storm = DataView::new(make_cache(base_ts_ms + 120 * 60 * 1000));
+    let mut tick_storm = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv_storm,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick_storm);
+    // Không gọi take_decision_telemetry() cố tình để kiểm chứng tick sau tự reset sạch không dính tin bão cũ
+
+    // Nến kế tiếp tan bão đồng thời có ConflictEliminated
+    strategy.sensors = sensors;
+    strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
+    let dv_calm = DataView::new(make_cache(base_ts_ms + 121 * 60 * 1000));
+    let mut tick_calm = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &dv_calm,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick_calm);
+    let combined = strategy.take_decision_telemetry().expect("Phải nối cả GATEKEEPER DISENGAGED và VETO CARD!");
+    assert!(!combined.contains("[GATEKEEPER ENGAGED]"), "Tin bão của nến cũ phải đã bị reset ở đầu tick mới!");
+    assert!(combined.contains("[GATEKEEPER DISENGAGED]"), "Không được ghi đè mất tin GATEKEEPER DISENGAGED!");
+    assert!(combined.contains("ORDER DEFENSE VETO"), "Phải giữ đầy đủ Thẻ Đỏ VETO trong cùng nến!");
+}
+
+#[test]
+fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
+    use helios::config::TacticalPullbackParams;
+
+    // 1. Kiểm tra 6A DRY clamping + chống NaN/±Inf
+    let mut pb = TacticalPullbackParams::default();
+    pb.min_directional_force = 9.0;
+    pb.max_boundary_z = 99.0;
+    assert!((pb.effective_min_directional_force() - 0.30).abs() < 1e-12);
+    assert!((pb.effective_max_boundary_z() - 2.60).abs() < 1e-12);
+    pb.min_directional_force = f64::NAN;
+    pb.max_boundary_z = f64::INFINITY;
+    assert!((pb.effective_min_directional_force() - 0.05).abs() < 1e-12);
+    assert!((pb.effective_max_boundary_z() - 1.60).abs() < 1e-12);
+
+    // 2. Xác minh on_trend_pb_tick chỉ đếm khi Trending, KHÔNG đếm vống ở RangeBound hay bão
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: Arc::new(vec![1_700_000_000_000_000_000i64; len]),
+        open: Arc::new(vec![2000.0; len]),
+        high: Arc::new(vec![2005.0; len]),
+        low: Arc::new(vec![1995.0; len]),
+        close: Arc::new(vec![2000.0; len]),
+        volume: Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let trades = Vec::new();
+    let mut actions = SmallVec::new();
+
+    let mut strategy = HeliosStrategyV3::new(&HashMap::new());
+    strategy.set_telemetry_enabled(true);
+    strategy.config.tactical_sniper.pullback.max_boundary_z = 1.50;
+    strategy.config.tactical_sniper.pullback.min_directional_force = 0.05;
+
+    let mut sensors = HeliosSensors::default();
+    sensors.closes = Arc::new(vec![2000.0; len]);
+    sensors.natr = Arc::new(vec![1.5; len]);
+    sensors.z_score = Arc::new(vec![2.20; len]); // Vượt xa max_boundary_z = 1.50
+    sensors.vol_z_score = Arc::new(vec![0.0; len]);
+    sensors.pdi = Arc::new(vec![35.0; len]);
+    sensors.mdi = Arc::new(vec![15.0; len]); // dir_force = +0.20 > 0.05
+    sensors.kama_mid = Arc::new(vec![2000.0; len]);
+    sensors.bb_upper = Arc::new(vec![2010.0; len]);
+    sensors.bb_middle = Arc::new(vec![2000.0; len]);
+    sensors.bb_lower = Arc::new(vec![1990.0; len]);
+    sensors.bb_atr = Arc::new(vec![10.0; len]);
+    sensors.chaos_ratio = Arc::new(vec![0.4; len]);
+    sensors.chaos_er = Arc::new(vec![0.5; len]);
+    sensors.atr_sl = Arc::new(vec![10.0; len]);
+    sensors.vol_sma = Arc::new(vec![1000.0; len]);
+
+    // 2A. RangeBound (ADX = 12, ER = 0.10): KHÔNG được tăng trend_pb_boundary_long_vetos!
+    sensors.adx = Arc::new(vec![12.0; len]);
+    sensors.efficiency_ratio = Arc::new(vec![0.10; len]);
+    strategy.sensors = sensors.clone();
+    strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
+    let mut tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick);
+    assert_eq!(
+        strategy.defense_ledger.as_ref().unwrap().trend_pb_boundary_long_vetos,
+        0,
+        "RangeBound không được đếm vống trend_pb_boundary_long_vetos!"
+    );
+
+    // 2B. Trending (ADX = 35, ER = 0.55): PHẢI tăng lên 1!
+    sensors.adx = Arc::new(vec![35.0; len]);
+    sensors.efficiency_ratio = Arc::new(vec![0.55; len]);
+    strategy.sensors = sensors;
+    strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
+    strategy.next(&mut tick);
+    assert_eq!(
+        strategy.defense_ledger.as_ref().unwrap().trend_pb_boundary_long_vetos,
+        1,
+        "Trending với z_score > effective_max_boundary_z phải tăng trend_pb_boundary_long_vetos lên 1!"
+    );
+}
+
+#[test]
+fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
+    #[derive(Clone)]
+    struct AlwaysApproveScanner;
+    impl TacticalScanner for AlwaysApproveScanner {
+        fn id(&self) -> ScannerId { ScannerId::TrendPullback }
+        fn scan(
+            &self,
+            _tick: &TickContext,
+            _sensors: &HeliosSensors,
+            _matrix: &MarketMatrixV3,
+            _config: &HeliosConfigV3,
+        ) -> Option<Proposal> {
+            Some(Proposal {
+                signal_type: SignalType::Long,
+                raw_score: 0.90,
+                scanner_id: ScannerId::TrendPullback,
+                suggested_sl: Some(1990.0),
+                suggested_tp: None,
+            })
+        }
+        fn clone_box(&self) -> Box<dyn TacticalScanner> {
+            Box::new(self.clone())
+        }
+    }
+
+    // 1. Chặn DNA chứa NaN/±Inf trong update_from_dna
+    let mut strategy = HeliosStrategyV3::new(&HashMap::new());
+    let orig_chaos = strategy.config.arbiter.chaos_veto_threshold;
+    let mut bad_dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
+    bad_dna[0] = f64::NAN;
+    strategy.update_from_dna(&bad_dna);
+    assert!(
+        (strategy.config.arbiter.chaos_veto_threshold - orig_chaos).abs() < 1e-12,
+        "DNA chứa NaN phải bị bỏ qua hoàn toàn!"
+    );
+    bad_dna[0] = f64::INFINITY;
+    strategy.update_from_dna(&bad_dna);
+    assert!(
+        (strategy.config.arbiter.chaos_veto_threshold - orig_chaos).abs() < 1e-12,
+        "DNA chứa +Inf phải bị bỏ qua hoàn toàn!"
+    );
+
+    // 2. set_telemetry_enabled(true) idempotent không xóa trắng DefenseLedger; (false) dọn sạch
+    strategy.set_telemetry_enabled(true);
+    strategy.defense_ledger.as_mut().unwrap().chaos_whipsaw_bars = 42;
+    strategy.set_telemetry_enabled(true);
+    assert_eq!(
+        strategy.defense_ledger.as_ref().unwrap().chaos_whipsaw_bars,
+        42,
+        "Gọi lặp set_telemetry_enabled(true) không được xóa trắng DefenseLedger!"
+    );
+    strategy.last_decision_telemetry = Some("stale".to_string());
+    strategy.last_veto_signature = Some(("SIG".to_string(), 123));
+    strategy.set_telemetry_enabled(false);
+    assert!(strategy.defense_ledger.is_none());
+    assert!(strategy.last_decision_telemetry.is_none());
+    assert!(strategy.last_veto_signature.is_none());
+
+    // 3. Risk-Drop Observability: Arbiter duyệt nhưng prepare_entry_order trả None (equity = 0.0)
+    strategy.set_telemetry_enabled(true);
+    let mut arbiter = HeliosArbiter::new();
+    arbiter.add_scanner(Box::new(AlwaysApproveScanner));
+    strategy.arbiter = arbiter;
+
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: Arc::new(vec![1_700_000_000_000_000_000i64; len]),
+        open: Arc::new(vec![2000.0; len]),
+        high: Arc::new(vec![2005.0; len]),
+        low: Arc::new(vec![1995.0; len]),
+        close: Arc::new(vec![2000.0; len]),
+        volume: Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let trades = Vec::new();
+    let mut actions = SmallVec::new();
+
+    let mut sensors = HeliosSensors::default();
+    sensors.closes = Arc::new(vec![2000.0; len]);
+    sensors.natr = Arc::new(vec![1.5; len]);
+    sensors.adx = Arc::new(vec![35.0; len]);
+    sensors.efficiency_ratio = Arc::new(vec![0.55; len]);
+    sensors.pdi = Arc::new(vec![30.0; len]);
+    sensors.mdi = Arc::new(vec![15.0; len]);
+    sensors.bb_upper = Arc::new(vec![2010.0; len]);
+    sensors.bb_middle = Arc::new(vec![2000.0; len]);
+    sensors.bb_lower = Arc::new(vec![1990.0; len]);
+    sensors.bb_atr = Arc::new(vec![10.0; len]);
+    sensors.chaos_ratio = Arc::new(vec![0.4; len]);
+    sensors.chaos_er = Arc::new(vec![0.5; len]);
+    sensors.atr_sl = Arc::new(vec![10.0; len]);
+    strategy.sensors = sensors;
+    strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
+
+    let mut tick_zero_eq = TickContext {
+        i,
+        equity: 0.0, // Kích hoạt prepare_entry_order -> None
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+    strategy.next(&mut tick_zero_eq);
+    assert!(actions.is_empty(), "Khi equity = 0.0 không được phát lệnh Buy/Sell!");
+    let drop_notice = strategy
+        .take_decision_telemetry()
+        .expect("Khi prepare_entry_order trả None trong chế độ telemetry phải phát thông báo RISK ENTRY DROPPED!");
+    assert!(drop_notice.contains("[RISK ENTRY DROPPED]"));
+}

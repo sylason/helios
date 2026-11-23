@@ -123,7 +123,7 @@ impl TacticalScanner for TrendPBScanner {
         // =========================================================================
         // BƯỚC 2: XU HƯỚNG VĨ MÔ & VÙNG ĐÓN CÂN BẰNG ĐỘNG KAMA (CHỐNG ĐU ĐỈNH/ĐÁY)
         // =========================================================================
-        let min_force = pb_cfg.min_directional_force.clamp(0.025, 0.30);
+        let min_force = pb_cfg.effective_min_directional_force();
         if dir_force.abs() < min_force {
             return None;
         }
@@ -140,7 +140,7 @@ impl TacticalScanner for TrendPBScanner {
             return None;
         }
 
-        let max_z = pb_cfg.max_boundary_z.clamp(0.60, 2.60);
+        let max_z = pb_cfg.effective_max_boundary_z();
         if (is_long && z_score > max_z) || (!is_long && z_score < -max_z) {
             return None;
         }
