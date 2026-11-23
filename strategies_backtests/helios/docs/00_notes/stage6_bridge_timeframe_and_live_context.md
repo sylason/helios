@@ -30,10 +30,12 @@
 
 ---
 
-## 3. Nối Thông Ống Truyền Runtime Market Context (`dynamic_mmr` & `live_spread_pct`) Trên Live
-- **Hiện trạng nghiêm trọng cần lưu ý trước khi chạy Live tiền thật:**
+## 3. [CHUYỂN LÊN CHẶNG 5] Nối Thông Ống Truyền Runtime Market Context (`dynamic_mmr` & `live_spread_pct`) Trên Live
+> **Cập nhật lịch trình:** Đã chốt chuyển hạng mục này lên **Chặng 5** (cùng đợt chạy test, review log & debug tính năng/business logic — vì đây là chức năng an toàn vốn thực thi, không chỉ là refactor kiến trúc Chặng 6).
+
+- **Hiện trạng nghiêm trọng cần lưu ý trước khi chạy Live coin mỏng / đòn bẩy cao:**
   - `AssetActor::sync_dynamic_mmr` (`trading_bot/bot_engine/src/controller/asset_actor.rs:L221`) tính `dynamic_mmr` theo bậc đòn bẩy sàn nhưng **chỉ ghi vào `self.helios_config`**, không truyền vào `self.strategy: Box<dyn Strategy + Send>`.
   - `live_spread_pct` (đã được hỗ trợ 100% trong `RiskManager::effective_friction`, Gatekeeper, `Absorption`, `RangeOsc`) chưa được `AssetActor` cập nhật vào `self.strategy`.
   - Hệ quả trên Live: `HeliosStrategyV3::next()` vẫn chạy bằng `maintenance_margin_rate = 0.004` mặc định và `live_spread_pct = 0.0`.
-- **Hướng xử lý ở Chặng 6:**
+- **Hướng xử lý ở Chặng 5:**
   - Bổ sung 1 hook có default impl rỗng vào `ferro_trade::strategy::Strategy` (hoặc truyền struct `RuntimeMarketContext { dynamic_mmr, live_spread_pct, taker_fee_rate, ... }`), để `AssetActor` cập nhật trực tiếp vào `HeliosStrategyV3` — 1 nguồn sự thật duy nhất, loại bỏ bản sao `self.helios_config` lệch pha.

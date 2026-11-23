@@ -176,6 +176,8 @@ impl Strategy for HeliosStrategyV3 {
         // 🛡️ THEO DÕI MA TRẬN PHÒNG THỦ VỐN (Zero-cost trong GA, Some trong Live/Paper)
         // Tái sử dụng trực tiếp decision.gate_eval, triệt tiêu hoàn toàn lệnh gọi Gatekeeper::evaluate lần 2!
         if let Some(ref mut ledger) = self.defense_ledger {
+            ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
+
             // Tầng 1: Chuyển đổi trạng thái Gatekeeper (Vào bão / Ra bão)
             let squeeze = self.matrix.squeeze_intensity.get(tick.i).copied().unwrap_or(0.0);
             let dir_force = self.matrix.directional_force_or(tick.i, &self.sensors);
@@ -190,14 +192,12 @@ impl Strategy for HeliosStrategyV3 {
             }
 
             // Tầng 2: Chốt chặn Boundary Guard của TrendPB — chỉ ghi nhận khi thị trường thật sự đang ở chế độ Trending
-            // và đồng bộ 1:1 ngưỡng đã làm sạch qua `TacticalPullbackParams` (6A DRY)
+            // và đồng bộ 1:1 ngưỡng đã làm sạch qua `TacticalPullbackParams` (6A DRY / T1)
             if decision.gate_eval.passed && decision.gate_eval.regime == MarketRegime::Trending {
                 let pb_cfg = &self.config.tactical_sniper.pullback;
                 let z_score = self.sensors.z_score.get(tick.i).copied().unwrap_or(f64::NAN);
                 if dir_force.is_finite() && z_score.is_finite() {
                     ledger.on_trend_pb_tick(
-                        squeeze,
-                        1.0,
                         dir_force,
                         pb_cfg.effective_min_directional_force(),
                         z_score,
@@ -232,7 +232,7 @@ impl Strategy for HeliosStrategyV3 {
 
             let sl_clamped_note = if plan.was_sl_clamped_to_liq {
                 if let Some(ref mut ledger) = self.defense_ledger {
-                    ledger.on_sl_clamped(true);
+                    ledger.on_sl_clamped();
                 }
                 Some("CLAMPED: LIQ GUARD")
             } else {

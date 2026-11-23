@@ -328,6 +328,11 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
         "Thẻ telemetry phải hiển thị đúng Notional USD (${:.2}) thay vì size * price!\n{}",
         expected_notional, card
     );
+    assert!(
+        card.contains("Entry: 0.00001000") && card.contains("Initial SL: 0.00000980"),
+        "Thẻ telemetry phải hiển thị chính xác giá sub-cent (không bị làm tròn 0.00)!\n{}",
+        card
+    );
 
     // 2. Trường hợp SL sâu vượt safe_liq -> bị kẹp về safe_liq và bật cờ was_sl_clamped_to_liq
     let mut decision_deep = decision_ok.clone();

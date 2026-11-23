@@ -26,6 +26,27 @@ pub enum ScannerId {
 }
 
 impl ScannerId {
+    /// Danh sách đầy đủ toàn bộ Tactical Scanners hiện hữu (dùng làm Single Source of Truth cho Telemetry/Eligibility).
+    /// Thứ tự bảo toàn định dạng hiển thị quen thuộc (`[TrendPB, MomIGN]` & `[RangeOsc, ClimaxRev, AbsScout, MomIGN]`).
+    pub const ALL: [ScannerId; 5] = [
+        ScannerId::RangeOscillator,
+        ScannerId::ClimaxReversal,
+        ScannerId::AbsorptionScout,
+        ScannerId::TrendPullback,
+        ScannerId::MomentumIgnition,
+    ];
+
+    /// Nhãn ngắn gọn phục vụ hiển thị Telemetry (`match self` exhaustive: compiler tự nhắc khi thêm Scanner mới)
+    pub fn short_label(self) -> &'static str {
+        match self {
+            ScannerId::TrendPullback => "TrendPB",
+            ScannerId::MomentumIgnition => "MomIGN",
+            ScannerId::RangeOscillator => "RangeOsc",
+            ScannerId::ClimaxReversal => "ClimaxRev",
+            ScannerId::AbsorptionScout => "AbsScout",
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             ScannerId::TrendPullback => "TREND_PB",
