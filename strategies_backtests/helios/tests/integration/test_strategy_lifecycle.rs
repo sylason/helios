@@ -123,9 +123,9 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong ArbiterConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong ArbiterConfig!");
-    // 🛡️ Tiểu chặng 4B-3: Xác minh dải Universal chia hết step cho chaos_veto_threshold & min_natr_friction_mult
+    // 🛡️ Tiểu chặng 4B-3 + 5B-Final: Xác minh dải Universal chia hết step cho chaos_veto_threshold [0.30..0.95] & min_natr_friction_mult
     let expected_4b3_genes: [(&str, f64, f64, f64); 2] = [
-        ("arbiter.chaos_veto_threshold", 0.40, 0.95, 0.05),
+        ("arbiter.chaos_veto_threshold", 0.30, 0.95, 0.05),
         ("arbiter.min_natr_friction_mult", 1.00, 10.00, 0.25),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_4b3_genes {

@@ -24,13 +24,14 @@
 
 ---
 
-## 🔹 Tiểu Chặng 5B: Tầng Vĩ Mô (`MacroRegime`, `Chaos_Idx` & `Gatekeeper`)
-- [ ] **5B-1:** Khảo sát phân phối thực nghiệm của `Chaos_Idx` trên nhiều tài sản/khung giờ (BTC, ETH, Alt/Memecoin); hiệu chuẩn lại công thức phi thứ nguyên để `Chaos_Idx` phân bố lành mạnh trên `[0..1]` (hết bệnh 55% `= 0.000` & max `0.334`) và rà soát dải `min–max` DNA `chaos_veto_threshold`.
-- [ ] **5B-2:** Giải phẫu từng nến ca thực nghiệm `2026-11-20 15:00–20:37` (rơi `-8.5%` vẫn kẹt `RANGE_BOUND` 5.5 tiếng); đối chất & thiết kế nâng cấp chuyển pha `MacroRegime` nhanh hơn trên sóng `Impulsive Trend` mà không sinh whipsaw.
-- [ ] **5B-3:** Kiểm toán hành vi `FlashCrashFreeze` (ca `11-20 16:02` và `11-21 03:11`) và pha chuyển giao `Freeze -> Post-Shock`.
-- [ ] **Test Cases 5B:**
-  - [ ] Test phân phối `Chaos_Idx` trên dữ liệu tổng hợp (êm ả / xu hướng sạch / giật 2 chiều hỗn loạn) đảm bảo `ChaosWhipsaw` kích hoạt đúng lúc bão giật và không chặn oan xu hướng sạch.
-  - [ ] Test chuyển pha `MacroRegime` trên kịch bản sóng rơi/tăng mạnh đa nến (`-4%` trong 30–45m) chuyển sang `Trending` kịp thời (khóa `Reversal`, mở `TrendPB`).
+## 🔹 Tiểu Chặng 5B: Tầng Vĩ Mô (`MacroRegime`, `Chaos_Idx` & `Gatekeeper`) (✅ Hoàn tất — `2026-11-24`)
+- [x] **5B-1:** Tách cảm biến bão `Chaos` sang cặp đồng khung `ind.natr.timeframe` & đồng chu kỳ **5 nến** (`chaos_ratio(tf, 5)` + `efficiency_ratio(tf, 5)`) tại `src/sensors/mod.rs` — khử lỗi làm mượt kép khi `NAtrParams.period = 30..60`, miễn nhiễm trôi mệnh giá `+500% / -80%`, khử lệch pha cửa sổ trên sóng lớn (`15:30 = 0.239`, `06:30 = 0.230 < 0.30`), và mở dải DNA `chaos_veto_threshold` thành `[0.30..0.95, step = 0.05]` (`src/config/arbiter.rs`).
+- [x] **5B-2:** Giải phẫu 7.194 nến ca thực nghiệm `2026-11-20 15:00–20:37` (xác định gốc rễ là điểm mù đóng băng 239 phút của khung `4h`); cắt `"4h"` khỏi `AdxParams.timeframe` và `NAtrParams.timeframe` (`subset = "15m, 1h"`, `src/config/indicators.rs`), giữ nguyên công thức `4B-1` tinh khiết (0 số ma thuật) và giảm warmup từ `18.3 ngày` xuống `2.1 ngày`.
+- [x] **5B-3:** Kiểm toán hành vi `FlashCrashFreeze` (`src/gatekeeper/shock.rs`) — giữ nguyên 100% chống over-engineering vì 17 cú đóng băng trước đó phát sinh do `ChaosWhipsaw` liệt (`0 nến`) và `MacroRegime` mù `4h`; sẽ kiểm chứng lại trên vòng Walk-Forward `5E`.
+- [x] **Test Cases 5B:**
+  - [x] Integration test `test_chaos_5b_same_window_5_bar_invariance_and_separation` (`tests/matrix.rs`, chạy trực tiếp `BacktestBuilder` với `NAtrParams.period = 50`): xác nhận đủ 3 chế độ — nền êm ả `< 0.15`, sóng nổ 1 chiều `< 0.30`, và bão whipsaw 2 chiều `> 0.65`.
+  - [x] Integration test `test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending` (`tests/matrix.rs`, chạy `RegimeGatekeeper::evaluate` qua `BacktestBuilder`): xác nhận nền đi ngang ở `RangeBound`, sau 3 nến `15m` (45 phút) rơi `-4.5%` chuyển sang `Trending` kịp thời (khóa `ClimaxReversal`, mở `TrendPullback`).
+  - [x] Cập nhật test ràng buộc DNA: `test_micro_sensors_timeframe_subset` (`src/config/mod.rs` xác nhận `NAtrParams`/`AdxParams` không chứa `"4h"`) và `test_strategy_lifecycle.rs` (`arbiter.chaos_veto_threshold` khớp `(0.30, 0.95, 0.05)`). Toàn bộ `helios` (`214/214 PASS`, 0 lib warnings) và `bot_engine` (`83/83 PASS`, 0 warnings).
 
 ---
 

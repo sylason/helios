@@ -327,3 +327,295 @@ fn test_directional_force_linear_bounds_and_fallback() {
     assert!((empty_matrix.directional_force_or(1, &sensors) - 0.22).abs() < 1e-6);
     assert!(empty_matrix.directional_force_or(4, &sensors).is_nan());
 }
+
+#[test]
+fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
+    use ferro_trade::backtest::BacktestBuilder;
+    use ferro_trade::data::Timeframe;
+    use ferro_trade::strategy::Strategy;
+    use helios::strategy::HeliosStrategyV3;
+    use polars::prelude::*;
+
+    // Tạo 75 nến 15m (= 1125 nến 1m) để vượt qua warmup 55 nến của chaos_ratio(5) + SMA(50).
+    // Đặt NAtrParams.period = 50 (cực trị chậm) để chứng minh Chaos đồng chu kỳ 5:50 hoàn toàn
+    // trực giao với NAtrParams.period và phân tách rõ Sóng nổ 1 chiều vs Bão Whipsaw 2 chiều!
+    let build_df = |whipsaw_tail: bool| -> DataFrame {
+        let mut ts = Vec::new();
+        let mut opens = Vec::new();
+        let mut highs = Vec::new();
+        let mut lows = Vec::new();
+        let mut closes = Vec::new();
+        let mut vols = Vec::new();
+
+        let base_ts: i64 = 1_700_000_000_000;
+        let mut price: f64 = 1000.0;
+
+        for bar_15m in 0..75usize {
+            let (open_15, high_15, low_15, close_15) = if bar_15m < 68 {
+                // Nền đi ngang biên độ nhỏ (±1.0 USD)
+                let delta = if bar_15m % 2 == 0 { 1.0 } else { -1.0 };
+                let c = price + delta;
+                (price, price.max(c) + 0.5, price.min(c) - 0.5, c)
+            } else if whipsaw_tail {
+                // Bão Whipsaw 2 chiều cực mạnh (biên độ 4x nền, đảo liên tục lên/xuống triệt tiêu nhau)
+                let delta = if bar_15m % 2 == 0 { 8.0 } else { -8.0 };
+                let c = price + delta;
+                (price, price.max(c) + 4.0, price.min(c) - 4.0, c)
+            } else {
+                // Sóng nổ 1 chiều sạch (Impulsive Breakout biên độ 4x nền, chạy thẳng cùng 1 hướng)
+                let c = price + 8.0;
+                (price, c + 1.0, price - 0.5, c)
+            };
+
+            // Trải đều ra 15 nến 1m sao cho OHLC sau khi resample 15m khớp chính xác
+            for m in 0..15usize {
+                let idx = bar_15m * 15 + m;
+                ts.push(base_ts + (idx as i64) * 60_000);
+                let frac0 = m as f64 / 15.0;
+                let frac1 = (m + 1) as f64 / 15.0;
+                let o = open_15 + (close_15 - open_15) * frac0;
+                let c = open_15 + (close_15 - open_15) * frac1;
+                let h = if m == 7 { high_15 } else { o.max(c) };
+                let l = if m == 8 { low_15 } else { o.min(c) };
+                opens.push(o);
+                highs.push(h);
+                lows.push(l);
+                closes.push(c);
+                vols.push(100.0);
+            }
+            price = close_15;
+        }
+
+        let dt = Series::new("Datetime".into(), &ts)
+            .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
+            .unwrap();
+        DataFrame::new(vec![
+            Column::from(dt),
+            Column::from(Series::new("Open".into(), &opens)),
+            Column::from(Series::new("High".into(), &highs)),
+            Column::from(Series::new("Low".into(), &lows)),
+            Column::from(Series::new("Close".into(), &closes)),
+            Column::from(Series::new("Volume".into(), &vols)),
+        ])
+        .unwrap()
+    };
+
+    let run_chaos_calm_and_last = |whipsaw_tail: bool| -> (f64, f64) {
+        let df = build_df(whipsaw_tail);
+        let bt = BacktestBuilder::new()
+            .data(df)
+            .timeframes(&["15m", "1h", "5m"])
+            .cash(1000.0)
+            .commission(0.0004)
+            .margin(0.05)
+            .trade_on_close(true)
+            .exclusive_orders(true)
+            .hedging(false)
+            .build()
+            .unwrap();
+
+        let mut strat = HeliosStrategyV3::default();
+        strat.config.indicators.natr.timeframe = Timeframe::T15m;
+        strat.config.indicators.natr.period = 50; // Cực trị chậm để chứng minh trực giao 100%
+        strat.config.indicators.adx.timeframe = Timeframe::T15m;
+        strat.config.indicators.kama.timeframe = Timeframe::T15m;
+        strat.config.indicators.bbands.timeframe = Timeframe::T15m;
+
+        let _ = bt.run(&mut strat).unwrap();
+        // bar_15m = 66 (cuối vùng nền đi ngang, đã qua warmup 55 nến) -> index 1m = 67 * 15 - 1 = 1004
+        let chaos_calm = strat.matrix.chaos_index[67 * 15 - 1];
+        let chaos_last = *strat.matrix.chaos_index.last().unwrap();
+        (chaos_calm, chaos_last)
+    };
+
+    let (chaos_calm, chaos_breakout) = run_chaos_calm_and_last(false);
+    let (_, chaos_whipsaw) = run_chaos_calm_and_last(true);
+
+    assert!(
+        chaos_calm.is_finite() && chaos_calm < 0.15,
+        "Vùng nền êm ả đi ngang phải giữ Chaos < 0.15, thực tế: {:.4}",
+        chaos_calm
+    );
+    assert!(
+        chaos_breakout.is_finite() && chaos_breakout < 0.30,
+        "Sóng nổ 1 chiều sạch sau đi ngang phải giữ Chaos < 0.30 (không chặn nhầm Breakout), thực tế: {:.4}",
+        chaos_breakout
+    );
+    assert!(
+        chaos_whipsaw.is_finite() && chaos_whipsaw > 0.65,
+        "Bão Whipsaw 2 chiều thật phải vọt Chaos > 0.65 ngay cả khi NAtrParams.period = 50, thực tế: {:.4}",
+        chaos_whipsaw
+    );
+}
+
+#[test]
+fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
+    use ferro_trade::backtest::BacktestBuilder;
+    use ferro_trade::data::Timeframe;
+    use helios::strategy::HeliosStrategyV3;
+    use helios::types::MarketRegime;
+    use polars::prelude::*;
+
+    // 157 nến 15m đi ngang dao động hẹp (vượt qua warmup 55 nến & trần warmup 40% của BacktestEngine)
+    // -> 3 nến 15m cuối (45 phút) rơi thẳng -4.5% (-1.5%/nến).
+    // Chứng minh trên khung 15m (sau khi 5B-2 cắt điểm mù 4h), công thức 4B-1 tinh khiết chuyển sang
+    // MarketRegime::Trending kịp thời trong 45 phút mà không bị kẹt RangeBound!
+    let mut ts = Vec::new();
+    let mut opens = Vec::new();
+    let mut highs = Vec::new();
+    let mut lows = Vec::new();
+    let mut closes = Vec::new();
+    let mut vols = Vec::new();
+
+    let base_ts: i64 = 1_700_000_000_000;
+    let mut price: f64 = 1000.0;
+
+    for bar_15m in 0..160usize {
+        let (open_15, high_15, low_15, close_15, micro_wick) = if bar_15m < 157 {
+            // Nền đi ngang có dao động nội bộ thực tế (biên 5m ~ 3.5 USD) để ở trạng thái RangeBound
+            // mà không tạo nền 1m phẳng nhân tạo kích hoạt nhầm FlashCrashBreaker (3.5x ATR 5m)
+            let delta = if bar_15m % 2 == 0 { 3.5 } else { -3.5 };
+            let c = price + delta;
+            (price, price.max(c) + 3.0, price.min(c) - 3.0, c, 2.5)
+        } else {
+            // Sóng rơi Impulsive Trend mượt -1.5% mỗi nến 15m (tổng ~-4.5% trong 45 phút, ~1.4x ATR 5m)
+            let c = price * 0.985;
+            (price, price + 0.5, c - 0.5, c, 0.5)
+        };
+
+        for m in 0..15usize {
+            let idx = bar_15m * 15 + m;
+            ts.push(base_ts + (idx as i64) * 60_000);
+            let frac0 = m as f64 / 15.0;
+            let frac1 = (m + 1) as f64 / 15.0;
+            let o = open_15 + (close_15 - open_15) * frac0;
+            let c = open_15 + (close_15 - open_15) * frac1;
+            let h = if m == 7 {
+                high_15
+            } else if m % 5 == 2 {
+                o.max(c) + micro_wick
+            } else {
+                o.max(c)
+            };
+            let l = if m == 8 {
+                low_15
+            } else if m % 5 == 3 {
+                o.min(c) - micro_wick
+            } else {
+                o.min(c)
+            };
+            opens.push(o);
+            highs.push(h);
+            lows.push(l);
+            closes.push(c);
+            vols.push(100.0);
+        }
+        price = close_15;
+    }
+
+    let dt = Series::new("Datetime".into(), &ts)
+        .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
+        .unwrap();
+    let df = DataFrame::new(vec![
+        Column::from(dt),
+        Column::from(Series::new("Open".into(), &opens)),
+        Column::from(Series::new("High".into(), &highs)),
+        Column::from(Series::new("Low".into(), &lows)),
+        Column::from(Series::new("Close".into(), &closes)),
+        Column::from(Series::new("Volume".into(), &vols)),
+    ])
+    .unwrap();
+
+    let bt = BacktestBuilder::new()
+        .data(df)
+        .timeframes(&["15m", "1h", "5m"])
+        .cash(1000.0)
+        .commission(0.0004)
+        .margin(0.05)
+        .trade_on_close(true)
+        .exclusive_orders(true)
+        .hedging(false)
+        .build()
+        .unwrap();
+
+    let mut strat = HeliosStrategyV3::default();
+    strat.config.indicators.adx.timeframe = Timeframe::T15m;
+    strat.config.indicators.adx.period = 14;
+    strat.config.indicators.natr.timeframe = Timeframe::T15m;
+    strat.config.indicators.kama.timeframe = Timeframe::T15m;
+    strat.config.indicators.bbands.timeframe = Timeframe::T15m;
+
+    struct RegimeProbe {
+        inner: HeliosStrategyV3,
+        calm_idx: usize,
+        end_idx: usize,
+        regime_at_calm: Option<MarketRegime>,
+        regime_at_end: Option<MarketRegime>,
+    }
+
+    impl ferro_trade::strategy::Strategy for RegimeProbe {
+        fn new(_params: &std::collections::HashMap<String, ferro_trade::optimizer::ParamValue>) -> Self {
+            unreachable!("RegimeProbe chỉ chạy qua bt.run(&mut probe)")
+        }
+        fn init(&mut self, ctx: &mut ferro_trade::strategy::InitContext) {
+            self.inner.init(ctx);
+        }
+        fn next(&mut self, tick: &mut ferro_trade::strategy::TickContext) {
+            if tick.i == self.calm_idx || tick.i == self.end_idx {
+                let eval = helios::gatekeeper::RegimeGatekeeper::evaluate(
+                    tick,
+                    &self.inner.sensors,
+                    &self.inner.matrix,
+                    &self.inner.config,
+                );
+                if tick.i == self.calm_idx {
+                    self.regime_at_calm = Some(eval.regime);
+                } else {
+                    self.regime_at_end = Some(eval.regime);
+                }
+            }
+            self.inner.next(tick);
+        }
+    }
+
+    let mut probe = RegimeProbe {
+        inner: strat,
+        calm_idx: 157 * 15 - 1,
+        end_idx: 160 * 15 - 1,
+        regime_at_calm: None,
+        regime_at_end: None,
+    };
+    let _ = bt.run(&mut probe).unwrap();
+
+    // 1. Cuối vùng đi ngang phải ở RangeBound
+    assert_eq!(
+        probe.regime_at_calm,
+        Some(MarketRegime::RangeBound),
+        "Cuối vùng nền đi ngang 157 nến 15m phải phân loại là MarketRegime::RangeBound!"
+    );
+
+    // 2. Sau đúng 3 nến 15m (45 phút) rơi -4.5%, phải chuyển sang MarketRegime::Trending kịp thời
+    assert_eq!(
+        probe.regime_at_end,
+        Some(MarketRegime::Trending),
+        "Cuối sóng rơi -4.5% trong 45 phút trên khung 15m phải chuyển sang MarketRegime::Trending!"
+    );
+
+    // 3. Xác nhận phân luồng thẩm quyền ở Trending: khóa ClimaxReversal, mở TrendPullback
+    assert!(
+        !helios::arbiter::eligibility::is_scanner_eligible_for_regime(
+            helios::types::ScannerId::ClimaxReversal,
+            MarketRegime::Trending
+        )
+        .0,
+        "Trending phải khóa ClimaxReversal chống bắt dao rơi!"
+    );
+    assert!(
+        helios::arbiter::eligibility::is_scanner_eligible_for_regime(
+            helios::types::ScannerId::TrendPullback,
+            MarketRegime::Trending
+        )
+        .0,
+        "Trending phải mở thẩm quyền cho TrendPullback!"
+    );
+}

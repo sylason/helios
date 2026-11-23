@@ -72,17 +72,17 @@ pub struct HeliosSensors {
     /// để vòng lặp `next()` trên Forex thoát sớm `O(1)` mà không phải tra `HashMap` mỗi nến.
     pub orderflow_initialized: bool,
 
-    // --- Macro Environment & Chaos (đồng trục NAtrParams: 15m..4h) ---
+    // --- Macro Environment & Chaos (đồng khung NAtrParams: 15m..1h; Chaos dùng chu kỳ đồng trục 5:50 — Tiểu chặng 5B-Final) ---
     pub natr: Arc<Vec<f64>>,
     pub chaos_ratio: Arc<Vec<f64>>,
-    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `natr`/`chaos_ratio` cho `chaos_index` (Chặng 4A PA B)
+    /// Kaufman Efficiency Ratio đồng khung & đồng chu kỳ 5 nến với `chaos_ratio` cho `chaos_index` (Tiểu chặng 5B-Final)
     pub chaos_er: Arc<Vec<f64>>,
 
     // --- Micro Z-Scores ---
     pub z_score: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
 
-    // --- Macro Trend & Regime (đồng trục AdxParams: 15m..4h) & KAMA Midline ---
+    // --- Macro Trend & Regime (đồng trục AdxParams: 15m..1h) & KAMA Midline ---
     /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `adx` phục vụ duy nhất `MacroRegime::Trending` (Chặng 4A PA 5E)
     pub efficiency_ratio: Arc<Vec<f64>>,
     pub adx: Arc<Vec<f64>>,

@@ -60,8 +60,8 @@ pub struct AdxParams {
     #[dna(min = 8.0, max = 36.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    /// 🧭 NEO KHUNG VĨ MÔ (Macro Anchor): Đồng bộ chuẩn >= 15m với KAMA & NATR (chỉ chọn 15m, 1h, 4h)
-    #[dna(subset = "15m, 1h, 4h")]
+    /// 🧭 NEO KHUNG VĨ MÔ (Tiểu chặng 5B-Final): Giữ chuẩn >= 15m và cắt điểm mù 239 phút của 4h (chỉ chọn 15m, 1h)
+    #[dna(subset = "15m, 1h")]
     pub timeframe: Timeframe,
 }
 
@@ -139,11 +139,12 @@ impl Default for AtrParams {
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct NAtrParams {
-    /// Chu kỳ NATR & Chaos đồng trục (8..60, step 2: đồng nhất trần 60 với BBands/ATR, không siết khung 15m)
+    /// Chu kỳ NATR sàn kinh tế vĩ mô MacroFlatline (8..60, step 2; hoàn toàn trực giao với Chaos 5:50 từ Tiểu chặng 5B-Final)
     #[dna(min = 8.0, max = 60.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(subset = "15m, 1h, 4h")]
+    /// 🧭 NEO KHUNG VĨ MÔ (Tiểu chặng 5B-Final): Giữ chuẩn >= 15m và cắt điểm mù 239 phút của 4h (chỉ chọn 15m, 1h)
+    #[dna(subset = "15m, 1h")]
     pub timeframe: Timeframe,
 }
 

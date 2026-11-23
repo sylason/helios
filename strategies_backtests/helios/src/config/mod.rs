@@ -132,21 +132,21 @@ mod tests {
             let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
             assert!(str_values.contains(&"15m"));
             assert!(str_values.contains(&"1h"));
-            assert!(str_values.contains(&"4h"));
+            assert!(!str_values.contains(&"4h"), "NAtrParams không được chứa 4h (Tiểu chặng 5B-Final cắt điểm mù 239m)");
             assert!(!str_values.contains(&"1m"), "NAtrParams không được chứa 1m");
             assert!(!str_values.contains(&"5m"), "NAtrParams không được chứa 5m");
         } else {
             panic!("timeframe phải là ParamDefinition::Options");
         }
 
-        // 🧭 Chặng 4A (PA 5E): Neo Vĩ mô đồng nhất cho AdxParams (15m, 1h, 4h — không chứa 1m/5m)
+        // 🧭 Tiểu chặng 5B-Final: Neo Vĩ mô đồng nhất cho AdxParams (15m, 1h — không chứa 1m/5m và cắt điểm mù 4h)
         let adx_defs = AdxParams::parameter_defs();
         let adx_tf_def = &adx_defs[1].1;
         if let ferro_trade::optimizer::ParamDefinition::Options { values } = adx_tf_def {
             let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
             assert!(str_values.contains(&"15m"));
             assert!(str_values.contains(&"1h"));
-            assert!(str_values.contains(&"4h"));
+            assert!(!str_values.contains(&"4h"), "AdxParams không được chứa 4h (Tiểu chặng 5B-Final cắt điểm mù 239m)");
             assert!(!str_values.contains(&"1m"), "AdxParams không được chứa 1m");
             assert!(!str_values.contains(&"5m"), "AdxParams không được chứa 5m");
         } else {

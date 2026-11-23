@@ -74,10 +74,14 @@ impl SensorManager {
             s.orderflow_imbalance = Arc::new(imb);
         }
 
-        // Trục Vĩ mô 1 (NAtrParams): Sàn kinh tế & Chỉ số bão Chaos đồng khung/chu kỳ (Chặng 4A PA B)
+        // Trục Vĩ mô 1 (NAtrParams):
+        // - Sàn kinh tế `natr` dùng chu kỳ DNA `ind.natr.period` (trực giao 100%).
+        // - Chỉ số bão `Chaos` (Tiểu chặng 5B-Final): đồng khung `ind.natr.timeframe` & đồng chu kỳ 5 nến
+        //   (`NATR(5)/SMA50(NATR(5))` + `ER(5)`, tỷ lệ tách phổ 1:10): khử double-smoothing khi period=30..60,
+        //   miễn nhiễm price-drift +500%/-80%, và khử lệch pha cửa sổ trên sóng bứt phá 1 chiều.
         s.natr = ctx.natr(ind.natr.timeframe, "NATR", ind.natr.period);
-        s.chaos_ratio = ctx.chaos_ratio(ind.natr.timeframe, "ChaosRatio", ind.natr.period);
-        s.chaos_er = ctx.efficiency_ratio(ind.natr.timeframe, "ChaosER", ind.natr.period);
+        s.chaos_ratio = ctx.chaos_ratio(ind.natr.timeframe, "ChaosRatio", 5);
+        s.chaos_er = ctx.efficiency_ratio(ind.natr.timeframe, "ChaosER", 5);
 
         // Trục Vĩ mô 2 (AdxParams): MacroRegime (ADX + ER đồng trục) & Directional Force (Chặng 4A PA 5E)
         s.efficiency_ratio = ctx.efficiency_ratio(ind.adx.timeframe, "ER", ind.adx.period);

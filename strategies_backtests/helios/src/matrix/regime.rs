@@ -68,10 +68,11 @@ pub fn compute_directional_force(sensors: &HeliosSensors) -> Vec<f64> {
         .collect()
 }
 
-/// 🚀 3. CHỈ SỐ BÃO HỖN LOẠN WHIPSAW O(1) LIÊN TỤC KHÔNG SỐ MA THUẬT (CHẶNG 4A — PA B & HONEST NaN)
-/// - Dùng `sensors.chaos_er` đồng khung & chu kỳ với `sensors.chaos_ratio` (từ `NAtrParams`), triệt tiêu ô nhiễm khung thời gian.
+/// 🚀 3. CHỈ SỐ BÃO HỖN LOẠN WHIPSAW O(1) LIÊN TỤC KHÔNG SỐ MA THUẬT (CHẶNG 4A PA B + TIỂU CHẶNG 5B-FINAL)
+/// - Dùng `sensors.chaos_er` đồng khung & đồng chu kỳ 5 nến với `sensors.chaos_ratio` (`NATR(5)/SMA50(NATR(5))`
+///   trên `NAtrParams.timeframe`), tách biệt hoàn toàn khỏi `NAtrParams.period` (khử double-smoothing & lệch pha sóng nổ).
 /// - Đảo thứ tự `tanh` ra ngoài phép nhân: `energy = (raw_chaos - 1.0).max(0.0) * (1.0 - er.clamp(0, 1))`,
-///   `chaos_index = energy.tanh().clamp(0.0, 1.0)`. Phá bỏ trần cứng `<= 1 - ER` để phủ trọn dải DNA `chaos_veto_threshold [0.50..0.85]`.
+///   `chaos_index = energy.tanh().clamp(0.0, 1.0)`. Phủ trọn dải DNA `chaos_veto_threshold [0.30..0.95]`.
 /// - Honest NaN Policy: trả `f64::NAN` khi `raw_chaos` hoặc `raw_er` không hữu hạn hoặc `raw_chaos < 0.0`.
 pub fn compute_chaos_index(sensors: &HeliosSensors) -> Vec<f64> {
     let len = sensors.closes.len();

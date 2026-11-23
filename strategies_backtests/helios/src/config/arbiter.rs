@@ -10,9 +10,10 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// - Không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct ArbiterConfig {
-    /// 🌪️ NGƯỠNG CẮT CẦU DAO BÃO HỖN LOẠN (Tiểu chặng 4B-3: 0.40 -> 0.95, Step 0.05 -> 12 nấc)
-    /// Phủ trọn từ Forex/SPY nhạy whipsaw (0.40) tới BTC/ETH (0.65) tới Altcoin/Memecoin siêu nóng (0.95).
-    #[dna(min = 0.40, max = 0.95, step = 0.05)]
+    /// 🌪️ NGƯỠNG CẮT CẦU DAO BÃO HỖN LOẠN (Tiểu chặng 5B-Final: 0.30 -> 0.95, Step 0.05 -> 14 nấc)
+    /// Khớp 1:1 phân phối thực nghiệm `NATR(5)/SMA50(NATR(5))` + `ER(5)` (`P75=0.078`, `P90=0.236`, `Max=0.848`).
+    /// Tại đáy 0.30: `t_exit = 0.20 > 2.5x P75` (0 kẹt hysteresis) và không bóp nghẹt Trailing Stop trên sóng lớn.
+    #[dna(min = 0.30, max = 0.95, step = 0.05)]
     #[serde(default = "default_chaos_veto_threshold")]
     pub chaos_veto_threshold: f64,
 
