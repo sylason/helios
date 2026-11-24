@@ -289,10 +289,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    // Chặng 2D + 3A: Xác minh bảng dải & step 12-20 bước của 7 gen TacticalReversalParams
-    let expected_rev_genes: [(&str, f64, f64, f64); 7] = [
-        ("tactical_sniper.reversal.z_score_threshold", 1.50, 4.50, 0.25),
+    // Chặng 2D + 3A + 5C-1 (5C1-Clean): Xác minh bảng dải & step 12-20 bước của 8 gen TacticalReversalParams
+    let expected_rev_genes: [(&str, f64, f64, f64); 8] = [
+        ("tactical_sniper.reversal.z_score_threshold", 1.80, 4.50, 0.15),
         ("tactical_sniper.reversal.min_reversal_displacement", 0.50, 5.00, 0.25),
+        ("tactical_sniper.reversal.min_climax_range_atr", 1.00, 3.40, 0.15),
         ("tactical_sniper.reversal.climax_vol_threshold", 1.25, 4.25, 0.25),
         ("tactical_sniper.reversal.wick_sl_buffer_atr", 0.10, 2.50, 0.20),
         ("tactical_sniper.reversal.min_reversal_clv", 0.10, 0.90, 0.05),

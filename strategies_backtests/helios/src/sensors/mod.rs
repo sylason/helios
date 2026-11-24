@@ -112,7 +112,13 @@ impl SensorManager {
         s.bb_mom_lower = bb_mom_l;
 
         s.vol_sma = ctx.volume_sma(ind.vol_ma.timeframe, "VolSMA", ind.vol_ma.period);
-        s.z_score = ctx.z_score(ind.price_z_score.timeframe, "PriceZScore", ind.price_z_score.lookback);
+        // Tiểu chặng 5C-1: PriceZScore chạy realtime trên khung cơ sở `Timeframe::T1m` (raw_data),
+        // triệt tiêu hoàn toàn độ trễ đóng băng 4 phút của MTF 5m cho cả ClimaxReversal & TrendPB Boundary Guard.
+        s.z_score = ctx.z_score(
+            ferro_trade::data::Timeframe::T1m,
+            "PriceZScore",
+            ind.price_z_score.lookback,
+        );
         s.vol_z_score = ctx.z_score_volume(ind.vol_z_score.timeframe, "VolZScore", ind.vol_z_score.lookback);
         s.atr_sl = ctx.atr(ind.atr.timeframe, "ATR_SL", ind.atr.period);
 

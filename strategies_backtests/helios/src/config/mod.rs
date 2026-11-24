@@ -70,15 +70,15 @@ mod tests {
 
     #[test]
     fn test_price_and_vol_zscore_params_dna_independence() {
-        assert_eq!(PriceZScoreParams::DNA_WIDTH, 2);
+        // Tiểu chặng 5C-1: PriceZScoreParams chạy realtime trên base_tf (DNA_WIDTH = 1: chỉ lookback 15..300 step 15)
+        assert_eq!(PriceZScoreParams::DNA_WIDTH, 1);
         assert_eq!(VolZScoreParams::DNA_WIDTH, 2);
         assert_eq!(AtrParams::DNA_WIDTH, 2);
 
         // Kiểm tra parameter definitions
         let p_defs = PriceZScoreParams::parameter_defs();
-        assert_eq!(p_defs.len(), 2);
+        assert_eq!(p_defs.len(), 1);
         assert_eq!(p_defs[0].0, "lookback");
-        assert_eq!(p_defs[1].0, "timeframe");
 
         let v_defs = VolZScoreParams::parameter_defs();
         assert_eq!(v_defs.len(), 2);
@@ -93,24 +93,23 @@ mod tests {
         let has_vol_tf = ind_defs.iter().any(|(k, _)| k == "vol_z_score.timeframe");
 
         assert!(has_price_lookback, "Phải có indicators.price_z_score.lookback");
-        assert!(has_price_tf, "Phải có indicators.price_z_score.timeframe");
+        assert!(!has_price_tf, "Tiểu chặng 5C-1: PriceZScore chạy realtime trên base_tf, không còn gen timeframe!");
         assert!(has_vol_lookback, "Phải có indicators.vol_z_score.lookback");
         assert!(has_vol_tf, "Phải có indicators.vol_z_score.timeframe");
     }
 
     #[test]
     fn test_micro_sensors_timeframe_subset() {
+        // Tiểu chặng 5C-1: PriceZScoreParams không còn gen timeframe (luôn chạy realtime trên base_tf),
+        // kiểm tra dải lookback (15..300, step 15 -> 19 bước chẵn)
         let p_defs = PriceZScoreParams::parameter_defs();
-        let p_tf_def = &p_defs[1].1;
-        if let ferro_trade::optimizer::ParamDefinition::Options { values } = p_tf_def {
-            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert!(str_values.contains(&"1m"));
-            assert!(str_values.contains(&"3m"));
-            assert!(str_values.contains(&"5m"));
-            assert!(!str_values.contains(&"1h"), "Price Z-score không được chứa 1h");
-            assert!(!str_values.contains(&"4h"), "Price Z-score không được chứa 4h");
-        } else {
-            panic!("timeframe phải là ParamDefinition::Options");
+        match &p_defs[0].1 {
+            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - 15.0).abs() < 1e-12);
+                assert!((*max - 300.0).abs() < 1e-12);
+                assert!((step.unwrap() - 15.0).abs() < 1e-12);
+            }
+            _ => panic!("PriceZScoreParams.lookback phải là ParamDefinition::Range"),
         }
 
         let atr_defs = AtrParams::parameter_defs();

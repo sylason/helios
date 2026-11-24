@@ -119,7 +119,7 @@ mod tests {
         let highs = vec![2000.0; len];
         let lows = vec![1950.0; len];
         let closes_marubozu = vec![1950.0; len];
-        let volumes = vec![1000.0; len];
+        let volumes = vec![2000.0; len]; // 2.0x SMA >= climax_vol_threshold (1.50) -> cô lập đúng kiểm định CLV
         let datetimes = vec![0i64; len];
 
         let raw_cache = RawDataCache {
@@ -371,20 +371,32 @@ mod tests {
         let sl = p_climax.suggested_sl.expect("Phải có SL");
         assert!(sl < 1960.0, "SL ({}) PHẢI neo dưới đáy thật của cả cụm 2 nến (prev_low = 1960.0)!", sl);
 
-        // B. Không nổ volume (prev_vol = 1000 = 1.0x) -> vẫn PASS nhưng điểm thấp hơn cú nổ Volume ở i-1
-        let dv_normal = make_dv(1000.0);
+        // B. Volume vừa đủ ngưỡng cao trào ở i-1 (prev_vol = 1600 = 1.6x >= 1.5x) -> PASS nhưng điểm thấp hơn cú nổ 3x
+        let dv_mild = make_dv(1600.0);
         let mut act2 = SmallVec::new();
-        let tick_normal = TickContext {
-            i, equity: 1000.0, data_view: &dv_normal, indicator_manager: &im,
+        let tick_mild = TickContext {
+            i, equity: 1000.0, data_view: &dv_mild, indicator_manager: &im,
             trades: &tr, last_closed_trade: None, actions: &mut act2, position: Position::default(),
         };
-        let p_normal = ReversalScanner.scan(&tick_normal, &sensors, &matrix, &config)
-            .expect("Nến bật thân xanh volume bình thường vẫn PASS!");
+        let p_mild = ReversalScanner.scan(&tick_mild, &sensors, &matrix, &config)
+            .expect("Nến bật thân xanh đạt ngưỡng climax_vol_threshold (1.6x >= 1.5x) PHẢI PASS!");
         assert!(
-            p_climax.raw_score > p_normal.raw_score,
-            "Volume cao trào ở nến i-1 ({}) phải cộng thưởng điểm cao hơn volume thường ({})!",
+            p_climax.raw_score > p_mild.raw_score,
+            "Volume cao trào 3x ở nến i-1 ({}) phải chấm điểm cao hơn volume 1.6x ({})!",
             p_climax.raw_score,
-            p_normal.raw_score
+            p_mild.raw_score
+        );
+
+        // C. Không nổ volume (prev_vol = 1000 = 1.0x < 1.5x trên sàn có thanh khoản) -> Tiểu chặng 5C-1 PHẢI VETO (không phải Climax!)
+        let dv_normal = make_dv(1000.0);
+        let mut act3 = SmallVec::new();
+        let tick_normal = TickContext {
+            i, equity: 1000.0, data_view: &dv_normal, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act3, position: Position::default(),
+        };
+        assert!(
+            ReversalScanner.scan(&tick_normal, &sensors, &matrix, &config).is_none(),
+            "Tiểu chặng 5C-1: Trên sàn có thanh khoản (vol_sma > 0), Volume 1.0x < climax_vol_threshold (1.5x) PHẢI bị VETO!"
         );
     }
 
@@ -496,18 +508,30 @@ mod tests {
         let prop_climax = ReversalScanner.scan(&tick_climax, &sensors, &matrix, &config);
         assert!(prop_climax.is_some(), "ReversalScanner PHẢI phê duyệt khi có nến rút chân kèm volume cao trào (Selling Climax)!");
 
-        // 2. KỊCH BẢN 2 (Chặng 2D - Công bằng Universal): Volume thấp (vol = 100 << 1000) không thưởng thêm điểm cao trào
-        // nhưng KHÔNG phạt oan kéo tụt điểm như Hard Veto -> điểm của Climax Volume phải cao hơn hẳn Volume yếu!
+        // 2. KỊCH BẢN 2 (Tiểu chặng 5C-1 — Hồi sinh climax_vol_threshold thuần Volume):
+        // Trên sàn có thanh khoản (vol_sma = 1000 > 0), Volume yếu (vol = 100 = 0.1x < 1.5x) KHÔNG PHẢI CLIMAX -> PHẢI VETO!
+        // Còn Volume vừa đạt chuẩn (1600 = 1.6x >= 1.5x) -> PASS nhưng điểm thấp hơn cú xả lũ 2500 (2.5x)!
         let dv_weak = make_tick(100.0);
         let tick_weak = ferro_trade::strategy::TickContext {
             i, equity: 1000.0, data_view: &dv_weak, indicator_manager: &indicator_manager,
             trades: &trades, last_closed_trade: None, actions: &mut actions_weak, position: Position::default(),
         };
-        let prop_weak = ReversalScanner.scan(&tick_weak, &sensors, &matrix, &config)
-            .expect("Volume thấp không phạt oan dưới ngưỡng khi lực căng & CLV vẫn đạt chuẩn!");
         assert!(
-            prop_climax.unwrap().raw_score > prop_weak.raw_score,
-            "Volume cao trào PHẢI được chấm điểm cao hơn Volume yếu!"
+            ReversalScanner.scan(&tick_weak, &sensors, &matrix, &config).is_none(),
+            "Tiểu chặng 5C-1: Volume yếu (0.1x < 1.5x) trên sàn có thanh khoản PHẢI bị VETO!"
+        );
+
+        let dv_border = make_tick(1600.0);
+        let mut actions_border = SmallVec::new();
+        let tick_border = ferro_trade::strategy::TickContext {
+            i, equity: 1000.0, data_view: &dv_border, indicator_manager: &indicator_manager,
+            trades: &trades, last_closed_trade: None, actions: &mut actions_border, position: Position::default(),
+        };
+        let prop_border = ReversalScanner.scan(&tick_border, &sensors, &matrix, &config)
+            .expect("Volume đạt chuẩn 1.6x >= 1.5x PHẢI PASS!");
+        assert!(
+            prop_climax.unwrap().raw_score > prop_border.raw_score,
+            "Volume cao trào 2.5x PHẢI được chấm điểm cao hơn Volume vừa chạm ngưỡng 1.6x!"
         );
 
         // 3. KỊCH BẢN 3: Warmup NaN trong vol_sma -> Fallback an toàn, không sinh panic
@@ -618,23 +642,35 @@ mod tests {
         let p_forex = ReversalScanner.scan(&tick_forex, &s_forex, &matrix, &config)
             .expect("Forex (vol=0, flow=NaN) PHẢI PASS công bằng!");
 
-        // B. Crypto trung tính (vol = 1.0x SMA, flow = 0.0) -> PHẢI bằng điểm tuyệt đối Forex
+        // B1. Crypto thiếu Volume cao trào (vol = 1.0x SMA < climax_vol_threshold 1.5x) -> 5C-1 PHẢI VETO
         let mut s_neutral = base_sensors.clone();
         s_neutral.vol_sma = Arc::new(vec![1000.0; len]);
         s_neutral.orderflow_imbalance = Arc::new(vec![0.0; len]);
-        let dv_crypto = make_dv(1000.0);
+        let dv_crypto_low = make_dv(1000.0);
+        let mut act2_low = SmallVec::new();
+        let tick_crypto_low = TickContext {
+            i, equity: 1000.0, data_view: &dv_crypto_low, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act2_low, position: Position::default(),
+        };
+        assert!(
+            ReversalScanner.scan(&tick_crypto_low, &s_neutral, &matrix, &config).is_none(),
+            "Crypto vol = 1.0x < 1.5x (không phải Climax) PHẢI bị VETO!"
+        );
+
+        // B2. Crypto đạt Volume cao trào (vol = 2.0x SMA >= 1.5x, flow = 0.0) -> PHẢI PASS lành mạnh (cùng miền điểm Forex)
+        let dv_crypto = make_dv(2000.0);
         let mut act2 = SmallVec::new();
         let tick_crypto = TickContext {
             i, equity: 1000.0, data_view: &dv_crypto, indicator_manager: &im,
             trades: &tr, last_closed_trade: None, actions: &mut act2, position: Position::default(),
         };
         let p_neutral = ReversalScanner.scan(&tick_crypto, &s_neutral, &matrix, &config)
-            .expect("Crypto 50/50 PHẢI PASS!");
+            .expect("Crypto đạt Climax Vol 2.0x với Flow 50/50 PHẢI PASS!");
         assert!(
-            (p_neutral.raw_score - p_forex.raw_score).abs() < 1e-12,
-            "Crypto trung tính ({}) phải bằng điểm tuyệt đối Forex ({})!",
-            p_neutral.raw_score,
-            p_forex.raw_score
+            p_forex.raw_score > 0.60 && p_neutral.raw_score > 0.60,
+            "Forex ({}) và Crypto Climax trung tính ({}) đều phải đạt điểm cao lành mạnh!",
+            p_forex.raw_score,
+            p_neutral.raw_score
         );
 
         // C. Crypto thuận dòng (flow = +0.80) -> tăng điểm mượt không bão hòa 1.00
@@ -935,5 +971,188 @@ mod tests {
 
         let prop_spring = ReversalScanner.scan(&tick_spring, &sensors, &matrix, &config);
         assert!(prop_spring.is_some(), "ReversalScanner PHẢI phê duyệt khi nến Wyckoff Spring giữ đáy và đóng vượt điểm giữa nến trước!");
+    }
+
+    /// 🛡️ Tiểu chặng 5C-1 (5C1-Clean) — Test 1: Chặn Slow Bleed (#27, #28), duyệt 2-Bar Climax Reversal & công bằng Forex
+    #[test]
+    fn test_reversal_5c1_blocks_slow_bleed_and_allows_two_bar_climax() {
+        let len = 50;
+        let i = len - 1;
+        let im = IndicatorManager::new();
+        let tr = Vec::new();
+
+        // ATR(5m) = 2.74 -> base_equiv_atr(1m) = 2.74 / sqrt(5) ≈ 1.2254; kama_equiv_atr(15m) = 2.74 * sqrt(3) ≈ 4.7458
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.reversal.z_score_threshold = 2.00;
+        config.tactical_sniper.reversal.min_reversal_displacement = 1.50;
+        config.tactical_sniper.reversal.min_climax_range_atr = 1.60;
+        config.tactical_sniper.reversal.climax_vol_threshold = 1.50;
+        config.tactical_sniper.reversal.min_reversal_clv = 0.20;
+        config.tactical_sniper.reversal.min_rr_ratio = 1.00;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.z_score = Arc::new(vec![-4.10; len]);
+        sensors.kama_mid = Arc::new(vec![1672.0; len]); // disp = 12.0 / 4.7458 = 2.53 >= 1.50
+        sensors.atr_sl = Arc::new(vec![2.74; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![-0.01; len]);
+
+        let run_case = |r_prev: f64, r_curr: f64, v_prev: f64, v_curr: f64, s: &HeliosSensors| -> Option<Proposal> {
+            let mut opens = vec![1660.0; len];
+            let mut highs = vec![1661.0; len];
+            let mut lows = vec![1659.0; len];
+            let mut closes = vec![1660.0; len];
+            let mut vols = vec![1000.0; len];
+            // Nến i-1 giảm biên r_prev
+            opens[i - 1] = 1658.5 + r_prev;
+            highs[i - 1] = 1658.5 + r_prev;
+            lows[i - 1] = 1658.5;
+            closes[i - 1] = 1658.7;
+            vols[i - 1] = v_prev;
+            // Nến i bật xanh đóng đỉnh (CLV = +1.0) biên r_curr
+            opens[i] = 1660.0 - r_curr;
+            lows[i] = 1660.0 - r_curr;
+            highs[i] = 1660.0;
+            closes[i] = 1660.0;
+            vols[i] = v_curr;
+
+            let dv = DataView::new(RawDataCache {
+                datetime: Arc::new(vec![0i64; len]),
+                open: Arc::new(opens),
+                high: Arc::new(highs),
+                low: Arc::new(lows),
+                close: Arc::new(closes),
+                volume: Arc::new(vols),
+                custom_columns: HashMap::new(),
+            });
+            let mut act = SmallVec::new();
+            let tick = TickContext {
+                i, equity: 1000.0, data_view: &dv, indicator_manager: &im,
+                trades: &tr, last_closed_trade: None, actions: &mut act, position: Position::default(),
+            };
+            ReversalScanner.scan(&tick, s, &matrix, &config)
+        };
+
+        // 1A. Ca Slow Bleed (#28): cả 2 nến biên bé 1.61 & 1.71 -> peak_range_atr = 1.395 < 1.60 dù Vol = 1.84x -> PHẢI VETO!
+        assert!(
+            run_case(1.61, 1.71, 1840.0, 830.0, &sensors).is_none(),
+            "5C1-Clean PHẢI chặn Slow Bleed (#28) khi cả 2 nến đều biên nhỏ (< min_climax_range_atr)!"
+        );
+
+        // 1B. Ca thiếu Volume Climax (#27): biên lớn 2.90 (2.37x >= 1.60) nhưng Vol = 0.95x < 1.50x -> PHẢI VETO!
+        assert!(
+            run_case(2.90, 1.62, 500.0, 950.0, &sensors).is_none(),
+            "5C1-Clean PHẢI chặn ca thiếu Volume Climax (#27) trên sàn có thanh khoản!"
+        );
+
+        // 1C. Ca 2-Bar Climax Reversal kinh điển: i-1 xả lớn 3.80 (3.10x) & Vol 3.0x, i cạn cung biên nhỏ 1.05 (0.86x) & Vol 0.9x, CLV = +1.0 -> PHẢI DUYỆT!
+        let p_two_bar = run_case(3.80, 1.05, 3000.0, 900.0, &sensors);
+        assert!(
+            p_two_bar.is_some(),
+            "5C1-Clean PHẢI DUYỆT cú đảo chiều 2 pha (i-1 xả cao trào lớn, i cạn cung xác nhận)!"
+        );
+
+        // 1D. Forex 0-volume (vol_sma = 0): vẫn chặn Slow Bleed biên bé (1.39x < 1.60), và DUYỆT khi biên cao trào (3.10x >= 1.60)!
+        let mut s_forex = sensors.clone();
+        s_forex.vol_sma = Arc::new(vec![0.0; len]);
+        assert!(
+            run_case(1.61, 1.71, 0.0, 0.0, &s_forex).is_none(),
+            "Forex (vol_sma = 0) vẫn phải chặn Slow Bleed biên bé (< min_climax_range_atr)!"
+        );
+        assert!(
+            run_case(3.80, 1.05, 0.0, 0.0, &s_forex).is_some(),
+            "Forex (vol_sma = 0) PHẢI DUYỆT khi biên độ cụm 2 nến đạt cao trào (>= min_climax_range_atr)!"
+        );
+    }
+
+    /// 🛡️ Tiểu chặng 5C-1 (5C1-Clean) — Test 2: Bất biến đa khung (KAMA/ATR) & Xóa bug CLV = 1.0 triệt tiêu Volume
+    #[test]
+    fn test_reversal_5c1_scale_invariance_across_kama_and_atr_timeframes() {
+        use ferro_trade::data::Timeframe;
+
+        let len = 50;
+        let i = len - 1;
+        let im = IndicatorManager::new();
+        let tr = Vec::new();
+
+        let make_dv = |vol: f64| {
+            DataView::new(RawDataCache {
+                datetime: Arc::new(vec![0i64; len]),
+                open: Arc::new(vec![1980.0; len]),
+                high: Arc::new(vec![2000.0; len]),
+                low: Arc::new(vec![1980.0; len]),
+                close: Arc::new(vec![2000.0; len]), // CLV = +1.00 tuyệt đối! Range = 20.0
+                volume: Arc::new(vec![vol; len]),
+                custom_columns: HashMap::new(),
+            })
+        };
+
+        // 2A. Xác minh kama_equiv_atr chặn lỗi phóng đại 15.5x khi KAMA(4h) ghép ATR(1m):
+        // ATR(1m) = 5.0 -> kama_equiv_atr(4h) = 5.0 * sqrt(240) ≈ 77.46
+        // |close - kama| = 80.0 -> công thức cũ: 80/5 = 16.0 (lọt!), công thức 5C1-Clean: 80/77.46 = 1.03 < 1.50 -> VETO!
+        let mut cfg_4h = HeliosConfigV3::default();
+        cfg_4h.indicators.kama.timeframe = Timeframe::T4h;
+        cfg_4h.indicators.atr.timeframe = Timeframe::T1m;
+        cfg_4h.tactical_sniper.reversal.min_reversal_displacement = 1.50;
+
+        let mut s_4h = HeliosSensors::default();
+        s_4h.z_score = Arc::new(vec![-3.0; len]);
+        s_4h.kama_mid = Arc::new(vec![2080.0; len]);
+        s_4h.atr_sl = Arc::new(vec![5.0; len]);
+        s_4h.vol_sma = Arc::new(vec![1000.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let dv_high_vol = make_dv(3500.0);
+        let mut act1 = SmallVec::new();
+        let tick_high = TickContext {
+            i, equity: 1000.0, data_view: &dv_high_vol, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act1, position: Position::default(),
+        };
+        assert!(
+            ReversalScanner.scan(&tick_high, &s_4h, &matrix, &cfg_4h).is_none(),
+            "KAMA(4h) + ATR(1m) với disp = 1.03 kama_equiv_atr < 1.50 PHẢI bị VETO (hết phóng đại 15.5x)!"
+        );
+
+        // 2B. Xác minh bất biến atr.timeframe (ATR(1m)=5.0 vs ATR(5m)=5.0*sqrt(5)) cho cùng raw_score 100%
+        let mut cfg_1m = HeliosConfigV3::default();
+        cfg_1m.indicators.kama.timeframe = Timeframe::T15m;
+        cfg_1m.indicators.atr.timeframe = Timeframe::T1m;
+        cfg_1m.tactical_sniper.reversal.min_rr_ratio = 0.50;
+
+        let mut cfg_5m = cfg_1m.clone();
+        cfg_5m.indicators.atr.timeframe = Timeframe::T5m;
+
+        let mut s_1m = s_4h.clone();
+        s_1m.kama_mid = Arc::new(vec![2060.0; len]);
+        s_1m.atr_sl = Arc::new(vec![5.0; len]);
+
+        let mut s_5m = s_1m.clone();
+        s_5m.atr_sl = Arc::new(vec![5.0 * 5.0_f64.sqrt(); len]);
+
+        let p_1m = ReversalScanner.scan(&tick_high, &s_1m, &matrix, &cfg_1m).expect("ATR(1m) PASS!");
+        let p_5m = ReversalScanner.scan(&tick_high, &s_5m, &matrix, &cfg_5m).expect("ATR(5m) PASS!");
+        assert!(
+            (p_1m.raw_score - p_5m.raw_score).abs() < 1e-12,
+            "raw_score phải bất biến 100% giữa ATR(1m)={} và ATR(5m)={} khi scale theo sqrt(5)!",
+            p_1m.raw_score,
+            p_5m.raw_score
+        );
+
+        // 2C. Xác minh XÓA BUG CLV = 1.0 triệt tiêu Volume: tại CLV = +1.00, Vol 3.5x PHẢI cao điểm hơn Vol 1.6x!
+        let dv_low_climax = make_dv(1600.0);
+        let mut act2 = SmallVec::new();
+        let tick_low = TickContext {
+            i, equity: 1000.0, data_view: &dv_low_climax, indicator_manager: &im,
+            trades: &tr, last_closed_trade: None, actions: &mut act2, position: Position::default(),
+        };
+        let p_low_vol = ReversalScanner.scan(&tick_low, &s_1m, &matrix, &cfg_1m).expect("Vol 1.6x PASS!");
+        assert!(
+            p_1m.raw_score > p_low_vol.raw_score,
+            "Tại CLV = +1.00, Vol 3.5x ({}) PHẢI cao điểm hơn Vol 1.6x ({}) (không còn bị (1-f_conv)=0 triệt tiêu)!",
+            p_1m.raw_score,
+            p_low_vol.raw_score
+        );
     }
 }

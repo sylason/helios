@@ -36,12 +36,16 @@
 ---
 
 ## 🔹 Tiểu Chặng 5C: Entry Precision 5 Scanners & Kiểm Toán Toàn Bộ Dải DNA
-- [ ] **5C-1:** Giải phẫu `ClimaxReversal` trên 2 cụm bắt dao rơi (#021–#023, #027–#028); bổ sung cơ chế xác nhận hãm đà / kiệt lực định lượng phi thứ nguyên để nâng tỷ lệ Thuận/Ngược từ `0.54x` lên `> 1.2x` mà không làm liệt scanner.
+- [x] **5C-1 (`5C1-Clean` — Hoàn tất `2026-11-24`):** Tái thiết kế đồng trục `ClimaxReversal` & `PriceZScore` realtime:
+  - Đưa `PriceZScoreParams` về realtime khung cơ sở `Timeframe::T1m` (`lookback: 15..300, step = 15`, bỏ gen `timeframe` thừa `-1` DNA) khử trễ đóng băng 4 phút cho cả `ClimaxReversal` & `TrendPB`.
+  - Quy đổi đa khung $\sqrt{\Delta t}$ đồng nhất (`kama_equiv_atr` DRY với `TrendPB` cho `disp_atr`; `base_equiv_atr` cho `peak_range_atr`).
+  - Tách bạch 2 trục Cao trào trực giao cụm 2 nến `(i-1, i)`: thêm gen `min_climax_range_atr` (`1.00..3.40, step = 0.15`, `+1` DNA ➔ giữ **`DNA_WIDTH = 68`**) Universal Crypto/Forex/Stocks + hồi sinh `climax_vol_threshold` 100% thuần Volume khi `vol_sma > 0` (miễn trừ Forex `vol_sma <= 0/NaN`).
+  - Nâng đáy `z_score_threshold` lên `1.80` (`1.80..4.50, step = 0.15`) tách hẳn `RangeOscillator`, và chuyển `peak_range_atr` + `peak_vol_ratio` sang Trụ 1 xóa triệt để bug `(1 - f_conv) = 0` nuốt Volume khi `CLV = 1.0`.
 - [ ] **5C-2:** Đánh giá lại thời điểm vào nhịp hồi của `TrendPullback` (ca #024 -> #025, #031) sau khi `5B-2` hoàn tất.
 - [ ] **5C-3:** Kiểm toán cụm lệnh `MomentumIgnition` điểm thấp (#01–#05, `Vol_Z < 0`, `Conf ~ 0.10`); tối ưu lọc nhiễu đầu sóng mà vẫn giữ nguyên khả năng bắt sóng lớn (#008, #014, #020).
 - [ ] **5C-4:** Rà soát toàn diện `RangeOscillator`, `AbsorptionScout` và toàn bộ bảng `min–max–step` của 68 gen DNA đảm bảo bao phủ mọi trường hợp khả thi vật lý (Crypto/Forex/Stock/Memecoin), không có vùng chết vô nghĩa.
 - [ ] **Test Cases 5C:**
-  - [ ] Regression test `ClimaxReversal` từ chối bắt đáy khi giá vẫn đang rơi thẳng tốc độ cao chưa có dấu hiệu hãm đà, và vẫn duyệt khi xuất hiện cạn kiệt thật sự.
+  - [x] Regression tests `5C-1` (`tests/scanner/test_reversal.rs`: `test_reversal_5c1_blocks_slow_bleed_and_allows_two_bar_climax` & `test_reversal_5c1_scale_invariance_across_kama_and_atr_timeframes`, kèm `config::tests`, `test_trend_pb`, `test_strategy_lifecycle` — `36/36` targeted tests PASS, 0 warnings).
   - [ ] Boundary test toàn bộ DNA genes ở biên `min` và biên `max` (0 panic, 0 NaN/Inf, không vô hiệu hóa chốt chặn sinh tồn).
 
 ---

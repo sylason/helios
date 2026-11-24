@@ -188,21 +188,20 @@ impl DnaMappable for VolMaParams {
     }
 }
 
-/// Cảm biến Độ lệch chuẩn Giá Vi mô (Dùng cho Boundary Guard & Reversal)
+/// Cảm biến Độ lệch chuẩn Giá Vi mô Realtime trên khung cơ sở (Tiểu chặng 5C-1: 15..300 nến, Step 15 -> 19 bước)
+/// Khử hoàn toàn độ trễ đóng băng 4 phút của MTF 5m cho cả ClimaxReversal lẫn TrendPB Boundary Guard.
+/// Không gắn `deny_unknown_fields` để JSON champion cũ có `"timeframe": "T5m"` vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct PriceZScoreParams {
-    #[dna(min = 10.0, max = 300.0, step = 5.0)]
+    #[dna(min = 15.0, max = 300.0, step = 15.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub lookback: usize,
-    #[dna(subset = "1m, 3m, 5m")]
-    pub timeframe: Timeframe,
 }
 
 impl Default for PriceZScoreParams {
     fn default() -> Self {
         Self {
-            lookback: 50,
-            timeframe: Timeframe::T5m,
+            lookback: 60,
         }
     }
 }

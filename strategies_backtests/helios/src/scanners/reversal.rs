@@ -1,23 +1,26 @@
-//! # CLIMAX REVERSAL SCANNER (PHƯƠNG ÁN D+ — KISS • UNIVERSAL • 8 DNA)
+//! # CLIMAX REVERSAL SCANNER (TIỂU CHẶNG 5C-1: 5C1-CLEAN • KISS • UNIVERSAL • 8 DNA TRỰC GIAO)
 //!
 //! ## 1. Mục đích:
 //! Bắt các cú hồi quy về đường cân bằng `KAMA` ngay khi giá vừa bị kéo căng cực hạn (Climax Stretch /
-//! Capitulation Run) và xuất hiện lực hãm phanh quay đầu rõ rệt.
+//! Capitulation Run) kèm năng lượng cao trào thật sự trên cụm 2 nến `(i-1, i)` và lực hãm phanh quay đầu rõ rệt.
 //!
-//! ## 2. Luồng xử lý 4 bước (0 số ma thuật, Universal cho Crypto / Forex / Chứng khoán):
-//! - **Bước 1 (An toàn số học & chống nến chết):** Đọc cảm biến qua `.get(i)` chống panic; chặn `NaN/Inf`,
-//!   nến phẳng (`<= 1e-12` an toàn cho token `$0.000010`), guard `prev_low/prev_high` hữu hạn, và chỉ chặn
-//!   nến chết `volume <= 0` khi dữ liệu đang có thanh khoản hoạt động (`vol_sma > 0`).
-//! - **Bước 2 (Đúng bản chất Cao Trào Cực Hạn):** Bắt buộc đồng thời kéo căng cực độ
-//!   `|z_score| >= z_score_threshold` (`1.50..4.50` tách hẳn vùng thường của `RangeOscillator`) VÀ còn đủ
-//!   dư địa hồi về `KAMA` (`disp_atr = |close - kama_mid| / atr >= min_reversal_displacement`).
-//! - **Bước 3 (Hãm phanh sắc nét & Không cản tàu):** Đòi hỏi lực rút chân/đè đầu `clv_dir >= min_reversal_clv`
-//!   (nhận cả nến rút râu lẫn nến bật thân mạnh không râu) và chặn đi ngược trục lực định hướng vĩ mô
-//!   `directional_force` (chặn thẳng `matrix.directional_force[i] = NaN` tường minh).
-//! - **Bước 4 (Điểm 2 trụ 50/50 + `Orderflow` + Thưởng Volume cụm 2 nến 1m + SL 2 nến & `R:R` DNA):**
-//!   Trụ 1 đo độ kéo căng (`f_stretch`); Trụ 2 kết hợp `CLV` + `Orderflow` ($O(1)$ từ `init()`, công bằng
-//!   Crypto/Forex) + thưởng phần vượt Volume đỉnh cụm 2 nến `(i-1, i)` khung `1m`, nhân phạt mềm `(1 + flow_dir)^2`
-//!   khi Taker ngược dòng. Neo SL ngoài cực trị cụm 2 nến, TP tại `kama_mid`, lọc hình học `R:R >= min_rr_ratio` (DNA).
+//! ## 2. Luồng xử lý 4 bước (0 số ma thuật, 0 lệch khung, Universal cho Crypto / Forex / Chứng khoán):
+//! - **Bước 1 (An toàn số học & Quy đổi đa khung $\sqrt{\Delta t}$):** Guard `NaN/Inf`, nến phẳng (`<= 1e-12`
+//!   an toàn cho token `$0.000010`), chặn nến chết `0-vol` trên sàn có thanh khoản (`vol_sma > 0`), và quy đổi
+//!   đồng nhất `kama_equiv_atr` (DRY với `TrendPB`) + `base_equiv_atr` (bất biến `atr.timeframe` & `base_tf`).
+//! - **Bước 2 (Kéo căng cực hạn & Cao trào 2 trục trực giao):**
+//!   - Kéo căng: `|z_score| >= z_score_threshold` (`1.80..4.50` realtime `base_tf`, tách hẳn `RangeOscillator`)
+//!     VÀ còn đủ dư địa hồi về `KAMA` (`disp_atr = |close - kama_mid| / kama_equiv_atr >= min_reversal_displacement`).
+//!   - Cao trào Biên độ (Universal Crypto + Forex + Stocks): `max(R_i, R_{i-1}) / base_equiv_atr >= min_climax_range_atr`
+//!     (chặn `Slow Bleed` nến còi, bảo toàn cú đảo chiều 2 nến & không chết `= 0` trên coin mỏng).
+//!   - Cao trào Khối lượng (100% thuần Volume): khi `vol_sma > 0`, bắt buộc `max(V_i, V_{i-1}) / vol_sma >= climax_vol_threshold`
+//!     (miễn trừ sạch sẽ trên Forex `vol_sma <= 0/NaN`).
+//! - **Bước 3 (Hãm phanh sắc nét & Không cản tàu):** Đòi hỏi `clv_dir >= min_reversal_clv` (nhận cả nến rút râu lẫn
+//!   nến bật thân mạnh) và chặn đi ngược trục lực định hướng vĩ mô `directional_force` (chặn thẳng `NaN` tường minh).
+//! - **Bước 4 (Điểm 2 trụ trực giao 50/50 không tự triệt tiêu + `Orderflow` Soft Penalty + SL 2 nến & `R:R` DNA):**
+//!   Trụ 1 gom toàn bộ cường độ căng & cao trào (`|Z|`, `disp_atr`, `peak_range_atr`, và `peak_vol_ratio` khi có Volume)
+//!   qua `sat_unbounded` (xóa hoàn toàn bug `(1 - f_conv) = 0` nuốt mất Volume khi `CLV = 1.0`). Trụ 2 kết hợp `CLV`
+//!   + `Orderflow` ($O(1)$ từ `init()`) kèm phạt mềm `(1 + flow_dir)^2` khi Taker ngược dòng (không chặn oan Limit Absorption).
 
 use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
 use crate::config::HeliosConfigV3;
@@ -79,6 +82,7 @@ impl TacticalScanner for ReversalScanner {
             || !close.is_finite()
             || !prev_low.is_finite()
             || !prev_high.is_finite()
+            || prev_high < prev_low
             || prev_low <= 1e-12
             || prev_high <= 1e-12
             || close <= 1e-12
@@ -88,6 +92,22 @@ impl TacticalScanner for ReversalScanner {
             || !kama_mid.is_finite()
             || !current_atr.is_finite()
             || current_atr <= 0.0
+        {
+            return None;
+        }
+
+        // Quy đổi ATR vi mô đối xứng qua căn bậc hai thời gian (Scale-Invariant MTF ATR — DRY với TrendPB):
+        // - Lên khung KAMA (`kama_equiv_atr`): triệt tiêu độ phóng đại 15.5x khi KAMA(4h) ghép với ATR(1m).
+        // - Xuống khung cơ sở (`base_equiv_atr`): đo biên độ cao trào cụm 2 nến bất biến atr.timeframe & base_tf.
+        let kama_tf_mins = config.indicators.kama.timeframe.to_minutes().max(1) as f64;
+        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
+        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
+        let kama_equiv_atr = current_atr * (kama_tf_mins / atr_tf_mins).max(1.0).sqrt();
+        let base_equiv_atr = current_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        if !kama_equiv_atr.is_finite()
+            || kama_equiv_atr <= 0.0
+            || !base_equiv_atr.is_finite()
+            || base_equiv_atr <= 0.0
         {
             return None;
         }
@@ -103,14 +123,14 @@ impl TacticalScanner for ReversalScanner {
         }
 
         // =========================================================================
-        // BƯỚC 2: ĐÚNG BẢN CHẤT "CAO TRÀO CỰC HẠN" (KÉO CĂNG Z-SCORE & XA KAMA)
+        // BƯỚC 2: KÉO CĂNG CỰC HẠN & ĐỊNH DANH CAO TRÀO 2 TRỤC TRỰC GIAO (5C1-CLEAN)
         // =========================================================================
         let rev_cfg = &config.tactical_sniper.reversal;
-        let z_thresh = rev_cfg.z_score_threshold.clamp(1.50, 4.50);
+        let z_thresh = rev_cfg.z_score_threshold.clamp(1.80, 4.50);
         let min_disp = rev_cfg.min_reversal_displacement.clamp(0.50, 5.00);
 
-        // Quy đổi khoảng cách về tỷ số phi thứ nguyên theo ATR trước khi chuẩn hóa (tránh bug max(1e-5) trên PEPE/SHIB)
-        let disp_atr = (close - kama_mid).abs() / current_atr;
+        // Quy đổi khoảng cách về tỷ số phi thứ nguyên theo kama_equiv_atr (bất biến KAMA/ATR timeframe & token $0.000010)
+        let disp_atr = (close - kama_mid).abs() / kama_equiv_atr;
         if !disp_atr.is_finite() || disp_atr < min_disp {
             return None;
         }
@@ -121,6 +141,33 @@ impl TacticalScanner for ReversalScanner {
             false
         } else {
             return None;
+        };
+
+        // Trục Cao trào 1 — Biên độ cụm 2 nến (i-1, i) theo base_equiv_atr (Universal 100% Crypto + Forex + Stocks):
+        // Đo max(R_i, R_{i-1}) để diệt Slow Bleed nến còi mà KHÔNG siết oan cú đảo chiều 2 pha (i-1 xả lớn, i cạn cung).
+        let prev_range = (prev_high - prev_low).max(0.0);
+        let peak_range_atr = candle_range.max(prev_range) / base_equiv_atr;
+        let min_climax_range = rev_cfg.min_climax_range_atr.clamp(1.00, 3.40);
+        if !peak_range_atr.is_finite() || peak_range_atr < min_climax_range {
+            return None;
+        }
+
+        // Trục Cao trào 2 — Khối lượng cụm 2 nến (i-1, i) 100% thuần Volume:
+        // Hồi sinh gen climax_vol_threshold trên sàn có thanh khoản (vol_sma > 0); miễn trừ sạch sẽ trên Forex (vol_sma <= 0/NaN).
+        let vol_thresh = rev_cfg.climax_vol_threshold.clamp(1.25, 4.25);
+        let safe_prev_vol = if prev_vol.is_finite() && prev_vol >= 0.0 {
+            prev_vol
+        } else {
+            0.0
+        };
+        let climax_vol_ratio = if vol_sma.is_finite() && vol_sma > 0.0 {
+            let ratio = current_vol.max(safe_prev_vol) / vol_sma;
+            if !ratio.is_finite() || ratio < vol_thresh {
+                return None;
+            }
+            Some(ratio)
+        } else {
+            None
         };
 
         // =========================================================================
@@ -147,12 +194,19 @@ impl TacticalScanner for ReversalScanner {
         }
 
         // =========================================================================
-        // BƯỚC 4: CHẤM ĐIỂM 2 TRỤ + ORDERFLOW + THƯỞNG VOLUME 1M + SL 2 NẾN & R:R DNA
+        // BƯỚC 4: CHẤM ĐIỂM 2 TRỤ TRỰC GIAO (0 TRIỆT TIÊU VOLUME) + ORDERFLOW + SL 2 NẾN & R:R DNA
         // =========================================================================
-        // Trụ 1 (50%): Độ căng cực hạn (Z-Score & khoảng cách tới trục cân bằng KAMA theo ATR)
-        let f_stretch = 0.5 * (sat_unbounded(z_score.abs(), z_thresh) + sat_unbounded(disp_atr, min_disp));
+        // Trụ 1 (50%): Cường độ Kéo căng & Cao trào đồng đều (xóa hoàn toàn bug `(1 - f_conv) = 0` nuốt Volume khi CLV = 1.0)
+        let f_z = sat_unbounded(z_score.abs(), z_thresh);
+        let f_disp = sat_unbounded(disp_atr, min_disp);
+        let f_rng = sat_unbounded(peak_range_atr, min_climax_range);
+        let f_climax = if let Some(v_ratio) = climax_vol_ratio {
+            (f_z + f_disp + f_rng + sat_unbounded(v_ratio, vol_thresh)) * 0.25
+        } else {
+            (f_z + f_disp + f_rng) / 3.0
+        };
 
-        // Trụ 2 (50%): Lực quay đầu CLV + Orderflow O(1) từ init() (công bằng tuyệt đối Crypto 50/50 == Forex NaN)
+        // Trụ 2 (50%): Lực quay đầu CLV + Orderflow O(1) từ init() (thuần mềm, không chặn oan Limit Absorption)
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
         let (f_conv, flow_penalty) = if flow_imb.is_finite() {
             let flow_dir = if is_long { flow_imb } else { -flow_imb };
@@ -167,27 +221,7 @@ impl TacticalScanner for ReversalScanner {
             (clv_dir, 1.0)
         };
 
-        // Thưởng phần vượt Volume cao trào trên cụm 2 nến (i-1, i) khung 1m:
-        // Volume <= 1.0x hoặc Forex (vol_sma = 0) giữ nguyên f_conv (0 phạt oan); Volume bùng nổ cộng thưởng mượt
-        let vol_thresh = rev_cfg.climax_vol_threshold.clamp(1.25, 4.25);
-        let safe_prev_vol = if prev_vol.is_finite() && prev_vol >= 0.0 {
-            prev_vol
-        } else {
-            0.0
-        };
-        let f_reversal = if vol_sma.is_finite() && vol_sma > 0.0 {
-            let peak_ratio = current_vol.max(safe_prev_vol) / vol_sma;
-            if peak_ratio > 1.0 {
-                let vol_bonus = sat_unbounded(peak_ratio - 1.0, vol_thresh - 1.0);
-                f_conv + 0.5 * (1.0 - f_conv) * vol_bonus
-            } else {
-                f_conv
-            }
-        } else {
-            f_conv
-        };
-
-        let raw_score = ((0.5 * f_stretch + 0.5 * f_reversal) * flow_penalty).clamp(0.0, 1.0);
+        let raw_score = ((0.5 * f_climax + 0.5 * f_conv) * flow_penalty).clamp(0.0, 1.0);
         if raw_score < rev_cfg.min_activation_score {
             return None;
         }

@@ -247,18 +247,25 @@ impl Default for TacticalRangeParams {
     }
 }
 
-/// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt Đỉnh/Đáy Kiệt Sức Cực Hạn — Phương Án D+)
+/// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt Đỉnh/Đáy Kiệt Sức Cực Hạn — Tiểu chặng 5C-1: 5C1-Clean • 8 DNA trực giao)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalReversalParams {
-    /// 1. Độ lệch chuẩn giá cực hạn Z-Score tách hẳn vùng thường (1.50 -> 4.50 sigma, Step 0.25 -> 12 bước)
-    #[dna(min = 1.50, max = 4.50, step = 0.25)]
+    /// 1. Độ lệch chuẩn giá cực hạn Z-Score tách hẳn vùng thường RangeOscillator (1.80 -> 4.50 sigma, Step 0.15 -> 18 bước)
+    #[dna(min = 1.80, max = 4.50, step = 0.15)]
     pub z_score_threshold: f64,
 
-    /// 3. Khoảng cách tối thiểu về trục KAMA theo bội số ATR (0.50 -> 5.00 ATR, Step 0.25 -> 18 bước)
+    /// 2. Khoảng cách tối thiểu về trục KAMA theo bội số `kama_equiv_atr` (0.50 -> 5.00 ATR, Step 0.25 -> 18 bước)
     #[dna(min = 0.50, max = 5.00, step = 0.25)]
     pub min_reversal_displacement: f64,
 
-    /// 4. Ngưỡng tỷ số khối lượng bùng nổ cao trào cụm 2 nến 1m (1.25 -> 4.25 x SMA, Step 0.25 -> 12 bước)
+    /// 3. Biên độ cao trào tối thiểu cụm 2 nến `(i-1, i)` theo `base_equiv_atr` (1.00 -> 3.40 ATR, Step 0.15 -> 16 bước)
+    /// Universal 100% cho cả Crypto/Stocks lẫn Forex (0-vol), bất biến `atr.timeframe` & `base_tf`, chặn `Slow Bleed`.
+    #[dna(min = 1.00, max = 3.40, step = 0.15)]
+    #[serde(default = "default_reversal_min_climax_range_atr")]
+    pub min_climax_range_atr: f64,
+
+    /// 4. Ngưỡng tỷ số khối lượng bùng nổ cao trào cụm 2 nến khung cơ sở (1.25 -> 4.25 x SMA, Step 0.25 -> 12 bước)
+    /// 100% thuần Volume: bắt buộc khi sàn có thanh khoản (`vol_sma > 0`), miễn trừ sạch trên Forex (`vol_sma <= 0/NaN`).
     #[dna(min = 1.25, max = 4.25, step = 0.25)]
     #[serde(default = "default_reversal_climax_vol_threshold")]
     pub climax_vol_threshold: f64,
@@ -292,6 +299,7 @@ impl Default for TacticalReversalParams {
         Self {
             z_score_threshold: 2.00,
             min_reversal_displacement: 1.50,
+            min_climax_range_atr: default_reversal_min_climax_range_atr(),
             climax_vol_threshold: default_reversal_climax_vol_threshold(),
             wick_sl_buffer_atr: 0.50,
             min_reversal_clv: default_reversal_min_clv(),
@@ -514,6 +522,10 @@ fn default_pullback_max_boundary_z() -> f64 {
 
 fn default_pullback_min_clv() -> f64 {
     0.20
+}
+
+fn default_reversal_min_climax_range_atr() -> f64 {
+    1.60
 }
 
 fn default_reversal_climax_vol_threshold() -> f64 {
