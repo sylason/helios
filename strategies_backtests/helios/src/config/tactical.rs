@@ -33,13 +33,13 @@ pub struct TacticalPullbackParams {
     #[serde(default = "default_pullback_min_directional_force", alias = "kama_slope_threshold")]
     pub min_directional_force: f64,
 
-    /// 3. Khoảng cách tối đa phía thuận chiều từ giá đến KAMA (0.50 -> 3.50 ATR, Step 0.25 -> 12 bước)
-    #[dna(min = 0.50, max = 3.50, step = 0.25)]
+    /// 3. Khoảng cách tối đa phía thuận chiều từ giá đến KAMA (0.25 -> 3.25 ATR, Step 0.20 -> 15 bước)
+    #[dna(min = 0.25, max = 3.25, step = 0.20)]
     #[serde(default = "default_pullback_max_dist_atr")]
     pub max_pullback_dist_atr: f64,
 
-    /// 4. Biên nhúng tối đa dưới KAMA trước khi gãy cấu trúc xu hướng (0.10 -> 1.50 ATR, Step 0.10 -> 14 bước)
-    #[dna(min = 0.10, max = 1.50, step = 0.10)]
+    /// 4. Biên nhúng tối đa dưới KAMA trước khi gãy cấu trúc xu hướng (0.00 -> 1.00 ATR, Step 0.10 -> 10 bước)
+    #[dna(min = 0.00, max = 1.00, step = 0.10)]
     #[serde(default = "default_pullback_invalidation_buffer_atr")]
     pub invalidation_buffer_atr: f64,
 

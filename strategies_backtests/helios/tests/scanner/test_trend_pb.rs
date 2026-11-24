@@ -327,11 +327,11 @@ mod tests {
         let len = 10;
         let i = len - 1;
         let mut config = HeliosConfigV3::default();
-        // Thiết lập cố tình inval_floor (1.20) > max_dist (0.50) để chứng minh không bị sat_proximity cắt về 0.0
+        // Thiết lập cố tình inval_floor (1.00) > max_dist (0.50) để chứng minh không bị sat_proximity cắt về 0.0
         config.indicators.kama.timeframe = Timeframe::T15m;
         config.indicators.atr.timeframe = Timeframe::T5m; // sqrt(15/5) = sqrt(3)
         config.tactical_sniper.pullback.max_pullback_dist_atr = 0.50;
-        config.tactical_sniper.pullback.invalidation_buffer_atr = 1.20;
+        config.tactical_sniper.pullback.invalidation_buffer_atr = 1.00;
 
         let inp = CandleMockInput::uniform(len, 2000.0, 2008.0, 1998.0, 2006.0, 1000.0);
         let (dv, im, mut act, tr) = build_tick_components(inp);
@@ -349,18 +349,18 @@ mod tests {
         let kama_equiv_atr = atr * 3.0_f64.sqrt(); // ~17.3205
         let matrix = base_matrix(len, 0.15);
 
-        // 1. Nhúng dưới KAMA ở mức delta_kama = -0.80 (-1.20 <= -0.80 < -0.50)
+        // 1. Nhúng dưới KAMA ở mức delta_kama = -0.80 (-1.00 <= -0.80 < -0.50)
         // KAMA = close + 0.80 * kama_equiv_atr
         let kama_above = 2006.0 + 0.80 * kama_equiv_atr;
         let sensors_in = base_sensors(len, kama_above, atr, 0.0, 1000.0);
         let prop = TrendPBScanner.scan(&tick, &sensors_in, &matrix, &config);
         assert!(
             prop.is_some(),
-            "Khi inval_floor (1.20) > max_dist (0.50) và delta_kama = -0.80, f_dist phải dùng inval_floor và phát tín hiệu"
+            "Khi inval_floor (1.00) > max_dist (0.50) và delta_kama = -0.80, f_dist phải dùng inval_floor và phát tín hiệu"
         );
 
-        // 2. Gãy sâu dưới -inval_floor (-1.25 < -1.20) -> Bị chặn
-        let kama_break = 2006.0 + 1.25 * kama_equiv_atr;
+        // 2. Gãy sâu dưới -inval_floor (-1.05 < -1.00) -> Bị chặn
+        let kama_break = 2006.0 + 1.05 * kama_equiv_atr;
         let sensors_break = base_sensors(len, kama_break, atr, 0.0, 1000.0);
         assert!(TrendPBScanner.scan(&tick, &sensors_break, &matrix, &config).is_none());
 
@@ -590,5 +590,129 @@ mod tests {
             TrendPBScanner.scan(&tick_t, &sensors_crypto, &matrix, &config).is_none(),
             "Phạt mềm Orderflow ngược dòng phải kéo điểm xuống dưới min_activation_score"
         );
+    }
+
+    /// 🛡️ Tiểu chặng 5C-2 (5C2-RegCLV) — Test 1: Chặn nến rác 1-tick (#31), giữ mượt VCP (#30),
+    /// giữ nguyên 100% điểm nến lớn khi đấu thầu MomentumIgnition & bất biến atr.timeframe.
+    #[test]
+    fn test_trend_pb_5c2_regularized_clv_blocks_micro_tick_preserves_vcp() {
+        let len = 10;
+        let i = len - 1;
+        // ATR(5m) = 2.13912 -> base_equiv_atr(1m) = 2.13912 / sqrt(5) ≈ 0.9566
+        let atr_5m = 2.13912;
+        let base_equiv = atr_5m / 5.0_f64.sqrt();
+
+        let run_bar = |span: f64, min_clv: f64, atr_val: f64, atr_tf: Timeframe| -> Option<f64> {
+            let mut config = HeliosConfigV3::default();
+            config.indicators.kama.timeframe = Timeframe::T15m;
+            config.indicators.atr.timeframe = atr_tf;
+            config.tactical_sniper.pullback.min_clv = min_clv;
+
+            let open = 1719.80;
+            let low = 1719.80;
+            let high = low + span;
+            let close = high; // CLV thô = +1.00 tuyệt đối!
+            let mut inp = CandleMockInput::uniform(len, open, high, low, close, 1000.0);
+            inp.lows[i - 1] = low - 0.1;
+            let (dv, im, mut act, tr) = build_tick_components(inp);
+            let tick = TickContext {
+                i,
+                equity: 1000.0,
+                data_view: &dv,
+                indicator_manager: &im,
+                trades: &tr,
+                last_closed_trade: None,
+                actions: &mut act,
+                position: Position::default(),
+            };
+            let sensors = base_sensors(len, close - 0.2, atr_val, 0.5, 1000.0);
+            let matrix = base_matrix(len, 0.20);
+            TrendPBScanner.scan(&tick, &sensors, &matrix, &config).map(|p| p.raw_score)
+        };
+
+        // 1. Ca nến rác 1-tick (#31: span = 0.15 USD = 0.157x base_equiv_atr) -> CLV_reg = +0.157 < 0.20 -> PHẢI VETO!
+        assert!(
+            run_bar(0.15, 0.20, atr_5m, Timeframe::T5m).is_none(),
+            "5C2-RegCLV PHẢI chặn nến rác 1-tick #31 (0.16x base_equiv_atr)!"
+        );
+
+        // Ngay cả khi GA hạ min_clv xuống 0.10, điểm CLV_reg của nến 1-tick vẫn bị dìm thấp hơn hẳn nến chuẩn (hết bơm ảo 0.98)
+        let score_micro = run_bar(0.15, 0.10, atr_5m, Timeframe::T5m).expect("min_clv=0.10 cho phép kiểm tra dìm điểm");
+        let score_normal = run_bar(1.50, 0.10, atr_5m, Timeframe::T5m).expect("nến chuẩn 1.57x pass");
+        assert!(
+            score_micro < 0.60 && score_normal - score_micro > 0.35,
+            "Nến 1-tick phải bị dìm sâu ({:.3}) so với nến chuẩn ({:.3})!",
+            score_micro,
+            score_normal
+        );
+
+        // 2. Ca VCP nghỉ chặt (#30: span = 0.64x base_equiv_atr, đóng sát đỉnh CLV_raw=1.0 -> CLV_reg=0.64) -> PHẢI DUYỆT!
+        let vcp_span = 0.64 * base_equiv;
+        assert!(
+            run_bar(vcp_span, 0.20, atr_5m, Timeframe::T5m).is_some(),
+            "5C2-RegCLV PHẢI bảo toàn nhịp nghỉ chặt VCP #30 (0.64x base_equiv_atr)!"
+        );
+
+        // 3. Bất biến atr.timeframe: ATR(1m) = base_equiv vs ATR(5m) = base_equiv*sqrt(5) cho raw_score khớp 100%
+        let s_1m = run_bar(vcp_span, 0.20, base_equiv, Timeframe::T1m).expect("ATR(1m) PASS!");
+        let s_5m = run_bar(vcp_span, 0.20, atr_5m, Timeframe::T5m).expect("ATR(5m) PASS!");
+        assert!(
+            (s_1m - s_5m).abs() < 1e-12,
+            "CLV_reg & raw_score phải bất biến 100% giữa ATR(1m)={} và ATR(5m)={}!",
+            s_1m,
+            s_5m
+        );
+    }
+
+    /// 🛡️ Tiểu chặng 5C-2 (5C2-RegCLV) — Test 2: Biên invalidation_buffer_atr = 0.00 & Bịt lỗ hổng NaN.clamp()
+    #[test]
+    fn test_trend_pb_5c2_zero_invalidation_and_nan_config_guards() {
+        let len = 10;
+        let i = len - 1;
+        let inp = CandleMockInput::uniform(len, 2000.0, 2008.0, 1998.0, 2006.0, 1000.0);
+        let (dv, im, mut act, tr) = build_tick_components(inp);
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
+            last_closed_trade: None,
+            actions: &mut act,
+            position: Position::default(),
+        };
+        let matrix = base_matrix(len, 0.20);
+
+        // 1. Biên invalidation_buffer_atr = 0.00: chặn delta_kama < 0, duyệt delta_kama == 0 (0 chia 0!)
+        let mut cfg_zero = HeliosConfigV3::default();
+        cfg_zero.tactical_sniper.pullback.invalidation_buffer_atr = 0.00;
+
+        let s_below = base_sensors(len, 2006.1, 4.0, 0.0, 1000.0);
+        assert!(
+            TrendPBScanner.scan(&tick, &s_below, &matrix, &cfg_zero).is_none(),
+            "invalidation_buffer_atr = 0.00 PHẢI chặn khi close < KAMA"
+        );
+        let s_exact = base_sensors(len, 2006.0, 4.0, 0.0, 1000.0);
+        assert!(
+            TrendPBScanner.scan(&tick, &s_exact, &matrix, &cfg_zero).is_some(),
+            "invalidation_buffer_atr = 0.00 PHẢI duyệt khi close == KAMA (delta_kama = 0.0 không chia 0)"
+        );
+
+        // 2. Bịt lỗ hổng NaN.clamp(): bất kỳ tham số nào là NaN đều PHẢI trả None (không lọt phép < NaN)
+        let s_ok = base_sensors(len, 2005.0, 4.0, 0.0, 1000.0);
+        for mutator in [
+            (|c: &mut HeliosConfigV3| c.tactical_sniper.pullback.max_pullback_dist_atr = f64::NAN) as fn(&mut HeliosConfigV3),
+            |c| c.tactical_sniper.pullback.invalidation_buffer_atr = f64::NAN,
+            |c| c.tactical_sniper.pullback.min_clv = f64::NAN,
+            |c| c.tactical_sniper.pullback.min_activation_score = f64::NAN,
+            |c| c.tactical_sniper.pullback.struct_sl_buffer_atr = f64::NAN,
+        ] {
+            let mut cfg_nan = HeliosConfigV3::default();
+            mutator(&mut cfg_nan);
+            assert!(
+                TrendPBScanner.scan(&tick, &s_ok, &matrix, &cfg_nan).is_none(),
+                "Tham số NaN PHẢI bị guard chặn trước .clamp()!"
+            );
+        }
     }
 }

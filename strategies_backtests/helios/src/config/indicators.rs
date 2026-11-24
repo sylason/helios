@@ -37,8 +37,8 @@ pub struct KamaParams {
     #[dna(min = 20.0, max = 80.0, step = 4.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub long_period: usize,
-    /// 🧭 NEO KHUNG VĨ MÔ (Macro Anchor): Khóa cận dưới Timeframe KAMA tối thiểu >= 15m (chỉ chọn 15m, 1h, 4h)
-    #[dna(subset = "15m, 1h, 4h")]
+    /// 🧭 NEO KHUNG VĨ MÔ (Tiểu chặng 5C-2): Đồng bộ 15m, 1h với AdxParams & NAtrParams (cắt điểm mù 239 phút của 4h)
+    #[dna(subset = "15m, 1h")]
     pub timeframe: Timeframe,
 }
 

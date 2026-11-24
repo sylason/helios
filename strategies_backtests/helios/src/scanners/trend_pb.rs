@@ -14,8 +14,10 @@
 //! - **Bước 2 (Xu hướng vĩ mô & Vùng đón `KAMA`):** Kiểm tra `|dir_force| >= min_directional_force`,
 //!   khoảng cách chuẩn hóa đa khung theo `kama_equiv_atr = ATR * sqrt(T_kama / T_atr)` nằm trong
 //!   `[-inval_floor, +max_dist]`, và chặn đu đỉnh/đu đáy bằng `|z_score| <= max_boundary_z`.
-//! - **Bước 3 (Nến đỡ nhịp hồi & Giữ cấu trúc 2 nến):** Dùng `CLV` lưỡng cực chuẩn `[-1.0, +1.0]`
-//!   (`clv_dir >= min_clv`, nhận cả nến xanh lẫn Hammer thân đỏ rút râu) kết hợp giữ vững đáy/đỉnh nến `i - 1`.
+//! - **Bước 3 (Nến đỡ nhịp hồi `CLV_reg` & Giữ cấu trúc 2 nến):** Chính quy hóa mẫu số `CLV` bằng
+//!   `tr_span.max(base_equiv_atr)` (`5C2-RegCLV`, `0` số ma thuật, `0` vách đá cứng) để khử lỗi khuếch đại
+//!   nhiễu 1-tick khi `tr_span -> 0` nhưng giữ `CLV_reg ≡ CLV` khi `tr_span >= base_equiv_atr` và bảo toàn VCP,
+//!   kết hợp giữ vững đáy/đỉnh nến `i - 1`.
 //! - **Bước 4 (Chấm điểm 50/50 + Universal `Orderflow` Soft Penalty & SL 2 nến):**
 //!   - Trụ 1 (`50%`): `0.5 * (f_force + f_dist)` với `f_dist` đối xứng liên tục hai phía quanh `KAMA`.
 //!   - Trụ 2 (`50%`): `clv_dir` + áp lực Taker `orderflow_imbalance_or` ($O(1)$ từ `init()`, trung lập trên Forex),
@@ -92,12 +94,19 @@ impl TacticalScanner for TrendPBScanner {
             return None;
         }
 
-        // Quy đổi ATR vi mô sang hệ quy chiếu khung KAMA qua căn bậc hai thời gian (Scale-Invariant MTF ATR)
-        // Không dùng .max(1e-5) để bảo toàn tỷ lệ delta_kama cho cả token giá siêu nhỏ ($0.000010)
+        // Quy đổi ATR vi mô đối xứng qua căn bậc hai thời gian (Scale-Invariant MTF ATR — DRY với ClimaxReversal 5C-1):
+        // - Lên khung KAMA (`kama_equiv_atr`): triệt tiêu lệch pha khi KAMA ở 15m/1h còn ATR ở 1m/3m/5m.
+        // - Xuống khung cơ sở (`base_equiv_atr`): chính quy hóa mẫu số CLV chống khuếch đại nhiễu 1-tick ($0.000010 vẫn bất biến).
         let kama_tf_mins = config.indicators.kama.timeframe.to_minutes().max(1) as f64;
         let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
+        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
         let kama_equiv_atr = current_atr * (kama_tf_mins / atr_tf_mins).max(1.0).sqrt();
-        if !kama_equiv_atr.is_finite() || kama_equiv_atr <= 0.0 {
+        let base_equiv_atr = current_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        if !kama_equiv_atr.is_finite()
+            || kama_equiv_atr <= 0.0
+            || !base_equiv_atr.is_finite()
+            || base_equiv_atr <= 0.0
+        {
             return None;
         }
 
@@ -129,8 +138,12 @@ impl TacticalScanner for TrendPBScanner {
         }
         let is_long = dir_force >= min_force;
 
-        let max_dist = pb_cfg.max_pullback_dist_atr.clamp(0.50, 3.50);
-        let inval_floor = pb_cfg.invalidation_buffer_atr.clamp(0.10, 1.50);
+        // Guard is_finite() tường minh trước .clamp() vì f64::NAN.clamp(a, b) trả về NaN và vô hiệu mọi phép < / >
+        if !pb_cfg.max_pullback_dist_atr.is_finite() || !pb_cfg.invalidation_buffer_atr.is_finite() {
+            return None;
+        }
+        let max_dist = pb_cfg.max_pullback_dist_atr.clamp(0.25, 3.25);
+        let inval_floor = pb_cfg.invalidation_buffer_atr.clamp(0.00, 1.00);
         let delta_kama = if is_long {
             (close - kama_mid) / kama_equiv_atr
         } else {
@@ -146,9 +159,15 @@ impl TacticalScanner for TrendPBScanner {
         }
 
         // =========================================================================
-        // BƯỚC 3: NẾN ĐỠ NHỊP HỒI (CLV LƯỠNG CỰC [-1, +1]) & GIỮ CẤU TRÚC 2 NẾN
+        // BƯỚC 3: NẾN ĐỠ NHỊP HỒI (CLV CHÍNH QUY HÓA CHỐNG 1-TICK) & CẤU TRÚC 2 NẾN
         // =========================================================================
-        let clv = ((2.0 * close - (high + low)) / tr_span).clamp(-1.0, 1.0);
+        // Chính quy hóa mẫu số bằng `tr_span.max(base_equiv_atr)` (`5C2-RegCLV`):
+        // - Khi tr_span >= base_equiv_atr: giữ nguyên 100% CLV chuẩn (0 thiệt điểm khi đấu thầu MomentumIgnition).
+        // - Khi tr_span < base_equiv_atr: dìm mượt theo tỷ lệ `tr_span / base_equiv_atr`, diệt nhiễu 1-tick mà vẫn giữ VCP.
+        if !pb_cfg.min_clv.is_finite() {
+            return None;
+        }
+        let clv = ((2.0 * close - (high + low)) / tr_span.max(base_equiv_atr)).clamp(-1.0, 1.0);
         let clv_dir = if is_long { clv } else { -clv };
         let min_clv = pb_cfg.min_clv.clamp(0.10, 0.90);
         if clv_dir < min_clv || (is_long && close < prev_low) || (!is_long && close > prev_high) {
@@ -183,11 +202,14 @@ impl TacticalScanner for TrendPBScanner {
         };
 
         let raw_score = ((0.5 * f_setup + 0.5 * f_conv) * flow_penalty).clamp(0.0, 1.0);
-        if raw_score < pb_cfg.min_activation_score {
+        if !pb_cfg.min_activation_score.is_finite() || raw_score < pb_cfg.min_activation_score {
             return None;
         }
 
         // Neo SL cấu trúc dưới đáy / trên đỉnh cụm 2 nến (i-1, i) + đệm ATR
+        if !pb_cfg.struct_sl_buffer_atr.is_finite() {
+            return None;
+        }
         let buffer = current_atr * pb_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
         let (signal_type, raw_sl) = if is_long {
             (SignalType::Long, low.min(prev_low) - buffer)

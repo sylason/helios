@@ -152,7 +152,7 @@ mod tests {
             panic!("AdxParams::timeframe phải là ParamDefinition::Options");
         }
 
-        // Bất biến KamaParams: short_period.max (18) < long_period.min (20) & mọi dải chia hết step
+        // Bất biến KamaParams: short_period.max (18) < long_period.min (20) & neo Vĩ mô 15m, 1h (Tiểu chặng 5C-2 cắt điểm mù 4h)
         let kama_defs = KamaParams::parameter_defs();
         match (&kama_defs[0].1, &kama_defs[1].1) {
             (
@@ -165,6 +165,16 @@ mod tests {
                 assert!(*s_max < *l_min, "KamaParams::short_period.max phải nhỏ hơn long_period.min");
             }
             other => panic!("KamaParams period phải là Range, nhận {:?}", other),
+        }
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &kama_defs[2].1 {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert!(str_values.contains(&"15m"));
+            assert!(str_values.contains(&"1h"));
+            assert!(!str_values.contains(&"4h"), "KamaParams không được chứa 4h (Tiểu chặng 5C-2 đồng bộ 15m/1h với Adx & NAtr)");
+            assert!(!str_values.contains(&"1m"), "KamaParams không được chứa 1m");
+            assert!(!str_values.contains(&"5m"), "KamaParams không được chứa 5m");
+        } else {
+            panic!("KamaParams::timeframe phải là ParamDefinition::Options");
         }
     }
 

@@ -399,11 +399,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
         );
     }
 
-    // Chặng 2E + 3A: Xác minh bảng dải & step 11-20 bước của 6 gen TacticalPullbackParams
+    // Chặng 2E + 3A + 5C-2 (5C2-RegCLV): Xác minh bảng dải & step của 6 gen TacticalPullbackParams
     let expected_pb_genes: [(&str, f64, f64, f64); 6] = [
         ("tactical_sniper.pullback.min_directional_force", 0.025, 0.30, 0.025),
-        ("tactical_sniper.pullback.max_pullback_dist_atr", 0.50, 3.50, 0.25),
-        ("tactical_sniper.pullback.invalidation_buffer_atr", 0.10, 1.50, 0.10),
+        ("tactical_sniper.pullback.max_pullback_dist_atr", 0.25, 3.25, 0.20),
+        ("tactical_sniper.pullback.invalidation_buffer_atr", 0.00, 1.00, 0.10),
         ("tactical_sniper.pullback.max_boundary_z", 0.60, 2.60, 0.10),
         ("tactical_sniper.pullback.min_clv", 0.10, 0.90, 0.05),
         ("tactical_sniper.pullback.struct_sl_buffer_atr", 0.10, 2.50, 0.20),

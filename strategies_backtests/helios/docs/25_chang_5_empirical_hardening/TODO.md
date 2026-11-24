@@ -41,7 +41,11 @@
   - Quy đổi đa khung $\sqrt{\Delta t}$ đồng nhất (`kama_equiv_atr` DRY với `TrendPB` cho `disp_atr`; `base_equiv_atr` cho `peak_range_atr`).
   - Tách bạch 2 trục Cao trào trực giao cụm 2 nến `(i-1, i)`: thêm gen `min_climax_range_atr` (`1.00..3.40, step = 0.15`, `+1` DNA ➔ giữ **`DNA_WIDTH = 68`**) Universal Crypto/Forex/Stocks + hồi sinh `climax_vol_threshold` 100% thuần Volume khi `vol_sma > 0` (miễn trừ Forex `vol_sma <= 0/NaN`).
   - Nâng đáy `z_score_threshold` lên `1.80` (`1.80..4.50, step = 0.15`) tách hẳn `RangeOscillator`, và chuyển `peak_range_atr` + `peak_vol_ratio` sang Trụ 1 xóa triệt để bug `(1 - f_conv) = 0` nuốt Volume khi `CLV = 1.0`.
-- [ ] **5C-2:** Đánh giá lại thời điểm vào nhịp hồi của `TrendPullback` (ca #024 -> #025, #031) sau khi `5B-2` hoàn tất.
+- [x] **5C-2 (`5C2-RegCLV` — Hoàn tất `2026-11-24`):** Gia cố `TrendPullback` & đồng bộ Vĩ mô `KamaParams` (`0` gen DNA mới — **`DNA_WIDTH = 68` giữ nguyên**, `0` số ma thuật, `0` vách đá cứng):
+  - Chính quy hóa mẫu số `CLV` bằng `tr_span.max(base_equiv_atr)` (`trend_pb.rs`, quy đổi $\sqrt{\Delta t}$ DRY với `5C-1`) ➔ triệt tiêu lỗi khuếch đại nhiễu 1-tick (`#31: 0.16x -> 0.160 < 0.20`), bảo toàn mượt VCP (`#30: 0.64x -> 0.461`, `87.2%..93.4%` survival mọi `ATR period 5..60`), và giữ `CLV_reg ≡ CLV` 100% khi đấu thầu với `MomentumIgnition`.
+  - Cắt điểm mù 239 phút `"4h"` khỏi `KamaParams.timeframe` (`subset = "15m, 1h"`, đồng bộ 100% với `AdxParams` & `NAtrParams`, lợi ích kép cho `TrendPB` & `ClimaxReversal`).
+  - Cân chỉnh 2 biên vùng đón `KAMA`: `max_pullback_dist_atr` `[0.25..3.25, step 0.20]` & `invalidation_buffer_atr` `[0.00..1.00, step 0.10]`, và bịt lỗ hổng `NaN.clamp()` tường minh bằng `.is_finite()`.
+  - Verification (`38/38` targeted tests PASS, 0 warnings): `config::tests` (6/6), `test_trend_pb` (10/10, gồm 2 regression tests mới `5C-2`), `test_reversal` (15/15), `test_strategy_lifecycle` (7/7).
 - [ ] **5C-3:** Kiểm toán cụm lệnh `MomentumIgnition` điểm thấp (#01–#05, `Vol_Z < 0`, `Conf ~ 0.10`); tối ưu lọc nhiễu đầu sóng mà vẫn giữ nguyên khả năng bắt sóng lớn (#008, #014, #020).
 - [ ] **5C-4:** Rà soát toàn diện `RangeOscillator`, `AbsorptionScout` và toàn bộ bảng `min–max–step` của 68 gen DNA đảm bảo bao phủ mọi trường hợp khả thi vật lý (Crypto/Forex/Stock/Memecoin), không có vùng chết vô nghĩa.
 - [ ] **Test Cases 5C:**
