@@ -1,22 +1,25 @@
-//! # MOMENTUM IGNITION SCANNER (MOMENTUM_IGN — CHẶNG 2A)
+//! # MOMENTUM IGNITION SCANNER (MOMENTUM_IGN — TIỂU CHẶNG 5C-3: `5C3-Coherent+`)
 //!
 //! ## 1. Mục đích nghiệp vụ:
-//! Bắt đúng thời điểm giá **bùng nổ thoát khỏi vùng nén biến động** (Momentum Breakout)
-//! dựa trên hành vi thị trường thực tế qua 4 lớp tuần tự không chồng chéo:
-//! 1. **Thời điểm kích hoạt (`Rising Edge` + `Prior Squeeze`):** Lò xo đã tích lũy nén ở nến trước,
-//!    và cây nến hiện tại là **nến đầu tiên** đóng cửa vượt biên Bollinger vi mô (`bb_mom`).
-//! 2. **Xác nhận lực thật & thanh khoản (`Candle Conviction` + `Volume`):** Nến đủ độ lớn theo ATR,
-//!    đóng cửa dứt khoát sát đỉnh/đáy (không rút râu giả), và có khối lượng vượt trung bình
-//!    (`vol_z_score > 0` hoặc `vol_1m > vol_sma_1m` khi `vol_z_score` khung MTF chưa kịp đóng nến).
-//! 3. **Tránh rủi ro vĩ mô & đu đỉnh (`Safety Guards`):** Không lao ngược lực đẩy vĩ mô (`dir_force`),
-//!    và không mua/bán đuổi khi nến đầu tiên đã phóng quá xa ngoài biên (`max_breakout_extension_atr`).
-//! 4. **Chấm điểm 2 trụ trực giao & phát hiện bẫy xả (`Orderflow Soft Penalty`):**
-//!    - Trụ 1 (`w_breakout`): Độ dứt khoát thân nến (`BOP`) kết hợp áp lực Mua/Bán chủ động (`orderflow_imbalance`).
-//!      + Trên Crypto có `TakerBuyVolume`: nếu phe Taker đánh ngược hướng nến phá vỡ (`flow_dir < 0`),
-//!        áp dụng **Soft Penalty bình phương** `(1 + flow_dir)^2` để hạ gục Bull/Bear Trap mà không tạo vách đá.
-//!      + Trên Forex / dữ liệu lịch sử cũ (`orderflow_imbalance` là `NaN`): tự động chấm thuần bằng `BOP`,
-//!        không pha tạp hay đếm trùng `CLV` — bảo đảm 1 phiên bản Universal duy nhất.
-//!    - Trụ 2 (`1 - w_breakout`): Cường độ bùng nổ khối lượng (`vol_z_score`).
+//! Bắt đúng thời điểm giá **bùng nổ thoát khỏi vùng nén biến động vi mô** (Momentum Breakout)
+//! dựa trên hành vi thị trường thực tế qua 4 bước tuần tự không chồng chéo (6 gen DNA trực giao):
+//! 1. **Nén đồng trục `bb_mom` & Rising Edge 2 chiều:** Tính `prior_mom_squeeze` ở `O(1)` từ
+//!    `(prev_bb_mom_u, prev_bb_mom_l, prev_bb_mom_atr, sensors.bb_mom_nbdev)` qua helper dùng chung
+//!    `compute_squeeze_point` (khử Split-Brain với `MarketMatrixV3`, không Phanh-Ga với `AbsorptionScout`).
+//!    Rising Edge 2 chiều chống bắn đúp & chống band MTF co ngược:
+//!    - Long: `close > bb_mom_u && prev_close <= prev_bb_mom_u.min(bb_mom_u)`
+//!    - Short: `close < bb_mom_l && prev_close >= prev_bb_mom_l.max(bb_mom_l)`
+//! 2. **1 Thước `base_equiv_atr`, `RegCLV` & Trần `true_range`:**
+//!    - Quy đổi `base_equiv_atr = atr / sqrt(T_atr / T_base)` (DRY 100% với `5C-1` & `5C-2`).
+//!    - `RegCLV = (2C - H - L) / candle_range.max(base_equiv_atr)` loại nến que tăm mượt mà không cần gen cứng.
+//!    - Trần `true_range <= max_breakout_extension_atr * base_equiv_atr` chặn cả Blow-Off kiệt sức lẫn Gap qua đêm.
+//! 3. **Chặn ngược lực vĩ mô (`dir_force`):** Explicit `NaN` guard trên `matrix.directional_force[i]`,
+//!    cấm lao ngược lực đẩy vĩ mô vượt `max_adverse_force`.
+//! 4. **Chấm điểm Residual Boost công bằng 100% Crypto = Forex + `vol_pen` mềm + SL cấu trúc:**
+//!    - `f_base = reg_clv_dir`, `f_conv = f_base + 0.5 * (1 - f_base) * flow_dir.clamp(0, 1)`.
+//!    - Khi `has_volume`: chặn nến chết `current_vol <= 0.0`, `f_score = f_conv + 0.5 * (1 - f_conv) * f_vol`,
+//!      nhân `flow_pen * vol_pen`.
+//!    - Khi `!has_volume` (Forex `0-vol`): chạy đủ 100% lực `f_conv * flow_pen`.
 //!
 //! ## 2. Thiết lập vị thế:
 //! - Long: `suggested_sl` neo dưới đáy nến bùng nổ (`Low[i] - buffer * ATR`).
@@ -28,7 +31,7 @@ use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
 use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
 use crate::config::HeliosConfigV3;
-use crate::sensors::normalizer::{sat_unbounded, convex_combine};
+use crate::sensors::normalizer::sat_unbounded;
 use crate::risk::RiskManager;
 
 pub struct MomentumIgnitionScanner;
@@ -57,21 +60,45 @@ impl TacticalScanner for MomentumIgnitionScanner {
         let mom_cfg = &config.tactical_sniper.momentum;
 
         // =====================================================================
-        // BƯỚC 1: XÁC ĐỊNH ĐÚNG THỜI ĐIỂM (NÉN LÒ XO + NẾN ĐẦU TIÊN VƯỢT BIÊN)
-        // Mục đích: Chỉ kích hoạt khi thị trường có sự tích lũy trước đó và nến i
-        // vừa cắt qua dải BB vi mô lần đầu tiên, tránh mua/bán đuổi ở nến 2, 3, 4.
+        // BƯỚC 1: GUARD OHLCV, CONFIG & NÉN VI MÔ ĐỒNG TRỤC + RISING EDGE 2 CHIỀU
         // =====================================================================
+        // Guard is_finite() tường minh trước mọi .clamp() để chống IEEE 754 NaN.clamp() bypass
+        if !mom_cfg.squeeze_threshold.is_finite()
+            || !mom_cfg.min_clv.is_finite()
+            || !mom_cfg.max_adverse_force.is_finite()
+            || !mom_cfg.max_breakout_extension_atr.is_finite()
+            || !mom_cfg.vol_z_threshold.is_finite()
+            || !mom_cfg.struct_sl_buffer_atr.is_finite()
+            || !mom_cfg.min_activation_score.is_finite()
+            || mom_cfg.max_breakout_extension_atr <= 0.0
+            || mom_cfg.vol_z_threshold <= 0.0
+            || mom_cfg.struct_sl_buffer_atr <= 0.0
+        {
+            return None;
+        }
+
+        let min_squeeze = mom_cfg.squeeze_threshold.clamp(0.05, 0.95);
+        let min_clv = mom_cfg.min_clv.clamp(0.05, 0.95);
+        let max_adverse = mom_cfg.max_adverse_force.clamp(0.0, 0.50);
+        let max_ext = mom_cfg.max_breakout_extension_atr.max(0.50);
+        let vol_thresh = mom_cfg.vol_z_threshold.max(0.10);
+        let buffer_mult = mom_cfg.struct_sl_buffer_atr.max(0.10);
+        let min_act = mom_cfg.min_activation_score.clamp(0.0, 1.0);
+
         let bb_mom_u = sensors.bb_mom_upper.get(i).copied().unwrap_or(f64::NAN);
         let bb_mom_l = sensors.bb_mom_lower.get(i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_u = sensors.bb_mom_upper.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
+        let prev_bb_mom_atr = sensors.bb_mom_atr.get(prev_i).copied().unwrap_or(f64::NAN);
+        let atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
-        let open = tick.opens()[i];
-        let high = tick.highs()[i];
-        let low = tick.lows()[i];
-        let close = tick.closes()[i];
-        let prev_close = tick.closes()[prev_i];
-        let current_vol = tick.volumes()[i];
+        let open = tick.opens().get(i).copied().unwrap_or(f64::NAN);
+        let high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
+        let low = tick.lows().get(i).copied().unwrap_or(f64::NAN);
+        let close = tick.closes().get(i).copied().unwrap_or(f64::NAN);
+        let prev_close = tick.closes().get(prev_i).copied().unwrap_or(f64::NAN);
+        let current_vol = tick.volumes().get(i).copied().unwrap_or(f64::NAN);
+        let candle_range = high - low;
 
         if !bb_mom_u.is_finite()
             || !bb_mom_l.is_finite()
@@ -82,115 +109,97 @@ impl TacticalScanner for MomentumIgnitionScanner {
             || !low.is_finite()
             || !close.is_finite()
             || !prev_close.is_finite()
-            || close <= 0.0
+            || high < low
+            || close <= 1e-12
+            || low <= 1e-12
+            || prev_close <= 1e-12
+            || !candle_range.is_finite()
+            || candle_range <= 1e-12
+            || !atr.is_finite()
+            || atr <= 0.0
         {
             return None;
         }
 
-        let prior_squeeze = matrix.squeeze_intensity.get(prev_i).copied().unwrap_or(0.0);
-        let min_squeeze = mom_cfg.squeeze_threshold.clamp(0.05, 0.95);
-        if !prior_squeeze.is_finite() || prior_squeeze < min_squeeze {
-            return None; // Không có giai đoạn nén năng lượng trước đó hoặc dữ liệu squeeze bất thường -> nhường xu hướng tiếp diễn cho TrendPullback
+        // Nén vi mô đồng trục với bb_mom (khử Split-Brain với MarketMatrixV3 & không Phanh-Ga với AbsorptionScout)
+        let prior_mom_squeeze = crate::matrix::regime::compute_squeeze_point(
+            prev_bb_mom_u,
+            prev_bb_mom_l,
+            prev_bb_mom_atr,
+            sensors.bb_mom_nbdev,
+        );
+        if !prior_mom_squeeze.is_finite() || prior_mom_squeeze < min_squeeze {
+            return None;
         }
 
-        let is_long_candidate = close > bb_mom_u && prev_close <= prev_bb_mom_u;
-        let is_short_candidate = close < bb_mom_l && prev_close >= prev_bb_mom_l;
+        // Rising Edge 2 chiều: chặn bắn đúp và chặn dải MTF co ngược qua giá đóng cửa nến trước
+        let is_long_candidate = close > bb_mom_u && prev_close <= prev_bb_mom_u.min(bb_mom_u);
+        let is_short_candidate = close < bb_mom_l && prev_close >= prev_bb_mom_l.max(bb_mom_l);
         if !is_long_candidate && !is_short_candidate {
             return None;
         }
 
         // =====================================================================
-        // BƯỚC 2: XÁC NHẬN LỰC NẾN THẬT & THANH KHOẢN
-        // Mục đích: Loại bỏ nến giả rút râu (Shooting Star / Hammer) và nến chết
-        // thanh khoản; dùng thêm vol_sma 1m để cứu Rising Edge khi vol_z khung 3m/5m trễ.
+        // BƯỚC 2: 1 THƯỚC `base_equiv_atr`, `RegCLV` & TRẦN `true_range`
         // =====================================================================
-        let atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
-        let raw_vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(f64::NAN);
-        if !atr.is_finite() || atr <= 0.0 || !raw_vol_z.is_finite() {
+        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
+        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
+        let base_equiv_atr = atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
             return None;
         }
 
-        let candle_range = (high - low).max(1e-12);
-        let min_range_mult = if mom_cfg.min_ignition_range_atr <= 0.0 {
-            0.60
-        } else {
-            mom_cfg.min_ignition_range_atr.max(0.10)
-        };
-        if candle_range < min_range_mult * atr {
-            return None; // Nến que tăm quá nhỏ so với ATR, thiếu xung lực thực tế
-        }
-
-        let clv = (2.0 * close - high - low) / candle_range;
-        let min_clv = if mom_cfg.min_clv <= 0.0 {
-            0.20
-        } else {
-            mom_cfg.min_clv.clamp(0.05, 0.90)
-        };
-
-        let signal_type = if is_long_candidate && close > open && clv >= min_clv {
+        // RegCLV chính quy hóa mẫu số bằng base_equiv_atr: loại nến que tăm mượt mà, không cần gen cứng
+        let reg_clv =
+            ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
+        let signal_type = if is_long_candidate && close > open && reg_clv >= min_clv {
             SignalType::Long
-        } else if is_short_candidate && close < open && clv <= -min_clv {
+        } else if is_short_candidate && close < open && reg_clv <= -min_clv {
             SignalType::Short
         } else {
-            return None; // Nến đóng cửa ngược màu hoặc rút râu mạnh -> bẫy Fakeout
+            return None; // Nến đóng cửa ngược màu, rút râu mạnh hoặc que tăm nhiễu -> bẫy Fakeout
         };
 
-        // Chặn nến chết thanh khoản lúc nửa đêm, nhưng cho qua nếu vol 1m thực tế đã bùng nổ vượt vol_sma
-        // dù vol_z_score khung 3m/5m chưa kịp cập nhật đúng phút cắt biên Rising Edge.
-        let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
-        let has_micro_vol_surge =
-            vol_sma.is_finite() && vol_sma > 0.0 && current_vol.is_finite() && current_vol > vol_sma;
-        if raw_vol_z <= 0.0 && !has_micro_vol_surge {
+        // Chặn Blow-Off kiệt sức lẫn Gap qua đêm (Chứng khoán/Forex) bằng True Range bất biến atr.timeframe
+        let true_range = candle_range
+            .max((high - prev_close).abs())
+            .max((low - prev_close).abs());
+        if !true_range.is_finite() || true_range > base_equiv_atr * max_ext {
             return None;
         }
 
         // =====================================================================
-        // BƯỚC 3: PHÒNG TRÁNH RỦI RO VĨ MÔ & ĐU ĐỈNH/ĐÁY CLIMAX
-        // Mục đích: Cấm lao ngược lực định hướng vĩ mô mạnh và không vào lệnh khi
-        // nến đầu tiên đã phóng quá xa khỏi biên BB vi mô.
+        // BƯỚC 3: CHẶN NGƯỢC LỰC VĨ MÔ (`dir_force`)
         // =====================================================================
+        if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
+            return None;
+        }
         let dir_force = matrix.directional_force_or(i, sensors);
         if !dir_force.is_finite() {
             return None;
         }
-        let max_adverse = mom_cfg.max_adverse_force.clamp(0.0, 0.50);
         match signal_type {
             SignalType::Long if dir_force < -max_adverse => return None,
             SignalType::Short if dir_force > max_adverse => return None,
             _ => {}
         }
 
-        let dist = match signal_type {
-            SignalType::Long => close - bb_mom_u,
-            SignalType::Short => bb_mom_l - close,
-        };
-        let max_ext = if mom_cfg.max_breakout_extension_atr <= 0.0 {
-            1.50
-        } else {
-            mom_cfg.max_breakout_extension_atr.max(0.50)
-        };
-        if dist > atr * max_ext {
-            return None; // Vượt quá xa biên -> rủi ro Climax đảo chiều ngay sau khi khớp
-        }
-
         // =====================================================================
-        // BƯỚC 4: CHẤM ĐIỂM ĐẤU THẦU 2 TRỤ TRỰC GIAO & SOFT ORDERFLOW PENALTY
-        // Mục đích: Cung cấp điểm chất lượng liên tục [0, 1] cho Arbiter đấu thầu;
-        // tự động giảm mạnh điểm nếu Orderflow (Taker) đang xả ngầm ngược hướng nến.
+        // BƯỚC 4: RESIDUAL BOOST CÔNG BẰNG CRYPTO = FOREX + `vol_pen` MỀM + SL CẤU TRÚC
         // =====================================================================
-        let f_body = match signal_type {
-            SignalType::Long => (close - open) / candle_range,
-            SignalType::Short => (open - close) / candle_range,
+        let f_base = match signal_type {
+            SignalType::Long => reg_clv,
+            SignalType::Short => -reg_clv,
         }
         .clamp(0.0, 1.0);
 
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
-        let (f_conviction, flow_penalty) = if flow_imb.is_finite() {
+        let (f_conv, flow_pen) = if flow_imb.is_finite() {
             let flow_dir = match signal_type {
                 SignalType::Long => flow_imb,
                 SignalType::Short => -flow_imb,
             };
-            let f_conv = 0.5 * (f_body + flow_dir.clamp(0.0, 1.0));
+            let f_conv = f_base + 0.5 * (1.0 - f_base) * flow_dir.clamp(0.0, 1.0);
             // Phạt mềm bình phương (2 * TakerShare)^2 khi phe Taker bán/mua ngược chiều:
             // nhẹ tay quanh vùng nhiễu 48% (0.92x), triệt hạ mạnh Bull/Bear Trap <= 25% (0.25x).
             let penalty = if flow_dir < 0.0 {
@@ -200,36 +209,41 @@ impl TacticalScanner for MomentumIgnitionScanner {
             };
             (f_conv, penalty)
         } else {
-            // Forex / dữ liệu lịch sử không có TakerBuyVolume: giữ thuần độ đặc thân nến
-            (f_body, 1.0)
+            // Forex / dữ liệu lịch sử không có TakerBuyVolume: giữ thuần f_base công bằng 100%
+            (f_base, 1.0)
         };
 
-        let vol_thresh = if mom_cfg.vol_z_threshold <= 0.0 {
-            2.0
+        let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
+        let raw_vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(f64::NAN);
+        // Hợp đồng thanh khoản thống nhất 5/5 scanner: chống nhầm Crypto ngủ đông 20p thành Forex
+        let has_volume = (vol_sma.is_finite() && vol_sma > 0.0) || raw_vol_z.is_finite();
+
+        let raw_score = if has_volume {
+            if !current_vol.is_finite() || current_vol <= 0.0 {
+                return None;
+            }
+            let f_vol = if raw_vol_z.is_finite() {
+                sat_unbounded(raw_vol_z, vol_thresh)
+            } else {
+                0.0
+            };
+            let f_score = f_conv + 0.5 * (1.0 - f_conv) * f_vol;
+            let vol_pen = if vol_sma.is_finite() && vol_sma > 0.0 {
+                (current_vol / vol_sma).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            (f_score * flow_pen * vol_pen).clamp(0.0, 1.0)
         } else {
-            mom_cfg.vol_z_threshold.max(0.10)
+            // Forex 0-vol: chạy đủ 100% lực ngang Crypto trung tính
+            (f_conv * flow_pen).clamp(0.0, 1.0)
         };
-        let f_vol = sat_unbounded(raw_vol_z, vol_thresh);
 
-        let w_break = if mom_cfg.w_breakout <= 0.0 {
-            0.50
-        } else {
-            mom_cfg.w_breakout.clamp(0.10, 0.90)
-        };
-        let raw_score =
-            (convex_combine(&[f_conviction, f_vol], &[w_break, 1.0 - w_break]) * flow_penalty)
-                .clamp(0.0, 1.0);
-
-        if raw_score < mom_cfg.min_activation_score {
+        if !raw_score.is_finite() || raw_score < min_act {
             return None;
         }
 
         // Đặt Stop Loss cấu trúc bảo vệ dưới đáy / trên đỉnh cây nến kích hoạt
-        let buffer_mult = if mom_cfg.struct_sl_buffer_atr <= 0.0 {
-            0.50
-        } else {
-            mom_cfg.struct_sl_buffer_atr.max(0.10)
-        };
         let buffer = atr * buffer_mult;
         let raw_sl = match signal_type {
             SignalType::Long => low - buffer,

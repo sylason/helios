@@ -46,21 +46,28 @@
   - Cắt điểm mù 239 phút `"4h"` khỏi `KamaParams.timeframe` (`subset = "15m, 1h"`, đồng bộ 100% với `AdxParams` & `NAtrParams`, lợi ích kép cho `TrendPB` & `ClimaxReversal`).
   - Cân chỉnh 2 biên vùng đón `KAMA`: `max_pullback_dist_atr` `[0.25..3.25, step 0.20]` & `invalidation_buffer_atr` `[0.00..1.00, step 0.10]`, và bịt lỗ hổng `NaN.clamp()` tường minh bằng `.is_finite()`.
   - Verification (`38/38` targeted tests PASS, 0 warnings): `config::tests` (6/6), `test_trend_pb` (10/10, gồm 2 regression tests mới `5C-2`), `test_reversal` (15/15), `test_strategy_lifecycle` (7/7).
-- [ ] **5C-3:** Kiểm toán cụm lệnh `MomentumIgnition` điểm thấp (#01–#05, `Vol_Z < 0`, `Conf ~ 0.10`); tối ưu lọc nhiễu đầu sóng mà vẫn giữ nguyên khả năng bắt sóng lớn (#008, #014, #020).
-- [ ] **5C-4:** Rà soát toàn diện `RangeOscillator`, `AbsorptionScout` và toàn bộ bảng `min–max–step` của 68 gen DNA đảm bảo bao phủ mọi trường hợp khả thi vật lý (Crypto/Forex/Stock/Memecoin), không có vùng chết vô nghĩa.
-- [ ] **Test Cases 5C:**
-  - [x] Regression tests `5C-1` (`tests/scanner/test_reversal.rs`: `test_reversal_5c1_blocks_slow_bleed_and_allows_two_bar_climax` & `test_reversal_5c1_scale_invariance_across_kama_and_atr_timeframes`, kèm `config::tests`, `test_trend_pb`, `test_strategy_lifecycle` — `36/36` targeted tests PASS, 0 warnings).
-  - [ ] Boundary test toàn bộ DNA genes ở biên `min` và biên `max` (0 panic, 0 NaN/Inf, không vô hiệu hóa chốt chặn sinh tồn).
+- [x] **5C-3 (`5C3-Coherent+` — Hoàn tất `2026-11-25` qua Swarm Wave 1):** Tái cấu trúc đồng trục `MomentumIgnition` & `VolZScore` realtime (`-3` DNA ➔ `65` DNA trước 5D):
+  - Tách helper `compute_squeeze_point` (DRY `matrix/regime.rs`), nạp `bb_mom_atr` + `bb_mom_nbdev` ở `init()`, tính `prior_mom_squeeze` ở `O(1)` khử Split-Brain & Phanh-Ga.
+  - Rising Edge 2 chiều (`prev_close <= prev_bb_mom_u.min(bb_mom_u)` / `.max()`) chặn cả bắn đúp `1m` lẫn band co MTF; 1 thước `base_equiv_atr` cho `RegCLV` (xóa `min_ignition_range_atr`) & trần `true_range` (`[1.80..5.40, step 0.20]`); `VolZScoreParams` realtime `Timeframe::T1m` (`lookback [15..300, step 15]`, xóa `timeframe` + constant-volume guard chống `InfeasibleIndicator` trên Forex); Residual Boost công bằng Crypto = Forex (xóa `w_breakout`) + `vol_pen` mềm.
+- [x] **5C-4 (`5C4-Final` — Hoàn tất `2026-11-25` qua Swarm Wave 1):** Gia cố `AbsorptionScout`, `RangeOscillator` & Audit toàn bộ bảng DNA (`+0` DNA):
+  - `AbsorptionScout`: Universal Forex `0-vol` & dummy `vol=1`, `RegCLV` DRY, Residual Boost công bằng + `vol_pen` lớp ngoài `raw_score`, xóa `has_micro_vol_surge`, đủ guard `.is_finite()` & `low <= 1e-12`.
+  - `RangeOscillator`: `RegCLV` DRY, sửa `squeeze.unwrap_or(f64::NAN)`, đồng bộ `has_volume`, đủ guard `.is_finite()` & `prev_*`.
+  - Audit DNA: cắt `"4h"` khỏi `BbandsParams.timeframe` (`"5m, 15m, 1h"`), gom `AtrParams.period` thành `[8..60, step 2]` (`26` bước, `default = 14` khớp lưới).
+- [x] **Test Cases 5C:**
+  - [x] Regression tests `5C-1` (`tests/scanner/test_reversal.rs`: `36/36` targeted tests PASS, 0 warnings).
+  - [x] Regression tests `5C-2` (`tests/scanner/test_trend_pb.rs`: `38/38` targeted tests PASS, 0 warnings).
+  - [x] Regression tests `5C-3` & `5C-4` (`test_momentum` 26/26, `test_absorption` 23/23, `test_range` 25/25, `matrix` 14/14, `config::tests` 6/6 — 0 warnings).
+  - [x] Boundary test toàn bộ DNA genes ở biên `min` (`0.0`), `mid` (`0.5`) và `max` (`1.0`) (`test_all_dna_genes_min_max_boundaries_safe` trong `test_strategy_lifecycle.rs` — PASS, 0 panic, 0 NaN/Inf).
 
 ---
 
-## 🔹 Tiểu Chặng 5D: Gia Cố `Risk V4` (Khóa Lãi Fixed-TP & Gồng Sóng Lớn)
-- [ ] **5D-1:** Thiết kế & kiểm chứng cơ chế khóa lãi cho nhánh **Fixed-TP** (`RangeOsc` / `Reversal`) giải quyết triệt để ca #009 (`MFE +25.3% = 58% TP` ➔ đóng âm `-6.7%`) mà không siết nhầm nhiễu `+8%–10% ROE`.
-- [ ] **5D-2:** Phân tích và tối ưu đệm Trailing Stop cho nhánh **Open-Runner** (`MomentumIgnition` / `TrendPB` / `Absorption`) trên sóng `Impulsive Trend` (ca #020 & #025) để gồng được sóng `+75%..+200% ROE`.
-- [ ] **5D-3:** Chốt trạng thái `Cooldown` (mặc định tắt hoặc chỉ giữ làm tùy chọn bảo vệ cực đoan) và rà soát lại `Impulse Stagnation` / `Zombie Z3+`.
-- [ ] **Test Cases 5D:**
-  - [ ] Unit test Fixed-TP đạt ngưỡng `% TP` tự kéo SL lên `Net BE` (giữ nguyên Monotonic Ratchet & chống `-2021`).
-  - [ ] Unit test lệnh Open-Runner trong sóng mở rộng không bị quét sớm bởi nhiễu bình thường và giữ lãi mượt khi sóng đảo chiều.
+## 🔹 Tiểu Chặng 5D: Gia Cố `Risk V4` (Khóa Lãi Fixed-TP & Gồng Sóng Lớn) (✅ Hoàn tất `2026-11-25` qua Swarm Wave 2 — `DNA_WIDTH = 67`)
+- [x] **5D-1 (`5D1-TpRatchet`):** Tách Nhánh A Fixed-TP sang `calculate_fixed_tp_profit_lock_dist` (`+1` DNA trực giao `tp_be_ratio [0.35..0.85, step 0.05]`, `default = 0.55`), khóa `max(net_be_dist, peak_dist - activation_dist)` (liên tục $C^0$, 0% Phanh-Ga, chống front-run `85%..99% TP` mà không siết nhiễu đầu phiên).
+- [x] **5D-2 (`5D2-AsymptoticChandelier`):** Nâng cấp Nhánh B Open-Runner: `[be_trigger_r..mega_trend_r]` chạy `100% Pure Chandelier + Net BE` (hết bóp chết nhịp hồi đầu 38%–50%), vượt `mega_trend_r` mới kích sàn tiệm cận `sat_unbounded(peak_r - mega_r, mega_r) * mega_lock` chống Parabolic V-Dump (0 phá `bot_engine`).
+- [x] **5D-3 (`5D3-StagDna+`):** Đưa `TacticalMomentumParams.stagnation_exit_bars` vào DNA (`[4..20, step 2]`, `default = 6`, `+1` DNA ➔ tổng `DNA_WIDTH = 67`); sửa lỗi Wall-Clock Weekend & tương thích `HeliosBridge` Live/Paper bằng `dt[..=i].partition_point` (`O(log N)`, 0% lookahead); Defense-in-Depth lọc `final_tp` ở `entry.rs`; chốt `enable_re_entry_cooldown = false`.
+- [x] **Test Cases 5D:**
+  - [x] Unit & regression tests `5D-1` & `5D-2` (`test_trailing_stop.rs`: `5D1-TpRatchet` & `5D2-AsymptoticChandelier` chống Parabolic V-Dump).
+  - [x] Regression test `5D-3` (`test_stagnant_release.rs`: `test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting` — `risk` 21/21 PASS, `test_strategy_lifecycle` 8/8 PASS, 0 warnings).
 
 ---
 

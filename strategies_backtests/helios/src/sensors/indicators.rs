@@ -90,7 +90,7 @@ pub struct HeliosSensors {
     pub mdi: Arc<Vec<f64>>,
     pub kama_mid: Arc<Vec<f64>>,
 
-    // --- Volatility & Squeeze (đồng trục BbandsParams: 5m..4h) ---
+    // --- Volatility & Squeeze (đồng trục BbandsParams: 5m..1h) ---
     pub bb_upper: Arc<Vec<f64>>,
     pub bb_middle: Arc<Vec<f64>>,
     pub bb_lower: Arc<Vec<f64>>,
@@ -100,6 +100,10 @@ pub struct HeliosSensors {
     pub bb_nbdev: f64,
     pub bb_mom_upper: Arc<Vec<f64>>,
     pub bb_mom_lower: Arc<Vec<f64>>,
+    /// ATR đồng khung & chu kỳ với `bbands_momentum` để tính `prior_mom_squeeze` trực giao tại O(1) (Tiểu chặng 5C-3)
+    pub bb_mom_atr: Arc<Vec<f64>>,
+    /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_mom_upper/bb_mom_lower` (gắn liền 1:1 tránh lệch khi hot-swap DNA)
+    pub bb_mom_nbdev: f64,
 
     // --- Absorption Sensor (Volume SMA) ---
     pub vol_sma: Arc<Vec<f64>>,
@@ -139,6 +143,8 @@ impl Default for HeliosSensors {
             bb_nbdev: 2.0,
             bb_mom_upper: Arc::default(),
             bb_mom_lower: Arc::default(),
+            bb_mom_atr: Arc::default(),
+            bb_mom_nbdev: 2.0,
             vol_sma: Arc::default(),
             atr_sl: Arc::default(),
             base_bar_secs: 0.0,

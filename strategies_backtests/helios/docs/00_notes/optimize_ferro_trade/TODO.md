@@ -6,7 +6,7 @@
 
 ## 🏁 Step 0: Đo Baseline Benchmark & Flamegraph Cho Backtest Đơn Lẻ (`benchmark_ferro_flamegraph.rs`)
 - [x] Tạo file mới `trading_bot/bot_engine/examples/benchmark_ferro_flamegraph.rs` bám sát cấu hình thực tế của `walk_forward_smart_seed.rs` (`ETHUSDT`, 40 ngày = `57.600` nến 1m, 9 timeframes `HELIOS_REQUIRED_TIMEFRAMES`, vốn `$60`, đòn bẩy `20x`, phí `0.04%`, đầy đủ `QuoteVolume`/`TakerBuyVolume`/`TradeCount`), đo trên 1 bộ DNA duy nhất (1 Cold + 1 Warm + vòng lặp 50 Cold / 200 Warm cho Flamegraph).
-- [ ] Chạy và ghi nhận số liệu Baseline gốc (Thời gian Cold ms/run, Warm ms/run, phân rã chi phí) vào `ROADMAP_AND_PROGRESS.md`.
+- [x] Chạy và ghi nhận số liệu Baseline gốc (`Setup+MTF: 66.18 ms`, `Avg Cold: 153.086 ms`, `Avg Warm: 69.192 ms`, `Indicator Calc: ~83.894 ms`) vào `ROADMAP_AND_PROGRESS.md`.
 
 ---
 

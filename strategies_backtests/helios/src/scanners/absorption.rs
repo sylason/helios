@@ -1,28 +1,29 @@
-//! # ABSORPTION SCOUT SCANNER (CHẶNG 2B — KISS + PURE ORDERFLOW)
+//! # ABSORPTION SCOUT SCANNER (TIỂU CHẶNG 5C-4 — 5C4-FINAL • KISS • UNIVERSAL)
 //!
 //! ## 1. Bản chất nghiệp vụ (First-Principles):
 //! Săn các pha **hấp thụ thanh khoản chủ động (Liquidity Absorption / Spring & Upthrust)** chỉ khi thị trường
 //! đang **nén biến động (Squeeze Compression)** — tách biệt hoàn toàn với `MomentumIgnition` (chờ phá vỡ biên)
 //! và `RangeOscillator` (giao dịch hộp cấu trúc khi hết nén / đi ngang rộng):
 //! - **Long (Spring Absorption):** Râu nến quét thanh khoản ở biên dưới vùng nén (`pct_b_low <= max_bound`),
-//!   nhưng lực cầu hấp thụ kéo giá đóng cửa rút chân mạnh (`CLV >= min_clv`) quay về lại nửa dưới dải nén
+//!   nhưng lực cầu hấp thụ kéo giá đóng cửa rút chân mạnh (`RegCLV >= min_clv`) quay về lại nửa dưới dải nén
 //!   (`0.0 <= pct_b_close`, `close <= bb_middle`).
 //! - **Short (Upthrust Absorption):** Râu nến quét lên biên trên vùng nén (`pct_b_high >= 1.0 - max_bound`),
-//!   nhưng lực cung đè đầu đẩy giá đóng cửa giảm (`CLV <= -min_clv`) quay về nửa trên dải nén
+//!   nhưng lực cung đè đầu đẩy giá đóng cửa giảm (`RegCLV <= -min_clv`) quay về nửa trên dải nén
 //!   (`pct_b_close <= 1.0`, `close >= bb_middle`).
 //!
-//! ## 2. Kiến trúc 4 bước tuần tự (Không đạo hàm trễ MTF, 1 bản Universal):
-//! 1. **Vệ sinh OHLC & Đúng bối cảnh nén:** Chặn dữ liệu `NaN/Inf`, nến phẳng (`<= 1e-12` chuẩn cho cả token
-//!    siêu nhỏ `$0.00001`), ép buộc `squeeze >= squeeze_threshold` và dải BB đủ rộng vượt phí sàn + 1 ATR.
-//! 2. **Hình thái rút râu giữ phòng:** Đóng cửa hồi vào lại bên trong nửa phòng tương ứng (`[0.0, mid]` / `[mid, 1.0]`)
-//!    và đạt lực rút chân `CLV >= min_clv`, không dùng trần phụ `spring_tolerance`.
-//! 3. **Thanh khoản thực & Không cản tàu:** Chấp nhận `vol_z_score > 0` hoặc `vol_1m > vol_sma_1m` (cứu phút
-//!    kích hoạt 1m khi cảm biến MTF chưa kịp đóng bar), đồng thời chặn bắt dao rơi qua `directional_force`.
-//! 4. **Chấm điểm 2 trụ + Orderflow Soft Penalty:**
-//!    - Trụ 1 (`squeeze_weight`): Cường độ nén (`f_sqz`).
-//!    - Trụ 2 (`1 - squeeze_weight`): Trung bình khối lượng (`f_vol`) và đồng thuận dòng tiền (`f_flow_conv`).
-//!    - Crypto có `TakerBuyVolume`: cộng hưởng + phạt mềm bình phương `(1 + flow_dir)^2` khi Taker xả ngược chiều.
-//!    - Forex / Chứng khoán / dữ liệu cũ (`orderflow_imbalance` là `NaN`): tự động chấm thuần `CLV`, không pha tạp.
+//! ## 2. Kiến trúc 4 bước tuần tự (Không đạo hàm trễ MTF, 1 bản Universal Crypto = Forex):
+//! 1. **Vệ sinh OHLC, DNA & Đúng bối cảnh nén:** Dùng `.get(i).copied()`, chặn `NaN/Inf` cho cả OHLC lẫn 7 gen DNA,
+//!    nến phẳng (`<= 1e-12` chuẩn cho cả token `$0.00001`), quy đổi `base_equiv_atr` ($\sqrt{\Delta t}$),
+//!    ép buộc `squeeze >= squeeze_threshold` và dải BB đủ rộng vượt phí sàn + 1 ATR.
+//! 2. **Hình thái rút râu giữ phòng (`RegCLV`):** Đóng cửa hồi vào lại bên trong nửa phòng tương ứng (`[0.0, mid]` / `[mid, 1.0]`)
+//!    và đạt lực rút chân chuẩn hóa `RegCLV` theo `candle_range.max(base_equiv_atr)` để diệt nhiễu 1-tick mà vẫn bảo toàn Spring.
+//! 3. **Thanh khoản đồng bộ 5/5 & Không cản tàu:** Hợp đồng chung `has_volume = (vol_sma > 0) || raw_vol_z.is_finite()`,
+//!    chặn nến chết `0-vol` khi `has_volume`, miễn trừ sạch trên Forex `0-vol` & broker dummy `vol == 1.0`, đồng thời chặn
+//!    `matrix.directional_force[i]` tường minh `NaN` và bắt dao rơi ngược xu hướng lớn.
+//! 4. **Chấm điểm Residual Boost công bằng 100% + Outer `vol_pen`:**
+//!    - `f_flow_conv = reg_clv_dir + 0.5 * (1 - reg_clv_dir) * flow_dir.clamp(0, 1)` (Crypto 50/50 == Forex).
+//!    - `f_absorption = f_flow_conv + 0.5 * (1 - f_flow_conv) * f_vol` khi `has_volume` (dummy/neutral == Forex `100%`).
+//!    - Nhân `vol_pen = (current_vol / vol_sma).clamp(0, 1)` ở **lớp ngoài cùng `raw_score`** (chống lách luật `squeeze_weight = 0.90`).
 
 use ferro_trade::strategy::TickContext;
 use crate::sensors::HeliosSensors;
@@ -54,14 +55,27 @@ impl TacticalScanner for AbsorptionScanner {
         let abs_cfg = &config.tactical_sniper.absorption;
 
         // =====================================================================
-        // BƯỚC 1: VỆ SINH OHLC & KIỂM TRA BỐI CẢNH NÉN BIẾN ĐỘNG + PHÍ SÀN
-        // Mục đích: Bảo vệ tuyệt đối khỏi NaN/Inf, giữ nguyên độ chính xác CLV
-        // cho tài sản giá siêu nhỏ ($0.00001), và đảm bảo chỉ bắn trong pha nén.
+        // BƯỚC 1: VỆ SINH OHLC, DNA & KIỂM TRA BỐI CẢNH NÉN BIẾN ĐỘNG + PHÍ SÀN
+        // Mục đích: Bảo vệ tuyệt đối khỏi NaN/Inf (kể cả mọi tham số DNA trước .clamp()),
+        // giữ nguyên độ chính xác cho token siêu nhỏ ($0.00001), quy đổi base_equiv_atr,
+        // và đảm bảo chỉ bắn trong pha nén.
         // =====================================================================
-        let open = tick.opens()[i];
-        let high = tick.highs()[i];
-        let low = tick.lows()[i];
-        let close = tick.closes()[i];
+        if !abs_cfg.squeeze_threshold.is_finite()
+            || !abs_cfg.vol_z_threshold.is_finite()
+            || !abs_cfg.min_activation_score.is_finite()
+            || !abs_cfg.struct_sl_buffer_atr.is_finite()
+            || !abs_cfg.max_adverse_force.is_finite()
+            || !abs_cfg.min_clv.is_finite()
+            || !abs_cfg.max_boundary_pct_b.is_finite()
+            || !abs_cfg.squeeze_weight.is_finite()
+        {
+            return None;
+        }
+
+        let open = tick.opens().get(i).copied().unwrap_or(f64::NAN);
+        let high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
+        let low = tick.lows().get(i).copied().unwrap_or(f64::NAN);
+        let close = tick.closes().get(i).copied().unwrap_or(f64::NAN);
         let candle_range = high - low;
 
         let raw_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
@@ -74,6 +88,8 @@ impl TacticalScanner for AbsorptionScanner {
             || !high.is_finite()
             || !low.is_finite()
             || !close.is_finite()
+            || low <= 1e-12
+            || high < low
             || close <= 1e-12
             || !candle_range.is_finite()
             || candle_range <= 1e-12
@@ -93,6 +109,14 @@ impl TacticalScanner for AbsorptionScanner {
             return None;
         }
 
+        // Quy đổi ATR xuống khung cơ sở theo căn bậc hai thời gian (DRY 100% với 5C-1/5C-2/5C-3)
+        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
+        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
+        let base_equiv_atr = raw_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
+            return None;
+        }
+
         // Chốt sàn kinh tế (DRY Tiểu chặng 4B-3): Biên độ dải BB tối thiểu phải trang trải nổi 1 ATR + ma sát hiệu dụng (gồm live_spread_pct)
         let bb_width = bb_upper - bb_lower;
         let risk_base = &config.risk_management.risk_base;
@@ -106,24 +130,24 @@ impl TacticalScanner for AbsorptionScanner {
         // BƯỚC 2: NHẬN DIỆN HÌNH THÁI QUÉT RÂU & RÚT CHÂN GIỮ TRONG NỬA PHÒNG
         // Mục đích: Khẳng định có hành vi quét thanh khoản ở biên (%B_low / %B_high)
         // và giá được hấp thụ kéo quay vào trong nửa dải nén [bb_lower..bb_middle]
-        // hoặc [bb_middle..bb_upper] (không phá biên chạy mất).
+        // hoặc [bb_middle..bb_upper] với RegCLV diệt nhiễu 1-tick mà vẫn bảo toàn Spring.
         // =====================================================================
         let pct_b_close = (close - bb_lower) / bb_width;
         let pct_b_low = (low - bb_lower) / bb_width;
         let pct_b_high = (high - bb_lower) / bb_width;
-        let clv = ((2.0 * close - high - low) / candle_range).clamp(-1.0, 1.0);
+        let reg_clv = ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
 
         let max_bound = abs_cfg.max_boundary_pct_b.clamp(0.05, 0.45);
         let min_clv = abs_cfg.min_clv.clamp(0.10, 0.90);
 
         let signal_type = if pct_b_low <= max_bound
-            && clv >= min_clv
+            && reg_clv >= min_clv
             && pct_b_close >= 0.0
             && close <= bb_middle
         {
             SignalType::Long
         } else if pct_b_high >= (1.0 - max_bound)
-            && clv <= -min_clv
+            && reg_clv <= -min_clv
             && pct_b_close <= 1.0
             && close >= bb_middle
         {
@@ -133,22 +157,24 @@ impl TacticalScanner for AbsorptionScanner {
         };
 
         // =====================================================================
-        // BƯỚC 3: XÁC NHẬN THANH KHOẢN & CHẶN BẮT DAO RƠI NGƯỢC XU HƯỚNG LỚN
-        // Mục đích: Đảm bảo cú rút râu có dòng tiền tham gia (vol_z MTF > 0 hoặc
-        // vol 1m > vol_sma 1m để không bỏ lỡ phút rút râu) và lực đẩy vĩ mô
-        // không quá hung hãn ngược chiều lệnh.
+        // BƯỚC 3: XÁC NHẬN THANH KHOẢN ĐỒNG BỘ 5/5 & CHẶN BẮT DAO RƠI NGƯỢC SÓNG
+        // Mục đích: Hợp đồng Universal has_volume chạy mượt trên Forex (0-vol) &
+        // broker dummy (vol == 1.0), chặn nến chết 0-vol trên sàn hoạt động, và
+        // chặn directional_force[i] tường minh NaN / vượt ngưỡng lực ngược chiều.
         // =====================================================================
         let raw_vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(f64::NAN);
         let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
-        let current_vol = tick.volumes()[i];
+        let current_vol = tick.volumes().get(i).copied().unwrap_or(f64::NAN);
 
-        let has_positive_vol_z = raw_vol_z.is_finite() && raw_vol_z > 0.0;
-        let has_micro_vol_surge =
-            vol_sma.is_finite() && vol_sma > 0.0 && current_vol.is_finite() && current_vol > vol_sma;
-        if !has_positive_vol_z && !has_micro_vol_surge {
+        let has_volume = (vol_sma.is_finite() && vol_sma > 0.0) || raw_vol_z.is_finite();
+        if has_volume && (!current_vol.is_finite() || current_vol <= 0.0) {
             return None;
         }
 
+        // Nếu matrix.directional_force[i] tường minh là NaN/Inf thì chặn thẳng, tránh bị fallback nuốt thành 0.0
+        if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
+            return None;
+        }
         let dir_force = matrix.directional_force_or(i, sensors);
         if !dir_force.is_finite() {
             return None;
@@ -161,18 +187,22 @@ impl TacticalScanner for AbsorptionScanner {
         }
 
         // =====================================================================
-        // BƯỚC 4: CHẤM ĐIỂM ĐẤU THẦU 2 TRỤ + ORDERFLOW SOFT PENALTY & SL CẤU TRÚC
-        // Mục đích: Trả về xác suất tự tin liên tục [0, 1] cho Arbiter đấu thầu;
-        // tự động giảm điểm mượt nếu dữ liệu TakerBuyVolume cho thấy phe chủ động
-        // đang xả ngược hướng rút râu (tránh bẫy hấp thụ giả trên Crypto).
+        // BƯỚC 4: CHẤM ĐIỂM RESIDUAL BOOST CÔNG BẰNG + OUTER VOL_PEN & SL CẤU TRÚC
+        // Mục đích: Trả về xác suất tự tin liên tục [0, 1] công bằng 100% giữa
+        // Forex 0-vol, broker dummy vol == 1.0 và Crypto trung tính; nhân vol_pen
+        // ở lớp ngoài cùng raw_score để chống lách luật khi squeeze_weight = 0.90.
         // =====================================================================
         let f_sqz = sat_unbounded(squeeze, sqz_thresh);
         let vol_thresh = abs_cfg.vol_z_threshold.clamp(0.50, 3.50);
-        let f_vol = sat_unbounded(raw_vol_z, vol_thresh);
+        let f_vol = if raw_vol_z.is_finite() {
+            sat_unbounded(raw_vol_z, vol_thresh)
+        } else {
+            0.0
+        };
 
-        let clv_dir = match signal_type {
-            SignalType::Long => clv,
-            SignalType::Short => -clv,
+        let reg_clv_dir = match signal_type {
+            SignalType::Long => reg_clv,
+            SignalType::Short => -reg_clv,
         }
         .clamp(0.0, 1.0);
 
@@ -182,7 +212,8 @@ impl TacticalScanner for AbsorptionScanner {
                 SignalType::Long => flow_imb,
                 SignalType::Short => -flow_imb,
             };
-            let f_conv = 0.5 * (clv_dir + flow_dir.clamp(0.0, 1.0));
+            // Residual Boost: Crypto 50/50 (flow_dir = 0) ngang điểm tuyệt đối Forex; thuận dòng cộng nửa khoảng trống
+            let f_conv = reg_clv_dir + 0.5 * (1.0 - reg_clv_dir) * flow_dir.clamp(0.0, 1.0);
             let penalty = if flow_dir < 0.0 {
                 (1.0 + flow_dir).clamp(0.0, 1.0).powi(2)
             } else {
@@ -190,15 +221,29 @@ impl TacticalScanner for AbsorptionScanner {
             };
             (f_conv, penalty)
         } else {
-            // Forex / Chứng khoán / dữ liệu lịch sử không có TakerBuyVolume: thuần CLV
-            (clv_dir, 1.0)
+            // Forex / Chứng khoán / dữ liệu lịch sử không có TakerBuyVolume: thuần RegCLV
+            (reg_clv_dir, 1.0)
         };
 
-        let f_absorption = 0.5 * (f_vol + f_flow_conv);
+        let (f_absorption, vol_pen) = if has_volume {
+            // Residual Boost thanh khoản: khi vol_z <= 0 (f_vol = 0), giữ nguyên f_flow_conv để ngang điểm Forex/dummy
+            let f_abs = f_flow_conv + 0.5 * (1.0 - f_flow_conv) * f_vol;
+            let v_pen = if vol_sma.is_finite() && vol_sma > 0.0 {
+                (current_vol / vol_sma).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            (f_abs, v_pen)
+        } else {
+            // Forex 0-vol: không phạt thanh khoản, dùng thuần f_flow_conv
+            (f_flow_conv, 1.0)
+        };
+
         let w_sqz = abs_cfg.squeeze_weight.clamp(0.10, 0.90);
-        let raw_score =
-            (convex_combine(&[f_sqz, f_absorption], &[w_sqz, 1.0 - w_sqz]) * flow_penalty)
-                .clamp(0.0, 1.0);
+        let raw_score = (convex_combine(&[f_sqz, f_absorption], &[w_sqz, 1.0 - w_sqz])
+            * flow_penalty
+            * vol_pen)
+            .clamp(0.0, 1.0);
 
         if raw_score < abs_cfg.min_activation_score {
             return None;

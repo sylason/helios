@@ -83,7 +83,8 @@ pub struct BbandsParams {
     /// Độ rộng độ lệch chuẩn phục vụ độc quyền AbsorptionScout (squeeze_intensity đã khử triệt tiêu nbdev)
     #[dna(min = 1.5, max = 3.0, step = 0.25)]
     pub nbdev: f64,
-    #[dna(subset = "5m, 15m, 1h, 4h")]
+    /// 🧭 Tiểu chặng 5C-4: Cắt điểm mù 239 phút của 4h, đồng bộ dải khung chiến thuật (5m, 15m, 1h)
+    #[dna(subset = "5m, 15m, 1h")]
     pub timeframe: Timeframe,
 }
 
@@ -97,13 +98,13 @@ impl Default for BbandsParams {
     }
 }
 
-/// Cảm biến Dải Bollinger Vi Mô Độc Lập cho Momentum Ignition (TODO-AUDIT-NEW-169)
+/// Cảm biến Dải Bollinger Vi Mô Độc Lập cho Momentum Ignition (TODO-AUDIT-NEW-169, Tiểu chặng 5C-3)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct BbandsMomentumParams {
     #[dna(min = 10.0, max = 50.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(min = 1.5, max = 3.0, step = 0.5)]
+    #[dna(min = 1.5, max = 3.0, step = 0.25)]
     pub nbdev: f64,
     #[dna(subset = "1m, 3m, 5m, 10m")]
     pub timeframe: Timeframe,
@@ -121,7 +122,8 @@ impl Default for BbandsMomentumParams {
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct AtrParams {
-    #[dna(min = 5.0, max = 60.0, step = 1.0)]
+    /// Tiểu chặng 5C-4: Chu kỳ thước ATR vi mô (8..60, step 2 -> 26 bước, đồng bộ NAtrParams)
+    #[dna(min = 8.0, max = 60.0, step = 2.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
     #[dna(subset = "1m, 3m, 5m")]
@@ -206,21 +208,19 @@ impl Default for PriceZScoreParams {
     }
 }
 
-/// Cảm biến Đột biến Khối lượng Vi mô (Dùng cho Momentum Ignition & Absorption)
+/// Cảm biến Đột biến Khối lượng Vi mô Realtime trên khung cơ sở (Tiểu chặng 5C-3: 15..300 nến, Step 15 -> 19 bước)
+/// Khử độ trễ đóng băng MTF cho cả Momentum Ignition & Absorption; không gắn `deny_unknown_fields` để JSON champion cũ có `"timeframe"` vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct VolZScoreParams {
-    #[dna(min = 20.0, max = 400.0, step = 5.0)]
+    #[dna(min = 15.0, max = 300.0, step = 15.0)]
     #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub lookback: usize,
-    #[dna(subset = "1m, 3m, 5m")]
-    pub timeframe: Timeframe,
 }
 
 impl Default for VolZScoreParams {
     fn default() -> Self {
         Self {
-            lookback: 50,
-            timeframe: Timeframe::T5m,
+            lookback: 60,
         }
     }
 }

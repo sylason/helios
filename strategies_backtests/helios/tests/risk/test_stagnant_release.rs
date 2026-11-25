@@ -222,3 +222,103 @@ fn test_momentum_impulse_stagnation_uses_r_unit_not_roe() {
     RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_pb, &sensors, false);
     assert!(!actions_pb.iter().any(|a| matches!(a, Action::ClosePosition { .. })));
 }
+
+#[test]
+fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
+    let im = IndicatorManager::new();
+    let mut config = HeliosConfigV3::default();
+    config.risk_management.stop_management.max_stagnant_hold_bars = 30;
+    config.risk_management.stop_management.be_trigger_r = 1.20;
+    config.risk_management.stop_management.mega_trend_r = 3.50;
+
+    // 1. Mô phỏng khoảng nghỉ cuối tuần 48 giờ trên Forex/Stocks:
+    //    Bars 0..=50 cách nhau 1 phút; Bar 51 nhảy +48 giờ (+172_800 giây).
+    let len = 60;
+    let start_ns: i64 = 1_767_225_600_000_000_000;
+    let mut dt_weekend = Vec::with_capacity(len);
+    for k in 0..len {
+        let extra_gap = if k >= 51 { 48 * 3600 * 1_000_000_000i64 } else { 0 };
+        dt_weekend.push(start_ns + (k as i64) * 60_000_000_000 + extra_gap);
+    }
+    let raw_weekend = RawDataCache {
+        datetime: Arc::new(dt_weekend.clone()),
+        open: Arc::new(vec![102.0; len]),
+        high: Arc::new(vec![103.0; len]),
+        low: Arc::new(vec![101.0; len]),
+        close: Arc::new(vec![102.0; len]),
+        volume: Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+    };
+    let dv_weekend = DataView::new(raw_weekend);
+
+    let mut sensors = HeliosSensors::default();
+    sensors.atr_sl = Arc::new(vec![2.0; len]);
+    let mut matrix = MarketMatrixV3::default();
+    matrix.chaos_index = Arc::new(vec![0.10; len]);
+
+    // Đỉnh được lập tại bar 50 (Thứ Sáu); hiện tại là bar 51 (Thứ Hai sau 48h nghỉ):
+    // Số nến thực tế trôi qua = 1 (< 30) -> KHÔNG ĐƯỢC đóng oan Zombie!
+    let mut t_weekend = make_trade(1, 1.0, 100.0, 95.0, 95.0, 104.0, 45, 50, "TREND_PB");
+    t_weekend.peak_timestamp = Some(dt_weekend[50] / 1_000_000);
+    let trades_weekend = vec![t_weekend];
+    let mut actions_weekend = SmallVec::new();
+    let mut tick_weekend = TickContext {
+        i: 51,
+        equity: 1000.0,
+        data_view: &dv_weekend,
+        indicator_manager: &im,
+        trades: &trades_weekend,
+        last_closed_trade: None,
+        actions: &mut actions_weekend,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_weekend, &sensors, false);
+    assert!(
+        !actions_weekend.iter().any(|a| matches!(a, Action::ClosePosition { .. })),
+        "5D-3: Khoảng nghỉ cuối tuần 48h chỉ là 1 nến thực tế (effective_stagnant_bars == 1 < 30), KHÔNG được đóng oan Zombie!"
+    );
+
+    // 2. Mô phỏng HeliosBridge Live/Paper chỉ có `peak_timestamp` (peak_bar == 0 do rolling buffer / restart):
+    //    Đỉnh thực tế ở bar 45 (cách bar 50 đúng 5 nến < 30) -> KHÔNG đóng oan!
+    let dv_live = DataView::new(make_cache(len, 103.0, 101.0, 102.0));
+    let mut t_live_fresh = make_trade(2, 1.0, 100.0, 95.0, 95.0, 104.0, 0, 0, "TREND_PB");
+    t_live_fresh.peak_timestamp = Some(45 * 60_000);
+    let trades_live_fresh = vec![t_live_fresh];
+    let mut actions_live_fresh = SmallVec::new();
+    let mut tick_live_fresh = TickContext {
+        i: 50,
+        equity: 1000.0,
+        data_view: &dv_live,
+        indicator_manager: &im,
+        trades: &trades_live_fresh,
+        last_closed_trade: None,
+        actions: &mut actions_live_fresh,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_live_fresh, &sensors, false);
+    assert!(
+        !actions_live_fresh.iter().any(|a| matches!(a, Action::ClosePosition { .. })),
+        "5D-3: HeliosBridge có peak_timestamp ở bar 45 (5 nến < 30) phải giữ lệnh kể cả khi peak_bar == 0!"
+    );
+
+    // 3. Ngược lại, HeliosBridge có peak_timestamp cũ ở bar 10 (cách bar 50 đúng 40 nến >= 30) -> PHẢI đóng Zombie!
+    let mut t_live_stale = make_trade(3, 1.0, 100.0, 95.0, 95.0, 104.0, 0, 49, "TREND_PB");
+    t_live_stale.peak_timestamp = Some(10 * 60_000);
+    let trades_live_stale = vec![t_live_stale];
+    let mut actions_live_stale = SmallVec::new();
+    let mut tick_live_stale = TickContext {
+        i: 50,
+        equity: 1000.0,
+        data_view: &dv_live,
+        indicator_manager: &im,
+        trades: &trades_live_stale,
+        last_closed_trade: None,
+        actions: &mut actions_live_stale,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_live_stale, &sensors, false);
+    assert!(
+        matches!(actions_live_stale.first(), Some(Action::ClosePosition { .. })),
+        "5D-3: HeliosBridge có peak_timestamp ở bar 10 (40 nến >= 30) PHẢI đóng Zombie!"
+    );
+}

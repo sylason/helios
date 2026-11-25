@@ -2,6 +2,37 @@
 
 use crate::sensors::HeliosSensors;
 
+/// 🚀 1A. TÍNH 1 ĐIỂM CƯỜNG ĐỘ NÉN SQUEEZE TRỰC GIAO (DRY giữa `MarketMatrixV3` & `MomentumIgnitionScanner` — Tiểu chặng 5C-3)
+/// Chuẩn hóa hoàn toàn độc lập với `nbdev`:
+///   ratio = ((bu - bl) / nbdev) / (1.5 * atr) = (2 * sigma) / (1.5 * ATR)
+///   squeeze = 1.0 / (1.0 + ratio * ratio) ∈ [0.0, 1.0]
+/// - Khớp 1:1 chuẩn Carter BB(2.0) / KC(1.5): tại ratio = 1.0 -> squeeze = 0.50.
+/// - Honest NaN Policy: trả `f64::NAN` trung thực khi dữ liệu đầu vào `NaN`/`±Inf`, `nbdev <= 0`,
+///   `bu < bl`, hoặc `atr < 0` để tầng `Gatekeeper` nhận diện đúng `DataAnomaly`.
+/// - Nến phẳng hợp lệ (`atr == 0.0`, hữu hạn): trả `0.0` (không chia cho 0, không bịa nén giả).
+#[inline]
+pub fn compute_squeeze_point(bu: f64, bl: f64, atr: f64, nbdev: f64) -> f64 {
+    if !nbdev.is_finite()
+        || nbdev <= 0.0
+        || !bu.is_finite()
+        || !bl.is_finite()
+        || !atr.is_finite()
+        || bu < bl
+        || atr < 0.0
+    {
+        return f64::NAN;
+    }
+    if atr == 0.0 {
+        return 0.0;
+    }
+    let ratio = ((bu - bl) / nbdev) / (1.5 * atr);
+    if ratio.is_finite() {
+        (1.0 / (1.0 + ratio * ratio)).clamp(0.0, 1.0)
+    } else {
+        f64::NAN
+    }
+}
+
 /// 🚀 1. CƯỜNG ĐỘ NÉN SQUEEZE TRỰC GIAO (CHẶNG 4A — PA 3B+ & HONEST NaN POLICY)
 /// Chuẩn hóa hoàn toàn độc lập với `bbands.nbdev` (khử nhiễu chéo với `AbsorptionScout`):
 ///   ratio = ((bb_upper - bb_lower) / bb_nbdev) / (1.5 * bb_atr) = (2 * sigma) / (1.5 * ATR)
@@ -24,21 +55,7 @@ pub fn compute_squeeze_intensity(sensors: &HeliosSensors) -> Vec<f64> {
         let bl = sensors.bb_lower.get(i).copied().unwrap_or(f64::NAN);
         let atr = sensors.bb_atr.get(i).copied().unwrap_or(f64::NAN);
 
-        let sqz = if !bu.is_finite() || !bl.is_finite() || !atr.is_finite() || bu < bl || atr < 0.0 {
-            f64::NAN
-        } else if atr == 0.0 {
-            0.0
-        } else {
-            let bb_w = bu - bl;
-            let ratio = (bb_w / sensors.bb_nbdev) / (1.5 * atr);
-            if ratio.is_finite() {
-                (1.0 / (1.0 + ratio * ratio)).clamp(0.0, 1.0)
-            } else {
-                f64::NAN
-            }
-        };
-
-        squeeze_intensity.push(sqz);
+        squeeze_intensity.push(compute_squeeze_point(bu, bl, atr, sensors.bb_nbdev));
     }
 
     squeeze_intensity

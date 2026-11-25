@@ -67,10 +67,13 @@ pub fn prepare_entry_order(
         return None;
     }
 
+    let sanitized_tp = decision.final_tp.filter(|&tp| {
+        tp.is_finite() && tp > 0.0 && ((is_long && tp > price) || (!is_long && tp < price))
+    });
     let tag = decision.winning_scanner.map(|s| s.as_str().to_string());
     let policy = RiskPolicy::FixedPrice {
         sl_price: Some(initial_sl),
-        tp_price: decision.final_tp,
+        tp_price: sanitized_tp,
     };
 
     Some(EntryPlan {

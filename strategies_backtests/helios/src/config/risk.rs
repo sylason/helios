@@ -102,16 +102,21 @@ impl Default for RiskBaseParams {
     }
 }
 
-/// 🛡️ CƠ CHẾ QUẢN LÝ LỆNH MỞ & TRAILING STOP V4 (7 GEN DNA TRỰC GIAO 100%)
+/// 🛡️ CƠ CHẾ QUẢN LÝ LỆNH MỞ & TRAILING STOP V4 (8 GEN DNA TRỰC GIAO 100%)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct RiskStopParams {
     // =========================================================================
-    // 1. KHÓA LÃI TRƠN PHI THỨ NGUYÊN THEO ĐƠN VỊ 1R (3 GEN)
+    // 1. KHÓA LÃI TRƠN PHI THỨ NGUYÊN THEO ĐƠN VỊ 1R & TIẾN ĐỘ TP (4 GEN)
     // =========================================================================
-    /// 1. Ngưỡng R kích hoạt Hòa Vốn Ròng (Net BE) & bắt đầu khóa lãi (0.60 -> 1.80 R, Step 0.10 -> 12 bước)
+    /// 1. Ngưỡng R kích hoạt Hòa Vốn Ròng (Net BE) & bắt đầu khóa lãi cho Nhánh B Open-Runner (0.60 -> 1.80 R, Step 0.10 -> 12 bước)
     #[dna(min = 0.60, max = 1.80, step = 0.10)]
     #[serde(default = "default_be_trigger_r")]
     pub be_trigger_r: f64,
+
+    /// 1b. Tỷ lệ tiến độ đường tới TP kích hoạt Net BE & khoảng thở cho Nhánh A Fixed-TP (0.35 -> 0.85, Step 0.05 -> 10 bước)
+    #[dna(min = 0.35, max = 0.85, step = 0.05)]
+    #[serde(default = "default_tp_be_ratio")]
+    pub tp_be_ratio: f64,
 
     /// 2. Ngưỡng R bước vào chế độ Siêu Sóng Mega Trend (2.50 -> 6.50 R, Step 0.25 -> 16 bước)
     /// Tách biệt hoàn toàn khỏi `be_trigger_r` (max 1.80) để mẫu số nội suy >= 0.70, triệt tiêu chia cho 0.
@@ -200,6 +205,7 @@ impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
             be_trigger_r: default_be_trigger_r(),
+            tp_be_ratio: default_tp_be_ratio(),
             mega_trend_r: default_mega_trend_r(),
             mega_trend_lock_ratio: default_mega_trend_lock_ratio(),
             tsl_atr_tight: default_tsl_atr_tight(),
@@ -216,6 +222,7 @@ impl Default for RiskStopParams {
 }
 
 fn default_be_trigger_r() -> f64 { 1.20 }
+fn default_tp_be_ratio() -> f64 { 0.55 }
 fn default_mega_trend_r() -> f64 { 3.50 }
 fn default_mega_trend_lock_ratio() -> f64 { 0.55 }
 fn default_tsl_atr_tight() -> f64 { 1.50 }

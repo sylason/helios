@@ -70,9 +70,9 @@ mod tests {
 
     #[test]
     fn test_price_and_vol_zscore_params_dna_independence() {
-        // Tiểu chặng 5C-1: PriceZScoreParams chạy realtime trên base_tf (DNA_WIDTH = 1: chỉ lookback 15..300 step 15)
+        // Tiểu chặng 5C-1 & 5C-3: PriceZScoreParams và VolZScoreParams đều chạy realtime trên base_tf (DNA_WIDTH = 1: chỉ lookback 15..300 step 15)
         assert_eq!(PriceZScoreParams::DNA_WIDTH, 1);
-        assert_eq!(VolZScoreParams::DNA_WIDTH, 2);
+        assert_eq!(VolZScoreParams::DNA_WIDTH, 1);
         assert_eq!(AtrParams::DNA_WIDTH, 2);
 
         // Kiểm tra parameter definitions
@@ -81,9 +81,8 @@ mod tests {
         assert_eq!(p_defs[0].0, "lookback");
 
         let v_defs = VolZScoreParams::parameter_defs();
-        assert_eq!(v_defs.len(), 2);
+        assert_eq!(v_defs.len(), 1);
         assert_eq!(v_defs[0].0, "lookback");
-        assert_eq!(v_defs[1].0, "timeframe");
 
         // Kiểm tra IndicatorsConfig có chứa các khóa độc lập
         let ind_defs = IndicatorsConfig::parameter_defs();
@@ -95,7 +94,7 @@ mod tests {
         assert!(has_price_lookback, "Phải có indicators.price_z_score.lookback");
         assert!(!has_price_tf, "Tiểu chặng 5C-1: PriceZScore chạy realtime trên base_tf, không còn gen timeframe!");
         assert!(has_vol_lookback, "Phải có indicators.vol_z_score.lookback");
-        assert!(has_vol_tf, "Phải có indicators.vol_z_score.timeframe");
+        assert!(!has_vol_tf, "Tiểu chặng 5C-3: VolZScore chạy realtime trên base_tf, không còn gen timeframe!");
     }
 
     #[test]
@@ -112,7 +111,41 @@ mod tests {
             _ => panic!("PriceZScoreParams.lookback phải là ParamDefinition::Range"),
         }
 
+        // Tiểu chặng 5C-3: VolZScoreParams không còn gen timeframe (luôn chạy realtime trên base_tf),
+        // kiểm tra dải lookback (15..300, step 15 -> 19 bước chẵn)
+        let v_defs = VolZScoreParams::parameter_defs();
+        match &v_defs[0].1 {
+            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - 15.0).abs() < 1e-12);
+                assert!((*max - 300.0).abs() < 1e-12);
+                assert!((step.unwrap() - 15.0).abs() < 1e-12);
+            }
+            _ => panic!("VolZScoreParams.lookback phải là ParamDefinition::Range"),
+        }
+
+        // Tiểu chặng 5C-4: BbandsParams cắt điểm mù 4h -> chỉ giữ 5m, 15m, 1h
+        let bb_defs = BbandsParams::parameter_defs();
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &bb_defs[2].1 {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert!(str_values.contains(&"5m"));
+            assert!(str_values.contains(&"15m"));
+            assert!(str_values.contains(&"1h"));
+            assert!(!str_values.contains(&"4h"), "BbandsParams không được chứa 4h (Tiểu chặng 5C-4 cắt điểm mù 239m)");
+            assert_eq!(str_values.len(), 3);
+        } else {
+            panic!("BbandsParams::timeframe phải là ParamDefinition::Options");
+        }
+
+        // Tiểu chặng 5C-4: AtrParams.period (8..60, step 2) & subset 1m, 3m, 5m
         let atr_defs = AtrParams::parameter_defs();
+        match &atr_defs[0].1 {
+            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - 8.0).abs() < 1e-12);
+                assert!((*max - 60.0).abs() < 1e-12);
+                assert!((step.unwrap() - 2.0).abs() < 1e-12);
+            }
+            _ => panic!("AtrParams.period phải là ParamDefinition::Range"),
+        }
         let atr_tf_def = &atr_defs[1].1;
         if let ferro_trade::optimizer::ParamDefinition::Options { values } = atr_tf_def {
             let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
@@ -279,8 +312,9 @@ mod tests {
             "dynamic_tp_min_gain_pct": 0.002
         });
         let parsed: RiskStopParams = serde_json::from_value(legacy_stop_json).unwrap();
-        assert_eq!(RiskStopParams::DNA_WIDTH, 7);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 8);
         assert!((parsed.be_trigger_r - 1.20).abs() < 1e-12);
+        assert!((parsed.tp_be_ratio - 0.55).abs() < 1e-12);
         assert!((parsed.mega_trend_r - 3.50).abs() < 1e-12);
         assert!((parsed.mega_trend_lock_ratio - 0.60).abs() < 1e-12);
         assert!((parsed.tsl_atr_tight - 1.25).abs() < 1e-12);

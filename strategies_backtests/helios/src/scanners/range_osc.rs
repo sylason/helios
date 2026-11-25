@@ -49,26 +49,41 @@ impl TacticalScanner for RangeOscScanner {
         }
 
         // =========================================================================
-        // BƯỚC 1: GUARD SỐ HỌC, BỐI CẢNH KHÔNG NÉN & CHỐNG NẾN CHẾT THANH KHOẢN
+        // BƯỚC 1: GUARD SỐ HỌC, DNA, BỐI CẢNH KHÔNG NÉN & CHỐNG NẾN CHẾT THANH KHOẢN
         // =========================================================================
+        if !range_cfg.max_squeeze_intensity.is_finite()
+            || !range_cfg.struct_sl_buffer_atr.is_finite()
+            || !range_cfg.max_adverse_force.is_finite()
+            || !range_cfg.min_box_atr.is_finite()
+            || !range_cfg.dead_zone_ratio.is_finite()
+            || !range_cfg.min_clv.is_finite()
+            || !range_cfg.breakout_vol_z.is_finite()
+            || !range_cfg.min_activation_score.is_finite()
+            || !range_cfg.min_rr_ratio.is_finite()
+        {
+            return None;
+        }
+
         let opens = tick.opens();
         let highs = tick.highs();
         let lows = tick.lows();
         let closes = tick.closes();
         let vols = tick.volumes();
 
-        let open = opens[i];
-        let high = highs[i];
-        let low = lows[i];
-        let close = closes[i];
+        let open = opens.get(i).copied().unwrap_or(f64::NAN);
+        let high = highs.get(i).copied().unwrap_or(f64::NAN);
+        let low = lows.get(i).copied().unwrap_or(f64::NAN);
+        let close = closes.get(i).copied().unwrap_or(f64::NAN);
         let candle_range = high - low;
         let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
-        // Chốt <= 1e-12 thay cho .max(1e-5) để bảo toàn độ chính xác CLV/SL cho cả token giá siêu nhỏ ($0.000010)
+        // Chốt <= 1e-12 thay cho .max(1e-5) để bảo toàn độ chính xác RegCLV/SL cho cả token giá siêu nhỏ ($0.000010)
         if !open.is_finite()
             || !high.is_finite()
             || !low.is_finite()
             || !close.is_finite()
+            || low <= 1e-12
+            || high < low
             || close <= 1e-12
             || !candle_range.is_finite()
             || candle_range <= 1e-12
@@ -78,19 +93,30 @@ impl TacticalScanner for RangeOscScanner {
             return None;
         }
 
-        // Tách biệt hoàn toàn với AbsorptionScout (2B): thị trường đang nén chặt thì RangeOscillator rút lui
+        // Quy đổi ATR xuống khung cơ sở theo căn bậc hai thời gian (DRY 100% với 5C-1/5C-2/5C-3/AbsorptionScout)
+        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
+        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
+        let base_equiv_atr = current_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
+            return None;
+        }
+
+        // Tách biệt hoàn toàn với AbsorptionScout (2B): thị trường đang nén chặt hoặc thiếu dữ liệu squeeze (NaN) thì RangeOscillator rút lui
         let max_squeeze = range_cfg.max_squeeze_intensity.clamp(0.30, 0.90);
-        let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
+        let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(f64::NAN);
         if !squeeze.is_finite() || squeeze > max_squeeze {
             return None;
         }
 
-        // Thanh khoản đa thị trường: cho phép nảy biên yên ả (không ép vol_z > 0), chỉ chặn nến chết 0-volume trên sàn đang hoạt động
-        let current_vol = vols[i];
+        // Thanh khoản đa thị trường đồng bộ 5/5 scanner: cho phép nảy biên yên ả (không ép vol_z > 0), chỉ chặn nến chết 0-volume khi sàn có thanh khoản
+        let prev_idx = i.saturating_sub(1);
+        let current_vol = vols.get(i).copied().unwrap_or(f64::NAN);
         let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
-        if !current_vol.is_finite()
-            || (current_vol <= 0.0 && vol_sma.is_finite() && vol_sma > 0.0)
-        {
+        let cur_vz = sensors.vol_z_score.get(i).copied().unwrap_or(f64::NAN);
+        let prev_vz = sensors.vol_z_score.get(prev_idx).copied().unwrap_or(f64::NAN);
+        let has_volume =
+            (vol_sma.is_finite() && vol_sma > 0.0) || cur_vz.is_finite() || prev_vz.is_finite();
+        if has_volume && (!current_vol.is_finite() || current_vol <= 0.0) {
             return None;
         }
 
@@ -98,13 +124,12 @@ impl TacticalScanner for RangeOscScanner {
         // BƯỚC 2: XÁC LẬP HỘP CỐ ĐỊNH [VAL, VAH] & BẰNG CHỨNG ĐI NGANG QUA TRỤC POC
         // =========================================================================
         // Quét cửa sổ cơ sở (i - lookback)..(i - 1) để mốc cản gốc không bị nến i - 1 làm méo (bảo toàn Spring/UTAD 1–2 nến)
-        let prev_idx = i.saturating_sub(1);
         let base_end = prev_idx;
         let mut vah = f64::NEG_INFINITY;
         let mut val = f64::INFINITY;
         for idx in (i - lookback)..base_end {
-            let h = highs[idx];
-            let l = lows[idx];
+            let h = highs.get(idx).copied().unwrap_or(f64::NAN);
+            let l = lows.get(idx).copied().unwrap_or(f64::NAN);
             if h.is_finite() && h > vah {
                 vah = h;
             }
@@ -141,14 +166,20 @@ impl TacticalScanner for RangeOscScanner {
         }
         let edge_thresh = 0.5 * (1.0 + dead_zone);
 
-        // Lực rút chân/đè đầu phi thứ nguyên CLV in [-1.0, +1.0]
-        let clv = ((2.0 * close - high - low) / candle_range).clamp(-1.0, 1.0);
+        // Lực rút chân/đè đầu chuẩn hóa RegCLV in [-1.0, +1.0] theo base_equiv_atr (diệt nhiễu 1-tick)
+        let reg_clv = ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
         let min_clv = range_cfg.min_clv.clamp(0.10, 0.90);
 
-        let prev_low = lows[prev_idx];
-        let prev_high = highs[prev_idx];
-        let prev_close = closes[prev_idx];
-        if !prev_low.is_finite() || !prev_high.is_finite() || !prev_close.is_finite() {
+        let prev_low = lows.get(prev_idx).copied().unwrap_or(f64::NAN);
+        let prev_high = highs.get(prev_idx).copied().unwrap_or(f64::NAN);
+        let prev_close = closes.get(prev_idx).copied().unwrap_or(f64::NAN);
+        if !prev_low.is_finite()
+            || !prev_high.is_finite()
+            || !prev_close.is_finite()
+            || prev_low <= 1e-12
+            || prev_high < prev_low
+            || prev_close <= 1e-12
+        {
             return None;
         }
 
@@ -160,13 +191,13 @@ impl TacticalScanner for RangeOscScanner {
 
         let is_long = if delta_norm <= -dead_zone
             && close >= val
-            && clv >= min_clv
+            && reg_clv >= min_clv
             && low_anchor_norm <= -edge_thresh
         {
             true
         } else if delta_norm >= dead_zone
             && close <= vah
-            && clv <= -min_clv
+            && reg_clv <= -min_clv
             && high_anchor_norm >= edge_thresh
         {
             false
@@ -179,8 +210,8 @@ impl TacticalScanner for RangeOscScanner {
         let mut seen_edge = false;
         let mut poc_recovered = false;
         for idx in (i - lookback)..base_end {
-            let h = highs[idx];
-            let l = lows[idx];
+            let h = highs.get(idx).copied().unwrap_or(f64::NAN);
+            let l = lows.get(idx).copied().unwrap_or(f64::NAN);
             if !h.is_finite() || !l.is_finite() {
                 continue;
             }
@@ -211,7 +242,6 @@ impl TacticalScanner for RangeOscScanner {
         // =========================================================================
         // Chỉ cần kiểm tra trực tiếp tại prev_idx = i - 1 (các nến <= i - 2 nằm trong hộp nên không thể đóng ngoài [VAL, VAH])
         let breakout_vol_z = range_cfg.breakout_vol_z.clamp(1.50, 3.50);
-        let prev_vz = sensors.vol_z_score.get(prev_idx).copied().unwrap_or(f64::NAN);
         if prev_vz.is_finite()
             && prev_vz >= breakout_vol_z
             && ((is_long && prev_close < val) || (!is_long && prev_close > vah))
@@ -236,7 +266,7 @@ impl TacticalScanner for RangeOscScanner {
         // =========================================================================
         // BƯỚC 4: CHẤM ĐIỂM UNIVERSAL ORDERFLOW, SL NGOÀI VÁCH HỘP & R:R HÌNH HỌC
         // =========================================================================
-        let clv_dir = if is_long { clv } else { -clv };
+        let clv_dir = if is_long { reg_clv } else { -reg_clv };
         // Đọc dòng tiền thực tế O(1) từ init() (NaN trên Forex/Chứng khoán -> giữ thuần clv_dir, không phạt oan)
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
         let (f_conv, flow_penalty) = if flow_imb.is_finite() {

@@ -75,7 +75,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 68, "Tiểu chặng 4C-1: DNA_WIDTH phải là 68 (69 - 1 gen sau khi xóa min_confidence_threshold trùng lặp)!");
+    assert_eq!(width, 67, "Chặng 5D (sau 5C-3 + 5C-4 + 5D): DNA_WIDTH phải là 67 (65 + 2 gen: RiskStopParams.tp_be_ratio + Momentum.stagnation_exit_bars)!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
@@ -141,9 +141,10 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
     }
-    // 🛡️ Chặng 3B: Xác minh trọn bộ 7 gen DNA trực giao của RiskStopParams (chia hết step đều đặn)
-    let expected_risk_stop_genes: [(&str, f64, f64, f64); 7] = [
+    // 🛡️ Chặng 3B + 5D: Xác minh trọn bộ 8 gen DNA trực giao của RiskStopParams (chia hết step đều đặn)
+    let expected_risk_stop_genes: [(&str, f64, f64, f64); 8] = [
         ("risk_management.stop_management.be_trigger_r", 0.60, 1.80, 0.10),
+        ("risk_management.stop_management.tp_be_ratio", 0.35, 0.85, 0.05),
         ("risk_management.stop_management.mega_trend_r", 2.50, 6.50, 0.25),
         ("risk_management.stop_management.mega_trend_lock_ratio", 0.30, 0.75, 0.05),
         ("risk_management.stop_management.tsl_atr_tight", 0.50, 4.00, 0.25),
@@ -238,7 +239,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_squeeze_weight, "defs phải chứa tactical_sniper.absorption.squeeze_weight!");
     assert!(has_mom_clv, "defs phải chứa tactical_sniper.momentum.min_clv!");
     assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
-    assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
+    assert!(!has_mom_w_break, "defs KHÔNG được chứa tactical_sniper.momentum.w_breakout sau Tiểu chặng 5C-3!");
     assert!(!has_mom_w_vol, "defs KHÔNG được chứa tactical_sniper.momentum.w_volume sau Chặng 2A!");
     assert!(!has_rsi_mom, "defs KHÔNG được chứa indicators.rsi_momentum sau Chặng 2A!");
     assert!(!has_rsi_rev, "defs KHÔNG được chứa gen ma indicators.rsi_reversal sau Chặng 2D!");
@@ -253,7 +254,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_threshold!");
     assert!(!has_rev_exhaust_vol, "defs KHÔNG được chứa exhaustion_vol_drop theo TODO-AUDIT-H-01!");
     assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
-    assert!(has_mom_w_break, "defs phải chứa tactical_sniper.momentum.w_breakout!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_vol_lb, "defs KHÔNG được chứa matrix.volume_lookback (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_mom_lb, "defs KHÔNG được chứa matrix.momentum_lookback (đã loại bỏ theo TASK-MAT-07)!");
@@ -321,7 +321,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 68, "DNA_WIDTH phải là 68 chiều sau Tiểu chặng 4C-1 (xóa min_confidence_threshold trùng lặp)!");
+    assert_eq!(width, 67, "DNA_WIDTH phải là 67 chiều sau Chặng 5C-3 + 5C-4 + 5D!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -446,9 +446,9 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let (_, mom_ext_attr) = mom_ext_def.unwrap();
     match mom_ext_attr {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.50).abs() < 1e-12, "max_breakout_extension_atr min phải là 0.50");
-            assert!((max - 3.50).abs() < 1e-12, "max_breakout_extension_atr max phải là 3.50");
-            assert_eq!(*step, Some(0.15), "max_breakout_extension_atr step phải là Some(0.15)");
+            assert!((min - 1.80).abs() < 1e-12, "max_breakout_extension_atr min phải là 1.80");
+            assert!((max - 5.40).abs() < 1e-12, "max_breakout_extension_atr max phải là 5.40");
+            assert_eq!(*step, Some(0.20), "max_breakout_extension_atr step phải là Some(0.20)");
         }
         _ => panic!("max_breakout_extension_atr phải là ParamDefinition::Range"),
     }
@@ -458,17 +458,14 @@ fn test_dna_width_and_parameter_defs_integrity() {
         "defs KHÔNG được chứa tactical_sniper.momentum.min_mtf_headroom_rr sau Chặng 2A!"
     );
 
-    let mom_range_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.min_ignition_range_atr"));
-    assert!(mom_range_def.is_some(), "defs phải chứa tactical_sniper.momentum.min_ignition_range_atr!");
-    let (_, mom_range_attr) = mom_range_def.unwrap();
-    match mom_range_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.20).abs() < 1e-12, "min_ignition_range_atr min phải là 0.20");
-            assert!((max - 1.50).abs() < 1e-12, "min_ignition_range_atr max phải là 1.50");
-            assert_eq!(*step, Some(0.10), "min_ignition_range_atr step phải là Some(0.10)");
-        }
-        _ => panic!("min_ignition_range_atr phải là ParamDefinition::Range"),
-    }
+    assert!(
+        defs.iter().all(|(name, _)| !name.contains("tactical_sniper.momentum.min_ignition_range_atr")),
+        "defs KHÔNG được chứa tactical_sniper.momentum.min_ignition_range_atr sau Tiểu chặng 5C-3!"
+    );
+    assert!(
+        defs.iter().all(|(name, _)| !name.contains("indicators.vol_z_score.timeframe")),
+        "defs KHÔNG được chứa indicators.vol_z_score.timeframe sau Tiểu chặng 5C-3!"
+    );
 
     assert!(
         defs.iter().all(|(name, _)| !name.contains("tactical_sniper.momentum.rsi_threshold")),
@@ -562,7 +559,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.struct_sl_buffer_atr", 0.10, 2.50, 0.15);
     check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, 0.05);
     check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, 0.025);
-    check_range("tactical_sniper.momentum.w_breakout", 0.10, 0.90, 0.05);
+    check_range("tactical_sniper.momentum.stagnation_exit_bars", 4.0, 20.0, 2.0);
+    check_range("risk_management.stop_management.tp_be_ratio", 0.35, 0.85, 0.05);
+    check_range("indicators.vol_z_score.lookback", 15.0, 300.0, 15.0);
+    check_range("indicators.bbands_momentum.nbdev", 1.5, 3.0, 0.25);
+    check_range("indicators.atr.period", 8.0, 60.0, 2.0);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];
@@ -782,4 +783,191 @@ fn test_directional_force_invariant_across_asset_price_scales() {
         }
     }
     assert!(has_non_zero_force, "Sóng test phải sinh ra directional_force khác 0 để kiểm chứng thực chất");
+}
+
+#[test]
+fn test_all_dna_genes_min_max_boundaries_safe() {
+    use ferro_trade::backtest::BacktestBuilder;
+    use ferro_trade::optimizer::params::ParamDefinition;
+    use ferro_trade::stats::StatItem;
+
+    let width = HeliosConfigV3::DNA_WIDTH;
+    assert_eq!(width, 67, "Tổng DNA_WIDTH sau 5C-3 + 5C-4 + 5D phải là 67 gen!");
+    let defs = HeliosConfigV3::parameter_defs();
+    assert_eq!(defs.len(), width);
+
+    // Xây dựng 3 vector cực trị chuẩn miền (min / mid / max) + 3 vector chuẩn hóa (0.0 / 0.5 / 1.0)
+    let mut min_dna = Vec::with_capacity(width);
+    let mut mid_dna = Vec::with_capacity(width);
+    let mut max_dna = Vec::with_capacity(width);
+    for (_, def) in &defs {
+        match def {
+            ParamDefinition::Range { min, max, .. } => {
+                min_dna.push(*min);
+                mid_dna.push(0.5 * (*min + *max));
+                max_dna.push(*max);
+            }
+            ParamDefinition::Options { values } => {
+                let last = values.len().saturating_sub(1) as f64;
+                min_dna.push(0.0);
+                mid_dna.push((values.len() / 2) as f64);
+                max_dna.push(last);
+            }
+        }
+    }
+
+    // Dữ liệu tổng hợp 1m (10_000 nến ~ 166 giờ) đủ warmup cho mọi khung 3m/5m/10m/15m/1h ở cả cực trị max DNA
+    use polars::prelude::{Column, DataFrame, DataType, NamedFrom, Series, TimeUnit};
+    let len = 10_000usize;
+    let start_ms: i64 = 1_767_225_600_000;
+    let mut ts = Vec::with_capacity(len);
+    let mut open = Vec::with_capacity(len);
+    let mut high = Vec::with_capacity(len);
+    let mut low = Vec::with_capacity(len);
+    let mut close = Vec::with_capacity(len);
+    let mut volume = Vec::with_capacity(len);
+    let mut price = 1000.0_f64;
+    for idx in 0..len {
+        ts.push(start_ms + (idx as i64) * 60_000);
+        let wave = ((idx as f64) * 0.04).sin() * 2.5 + ((idx as f64) * 0.011).cos() * 1.5;
+        let o = price;
+        let c = (o + wave).max(10.0);
+        let h = o.max(c) + 1.8;
+        let l = (o.min(c) - 1.6).max(5.0);
+        price = c;
+        open.push(o);
+        high.push(h);
+        low.push(l);
+        close.push(c);
+        volume.push(1000.0 + ((idx % 30) as f64) * 40.0);
+    }
+    let dt = Series::new("Datetime".into(), &ts)
+        .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
+        .unwrap();
+    let df = DataFrame::new(vec![
+        Column::from(dt),
+        Column::from(Series::new("Open".into(), &open)),
+        Column::from(Series::new("High".into(), &high)),
+        Column::from(Series::new("Low".into(), &low)),
+        Column::from(Series::new("Close".into(), &close)),
+        Column::from(Series::new("Volume".into(), &volume)),
+    ])
+    .unwrap();
+
+    let backtest = BacktestBuilder::new()
+        .data(df)
+        .timeframes(&["3m", "5m", "10m", "15m", "1h"])
+        .cash(1_000.0)
+        .commission(0.0004)
+        .margin(1.0)
+        .trade_on_close(true)
+        .exclusive_orders(true)
+        .hedging(false)
+        .finalize_trades(true)
+        .calculate_metrics(&[
+            StatItem::ReturnPct,
+            StatItem::TotalTrades,
+            StatItem::MaxDrawdownPct,
+        ])
+        .build()
+        .expect("BacktestBuilder phải khởi tạo sạch cho boundary stress test!");
+
+    let cases: [(&str, Vec<f64>); 6] = [
+        ("domain_min", min_dna),
+        ("domain_mid", mid_dna),
+        ("domain_max", max_dna),
+        ("raw_zeros_0.0", vec![0.0; width]),
+        ("raw_half_0.5", vec![0.5; width]),
+        ("raw_ones_1.0", vec![1.0; width]),
+    ];
+
+    for (label, dna) in cases {
+        let mut cfg = HeliosConfigV3::default();
+        cfg.update_from_dna(&dna);
+
+        // Khẳng định mọi bất biến an toàn & toán học trên 65 gen DNA
+        assert!(
+            cfg.indicators.kama.short_period > 0
+                && cfg.indicators.kama.short_period < cfg.indicators.kama.long_period,
+            "[{}] KAMA short_period ({}) phải < long_period ({})",
+            label,
+            cfg.indicators.kama.short_period,
+            cfg.indicators.kama.long_period
+        );
+        assert!(
+            cfg.indicators.atr.period >= 8,
+            "[{}] atr.period ({}) phải >= 8",
+            label,
+            cfg.indicators.atr.period
+        );
+        assert_ne!(
+            cfg.indicators.bbands.timeframe,
+            Timeframe::T4h,
+            "[{}] bbands.timeframe không được chứa 4h!",
+            label
+        );
+        assert_ne!(cfg.indicators.kama.timeframe, Timeframe::T4h);
+        assert_ne!(cfg.indicators.adx.timeframe, Timeframe::T4h);
+        assert_ne!(cfg.indicators.natr.timeframe, Timeframe::T4h);
+        assert!(cfg.indicators.price_z_score.lookback >= 15);
+        assert!(cfg.indicators.vol_z_score.lookback >= 15);
+        assert!(
+            cfg.arbiter.min_natr_friction_mult.is_finite()
+                && cfg.arbiter.min_natr_friction_mult >= 1.0,
+            "[{}] min_natr_friction_mult phải >= 1.0",
+            label
+        );
+        assert!(
+            cfg.arbiter.chaos_veto_threshold.is_finite()
+                && (0.30..=0.95).contains(&cfg.arbiter.chaos_veto_threshold),
+            "[{}] chaos_veto_threshold phải nằm trong [0.30, 0.95]",
+            label
+        );
+        let sm = &cfg.risk_management.stop_management;
+        assert!(
+            sm.be_trigger_r < sm.mega_trend_r,
+            "[{}] be_trigger_r ({}) phải < mega_trend_r ({})",
+            label,
+            sm.be_trigger_r,
+            sm.mega_trend_r
+        );
+        assert!(
+            sm.tsl_atr_tight <= sm.tsl_atr_normal && sm.tsl_atr_normal <= sm.tsl_atr_loose,
+            "[{}] TSL ATR phải đơn điệu tight ({}) <= normal ({}) <= loose ({})",
+            label,
+            sm.tsl_atr_tight,
+            sm.tsl_atr_normal,
+            sm.tsl_atr_loose
+        );
+        assert!(sm.max_stagnant_hold_bars >= 30);
+        assert!(
+            sm.tp_be_ratio.is_finite() && (0.35..=0.85).contains(&sm.tp_be_ratio),
+            "[{}] tp_be_ratio ({}) phải nằm trong [0.35, 0.85]",
+            label,
+            sm.tp_be_ratio
+        );
+        assert!(
+            (4..=20).contains(&cfg.tactical_sniper.momentum.stagnation_exit_bars),
+            "[{}] momentum.stagnation_exit_bars ({}) phải nằm trong [4, 20]",
+            label,
+            cfg.tactical_sniper.momentum.stagnation_exit_bars
+        );
+
+        // Chạy BacktestBuilder thực tế -> 0 panic, 0 NaN/Inf
+        let res = backtest
+            .run_with_dna::<HeliosStrategyV3>(&dna)
+            .unwrap_or_else(|e| panic!("[{}] BacktestBuilder thất bại: {:?}", label, e));
+        assert!(
+            res.stats.return_pct.is_finite(),
+            "[{}] return_pct phải hữu hạn, nhận {}",
+            label,
+            res.stats.return_pct
+        );
+        assert!(
+            res.stats.max_drawdown_pct.is_finite(),
+            "[{}] max_drawdown_pct phải hữu hạn, nhận {}",
+            label,
+            res.stats.max_drawdown_pct
+        );
+    }
 }

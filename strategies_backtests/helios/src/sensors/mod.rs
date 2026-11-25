@@ -110,6 +110,9 @@ impl SensorManager {
         );
         s.bb_mom_upper = bb_mom_u;
         s.bb_mom_lower = bb_mom_l;
+        // Tiểu chặng 5C-3: Nạp ATR & nbdev đồng trục với `bbands_momentum` để tính `prior_mom_squeeze` O(1) không Split-Brain
+        s.bb_mom_atr = ctx.atr(ind.bbands_momentum.timeframe, "ATR_Mom", ind.bbands_momentum.period);
+        s.bb_mom_nbdev = ind.bbands_momentum.nbdev;
 
         s.vol_sma = ctx.volume_sma(ind.vol_ma.timeframe, "VolSMA", ind.vol_ma.period);
         // Tiểu chặng 5C-1: PriceZScore chạy realtime trên khung cơ sở `Timeframe::T1m` (raw_data),
@@ -119,7 +122,32 @@ impl SensorManager {
             "PriceZScore",
             ind.price_z_score.lookback,
         );
-        s.vol_z_score = ctx.z_score_volume(ind.vol_z_score.timeframe, "VolZScore", ind.vol_z_score.lookback);
+        // Tiểu chặng 5C-3: VolZScore chạy realtime trên khung cơ sở `Timeframe::T1m` (raw_data),
+        // triệt tiêu độ trễ đóng băng MTF cho cả MomentumIgnition & AbsorptionScout.
+        // Universal Guard (Forex 0-vol / Broker dummy const-vol): nếu toàn bộ chuỗi volume hằng số
+        // (std == 0 -> z_score trả 100% NaN), KHÔNG đăng ký vào IndicatorManager để tránh kích hoạt
+        // InfeasibleIndicator abort ở bar 0; giữ vector rỗng (0 cấp phát RAM -> scanner đọc NaN O(1)).
+        let mut first_finite_vol: Option<f64> = None;
+        let mut has_varying_volume = false;
+        for &v in s.volumes.iter() {
+            if v.is_finite() {
+                match first_finite_vol {
+                    None => first_finite_vol = Some(v),
+                    Some(f) if (v - f).abs() > 0.0 => {
+                        has_varying_volume = true;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if has_varying_volume {
+            s.vol_z_score = ctx.z_score_volume(
+                ferro_trade::data::Timeframe::T1m,
+                "VolZScore",
+                ind.vol_z_score.lookback,
+            );
+        }
         s.atr_sl = ctx.atr(ind.atr.timeframe, "ATR_SL", ind.atr.period);
 
         s

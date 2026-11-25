@@ -81,7 +81,9 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]); // box_height 100.0 >= 2 * 10.0
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.directional_force = Arc::new(vec![0.0; len]); // Phẳng
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]); // Phẳng
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt Proposal Long tại sàn VAL khi có lực nảy CLV");
@@ -126,6 +128,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt Proposal Short tại trần VAH khi có lực đè CLV");
@@ -239,6 +242,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt cú quét thanh khoản rút chân mạnh vào vùng [-0.70, -0.50]!");
@@ -313,6 +317,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeBound PHẢI duyệt cú quét thanh khoản trần VAH rút chân vào vùng [0.50, 0.70]!");
@@ -354,6 +359,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         // KỊCH BẢN 1 (LONG): Chạm biên dưới VAL nảy lên -> TP phải là VAH (2100.0) và R:R >= 1.50
         // Close = 2017 -> delta_norm = -0.66, CLV = +0.60
@@ -512,6 +518,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -556,6 +563,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -594,6 +602,7 @@ mod tests {
         let config = HeliosConfigV3::default();
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -668,6 +677,7 @@ mod tests {
         sensors.vol_sma = Arc::new(vec![100.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         // 5A: Token siêu nhỏ bình thường -> PHẢI PASS và SL phải neo RA NGOÀI vách hộp VAL (SL < 0.00001000)
         let (dv_ok, im_ok, mut act_ok, tr_ok) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
@@ -743,6 +753,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         // KỊCH BẢN A: Cây nến ngay trước đó (i - 1) nổ Volume xả thủng đáy (Breakdown)
         // Nến i hồi nhẹ lờ đờ tại sàn VAL -> PHẢI BỊ VETO (chống bẫy Retest sau Breakout)!
@@ -834,6 +845,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut actions, trades) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
         let tick = TickContext {
@@ -905,6 +917,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv1, im1, mut act1, tr1) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
         let tick1 = TickContext {
@@ -977,6 +990,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]); // ATR = 10.0, struct_sl_buffer_atr = 0.50 -> buffer = 5.0
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -1042,6 +1056,7 @@ mod tests {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.0; len]);
 
         let (dv, im, mut act, tr) = setup_mock_tick(opens, highs, lows, closes, i);
         let tick = TickContext {
@@ -1194,6 +1209,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeOscScanner PHẢI sinh Proposal Long khi có nến xác nhận tại dải phẳng!");
@@ -1257,6 +1273,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_none(), "RangeOscScanner PHẢI VETO khi nến đỏ đâm thủng dải dưới (close 1970 < bb_lower 1980)!");
@@ -1371,6 +1388,7 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeOscScanner phải phê duyệt điểm vào Long!");
@@ -1445,9 +1463,199 @@ mod tests {
 
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = std::sync::Arc::new(vec![0.0; len]);
 
         let prop = RangeOscScanner.scan(&tick, &sensors, &matrix, &config);
         assert!(prop.is_some(), "RangeOscScanner phải phê duyệt cú rút chân Spring quét râu ngoài biên dưới!");
+    }
+
+    /// 🛡️ Tiểu chặng 5C-4 — Test 1: `RegCLV` diệt nhiễu 1-tick & từ chối khi `squeeze_intensity` rỗng/NaN (không fallback 0.0)
+    #[test]
+    fn test_range_5c4_reg_clv_blocks_one_tick_noise_and_missing_squeeze_rejected() {
+        let len = 50;
+        let i = len - 1;
+        let opens = vec![2050.0; len];
+        let mut highs = vec![2060.0; len];
+        let mut lows = vec![2040.0; len];
+        let mut closes = vec![2050.0; len];
+        highs[10] = 2100.0; // VAH
+        lows[15] = 2000.0;  // VAL
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.atr_sl = Arc::new(vec![10.0; len]); // base_equiv_atr = 10 / sqrt(5) ≈ 4.472
+
+        let mut matrix_ok = MarketMatrixV3::default();
+        matrix_ok.directional_force = Arc::new(vec![0.0; len]);
+        matrix_ok.squeeze_intensity = Arc::new(vec![0.20; len]);
+
+        // A. Nến nhiễu 1-tick sát VAL: range = 0.05 (raw CLV = +1.00) nhưng RegCLV = 0.05 / 4.472 ≈ 0.011 < 0.35 -> BỊ DIỆT!
+        lows[i] = 2000.00;
+        highs[i] = 2000.05;
+        closes[i] = 2000.05;
+        let (dv_1t, im_1t, mut act_1t, tr_1t) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
+        let tick_1t = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_1t,
+            indicator_manager: &im_1t,
+            trades: &tr_1t,
+            last_closed_trade: None,
+            actions: &mut act_1t,
+            position: Position::default(),
+        };
+        assert!(
+            RangeOscScanner.scan(&tick_1t, &sensors, &matrix_ok, &config).is_none(),
+            "RegCLV PHẢI chặn nến nhiễu 1-tick tại biên VAL dù raw CLV = +1.0!"
+        );
+
+        // B. Nến nảy biên thật (range = 15 >= base_equiv_atr) nhưng thiếu dữ liệu squeeze_intensity (rỗng hoặc NaN) -> BỊ CHẶN!
+        lows[i] = 2000.0;
+        highs[i] = 2015.0;
+        closes[i] = 2012.0;
+        let (dv_ok, im_ok, mut act_ok, tr_ok) = setup_mock_tick(opens, highs, lows, closes, i);
+        let tick_ok = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_ok,
+            indicator_manager: &im_ok,
+            trades: &tr_ok,
+            last_closed_trade: None,
+            actions: &mut act_ok,
+            position: Position::default(),
+        };
+        assert!(
+            RangeOscScanner.scan(&tick_ok, &sensors, &matrix_ok, &config).is_some(),
+            "Nến nảy biên thật với squeeze = 0.20 PHẢI PASS!"
+        );
+
+        // squeeze_intensity rỗng (thiếu dữ liệu) -> KHÔNG được fallback về 0.0
+        let mut matrix_empty_sqz = MarketMatrixV3::default();
+        matrix_empty_sqz.directional_force = Arc::new(vec![0.0; len]);
+        assert!(
+            RangeOscScanner.scan(&tick_ok, &sensors, &matrix_empty_sqz, &config).is_none(),
+            "RangeOscillator PHẢI trả None khi matrix.squeeze_intensity rỗng (không fallback 0.0)!"
+        );
+
+        // squeeze_intensity = NaN -> PHẢI trả None
+        let mut matrix_nan_sqz = MarketMatrixV3::default();
+        matrix_nan_sqz.directional_force = Arc::new(vec![0.0; len]);
+        matrix_nan_sqz.squeeze_intensity = Arc::new(vec![f64::NAN; len]);
+        assert!(
+            RangeOscScanner.scan(&tick_ok, &sensors, &matrix_nan_sqz, &config).is_none(),
+            "RangeOscillator PHẢI trả None khi matrix.squeeze_intensity là NaN!"
+        );
+    }
+
+    /// 🛡️ Tiểu chặng 5C-4 — Test 2: Chống `NaN.clamp()` cho config, chặn Crypto ngủ đông `vol = 0` khi `vol_z` hữu hạn, và guard nến `i - 1`
+    #[test]
+    fn test_range_5c4_nan_config_and_sleeping_crypto_zero_vol_rejected() {
+        let len = 50;
+        let i = len - 1;
+        let opens = vec![2050.0; len];
+        let mut highs = vec![2060.0; len];
+        let mut lows = vec![2040.0; len];
+        let mut closes = vec![2050.0; len];
+        highs[10] = 2100.0;
+        lows[15] = 2000.0;
+        lows[i] = 2000.0;
+        highs[i] = 2015.0;
+        closes[i] = 2012.0;
+
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+
+        // A. Kiểm chứng chống NaN.clamp() / NaN.max() cho các tham số DNA & min_rr_ratio
+        let (dv_ok, im_ok, mut act_ok, tr_ok) = setup_mock_tick(opens.clone(), highs.clone(), lows.clone(), closes.clone(), i);
+        let tick_ok = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_ok,
+            indicator_manager: &im_ok,
+            trades: &tr_ok,
+            last_closed_trade: None,
+            actions: &mut act_ok,
+            position: Position::default(),
+        };
+        assert!(RangeOscScanner.scan(&tick_ok, &sensors, &matrix, &config).is_some());
+
+        let mut cfg_nan_sqz = config.clone();
+        cfg_nan_sqz.tactical_sniper.range.max_squeeze_intensity = f64::NAN;
+        assert!(RangeOscScanner.scan(&tick_ok, &sensors, &matrix, &cfg_nan_sqz).is_none());
+
+        let mut cfg_nan_dz = config.clone();
+        cfg_nan_dz.tactical_sniper.range.dead_zone_ratio = f64::NAN;
+        assert!(RangeOscScanner.scan(&tick_ok, &sensors, &matrix, &cfg_nan_dz).is_none());
+
+        let mut cfg_nan_rr = config.clone();
+        cfg_nan_rr.tactical_sniper.range.min_rr_ratio = f64::NAN;
+        assert!(RangeOscScanner.scan(&tick_ok, &sensors, &matrix, &cfg_nan_rr).is_none());
+
+        // B. Crypto ngủ đông: vol = 0.0, vol_sma chưa có/NaN NHƯNG vol_z_score hữu hạn -> has_volume = true -> PHẢI CHẶN!
+        let mut vols_zero = vec![100.0; len];
+        vols_zero[i] = 0.0;
+        let cache_zero = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(opens.clone()),
+            high: Arc::new(highs.clone()),
+            low: Arc::new(lows.clone()),
+            close: Arc::new(closes.clone()),
+            volume: Arc::new(vols_zero),
+            custom_columns: HashMap::new(),
+        };
+        let dv_zero = DataView::new(cache_zero);
+        let im_zero = IndicatorManager::new();
+        let mut act_zero = SmallVec::new();
+        let tr_zero = Vec::new();
+        let tick_zero = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_zero,
+            indicator_manager: &im_zero,
+            trades: &tr_zero,
+            last_closed_trade: None,
+            actions: &mut act_zero,
+            position: Position::default(),
+        };
+
+        // Khi vol_sma rỗng VÀ vol_z_score rỗng (Forex 0-vol thuần) -> has_volume = false -> PASS!
+        assert!(
+            RangeOscScanner.scan(&tick_zero, &sensors, &matrix, &config).is_some(),
+            "Forex 0-vol thuần (vol_sma & vol_z rỗng) PHẢI PASS!"
+        );
+
+        // Khi vol_z_score hữu hạn (Crypto đang ngủ đông vol = 0) -> has_volume = true -> PHẢI CHẶN!
+        let mut sensors_sleep = sensors.clone();
+        sensors_sleep.vol_z_score = Arc::new(vec![-0.5; len]);
+        assert!(
+            RangeOscScanner.scan(&tick_zero, &sensors_sleep, &matrix, &config).is_none(),
+            "Crypto ngủ đông vol = 0 khi vol_z_score hữu hạn PHẢI bị chặn theo hợp đồng has_volume 5/5!"
+        );
+
+        // C. Guard nến i - 1 hỏng dữ liệu (prev_high < prev_low) -> PHẢI CHẶN!
+        let mut highs_bad_prev = highs;
+        let mut lows_bad_prev = lows;
+        highs_bad_prev[i - 1] = 2030.0;
+        lows_bad_prev[i - 1] = 2050.0; // prev_high < prev_low
+        let (dv_bad, im_bad, mut act_bad, tr_bad) = setup_mock_tick(opens, highs_bad_prev, lows_bad_prev, closes, i);
+        let tick_bad = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_bad,
+            indicator_manager: &im_bad,
+            trades: &tr_bad,
+            last_closed_trade: None,
+            actions: &mut act_bad,
+            position: Position::default(),
+        };
+        assert!(
+            RangeOscScanner.scan(&tick_bad, &sensors, &matrix, &config).is_none(),
+            "RangeOscillator PHẢI chặn khi nến i - 1 có dữ liệu hỏng prev_high < prev_low!"
+        );
     }
 
 

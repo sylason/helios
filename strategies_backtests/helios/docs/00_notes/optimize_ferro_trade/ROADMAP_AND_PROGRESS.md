@@ -9,7 +9,7 @@
 
 | Bước | Tên Gói Công Việc (Baby Step) | Tài Liệu Chi Tiết | Phạm Vi File Chạm Tới | Độ Rủi Ro | Trạng Thái | Thời Gian Chạy (Trước $\to$ Sau) |
 | :---: | :--- | :--- | :--- | :---: | :---: | :---: |
-| **Step 0** | **Đo Baseline Benchmark, Flamegraph & Bộ Đếm Hit/Miss `GlobalCache`** | [07_advanced_architecture_and_crates.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/07_advanced_architecture_and_crates.md) | `global_cache.rs`, file example benchmark/flamegraph bám sát `walk_forward_smart_seed.rs` | 🟢 Rất thấp | `[ ] Chưa làm` | Baseline: `... ms/run` \| Hit rate: `...%` |
+| **Step 0** | **Đo Baseline Benchmark & Flamegraph Backtest Đơn Lẻ** | [07_advanced_architecture_and_crates.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/07_advanced_architecture_and_crates.md) | `benchmark_ferro_flamegraph.rs` (57.600 nến 1m, 545 lệnh, 1 DNA) | 🟢 Rất thấp | `[x] Đã xong Baseline` | **Setup+MTF: `66.18 ms`** \| **Cold: `153.09 ms`** \| **Warm: `69.19 ms`** |
 | **Step 1** | **Hạ Tầng Build, `mimalloc`, Logger/Webhook & Infeasible Fast-Abort** | [05_bottlenecks_build_data_logging.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/05_bottlenecks_build_data_logging.md) | `Cargo.toml`, `.cargo/config.toml`, `engine.rs`, `logger.rs`, `notification.rs` | 🟢 Rất thấp | `[ ] Chưa làm` | `... ms` $\to$ `... ms` |
 | **Step 2** | **Tối Ưu `DnaMappableMacro` (`ferro_trade_derive`)** | [01_bottlenecks_init_cache_macro.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/01_bottlenecks_init_cache_macro.md) | `ferro_trade_derive/src/lib.rs` | 🟢 Thấp | `[ ] Chưa làm` | `... ms` $\to$ `... ms` |
 | **Step 3** | **Khóa Đứt Cổ Chai `GlobalCache`, `Manager` & `InitContext`** | [01_bottlenecks_init_cache_macro.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/00_notes/optimize_ferro_trade/01_bottlenecks_init_cache_macro.md) | `global_cache.rs`, `manager.rs`, `context.rs`, `backtest/utils.rs` | 🟡 Trung bình | `[ ] Chưa làm` | `... ms` $\to$ `... ms` |
@@ -38,7 +38,11 @@
     1. **Pha 0 (Setup & MTF Precompute):** Đo thời gian `candles_to_df` và `BacktestBuilder::build()` (resample 9 khung thời gian).
     2. **Pha 1 (1 Lần Đơn Lẻ Cold vs. Warm):** Đo `Cold Run #1` (100% Cache Miss) và `Warm Run #2` (100% Cache Hit) ngay trên cùng bộ DNA đó.
     3. **Pha 2 (Vòng lặp thu mẫu Flamegraph):** Chạy **50 vòng Cold** (`clear_indicators()` trước mỗi vòng) + **200 vòng Warm** (giữ nguyên `GlobalCache`) để 1 bức Flamegraph thu đủ mẫu CPU cho cả tầng tính toán Indicators lẫn tầng `Broker` / `Stats` / `Cache Hit`.
-- [ ] **`[STEP0-02]` Ghi nhận Baseline Số Liệu Gốc vào Bảng Tổng Hợp.**
+- [x] **`[STEP0-02]` Ghi nhận Baseline Số Liệu Gốc vào Bảng Tổng Hợp (2026-11-25 — `ETHUSDT`, 57.600 nến 1m, DNA 68 gen, 545 lệnh):**
+  - **Pha 0 (Setup & Polars MTF 9 TFs):** `candles_to_df = 3.44 ms` + `build & MTF = 62.74 ms` = **`66.18 ms`**
+  - **Pha 1 (1 Lần Đơn Lẻ):** `Cold Run #1 = 146.753 ms` \| `Warm Run #2 = 66.388 ms`
+  - **Pha 2 (Trung Bình Chuẩn):** `Avg Cold (50x) = 153.086 ms` \| `Avg Warm (200x) = 69.192 ms`
+  - **Phân rã chi phí:** Tính Indicator (Cold - Warm) = **`~83.894 ms` (`54.8%` của Cold Run)** \| Hot Loop (`Init Hit + Matrix + 57.6k Bars Broker + Stats`) = **`~69.192 ms` (`45.2%` của Cold Run)**
 
 ---
 

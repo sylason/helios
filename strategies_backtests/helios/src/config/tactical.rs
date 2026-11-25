@@ -101,8 +101,9 @@ impl TacticalPullbackParams {
     }
 }
 
-/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (Săn cú bứt phá thật sau vùng nén bằng Nến + Volume + Pure Orderflow)
-/// Chặng 2A: Gỡ bỏ 3 gen thừa (`rsi_threshold`, `w_volume`, `min_mtf_headroom_rr`) -> Giữ 9 gen trực giao dải rộng (11-20 bước).
+/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (Tiểu chặng 5C-3: 5C3-Coherent+ & Chặng 5D-3 — 7 gen DNA trực giao)
+/// Xóa `w_breakout` & `min_ignition_range_atr` (thay bằng Residual Boost công bằng Crypto = Forex & RegCLV);
+/// không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalMomentumParams {
     /// Ngưỡng Z-Score bùng nổ xung lực khối lượng (0.50 -> 3.50 sigma, Step 0.15 -> 20 bước)
@@ -118,7 +119,7 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_sl_buffer_atr")]
     pub struct_sl_buffer_atr: f64,
 
-    /// 🎯 Ngưỡng lực nến đóng cửa dứt khoát CLV tối thiểu, chặn nến rút râu (0.10 -> 0.90, Step 0.05 -> 16 bước)
+    /// 🎯 Ngưỡng lực nến đóng cửa dứt khoát RegCLV tối thiểu, chặn nến rút râu & que tăm (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_momentum_min_clv")]
     pub min_clv: f64,
@@ -128,12 +129,8 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_max_adverse_force", alias = "max_adverse_slope")]
     pub max_adverse_force: f64,
 
-    /// 🚀 Trọng số trụ Độ dứt khoát Nến & Orderflow (0.10 -> 0.90, Step 0.05 -> 16 bước; trụ Volume = 1.0 - w_breakout)
-    #[dna(min = 0.10, max = 0.90, step = 0.05)]
-    #[serde(default = "default_momentum_w_breakout")]
-    pub w_breakout: f64,
-
-    /// ⏳ [TODO-AUDIT-NEW-47] Thời gian sống tối đa của xung lực Momentum Ignition trước khi kích hoạt Stagnation Exit (Mặc định: 4 nến)
+    /// ⏳ [TODO-AUDIT-NEW-47 & Chặng 5D-3] Thời gian sống tối đa của xung lực Momentum Ignition trước khi kích hoạt Stagnation Exit (4 -> 20 nến, Step 2 -> 8 bước, Mặc định: 6 nến)
+    #[dna(min = 4.0, max = 20.0, step = 2.0)]
     #[serde(default = "default_momentum_stagnation_bars", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub stagnation_exit_bars: usize,
 
@@ -141,20 +138,15 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_stagnation_min_r")]
     pub stagnation_min_r: f64,
 
-    /// 🌪️ [TODO-AUDIT-NEW-43] Ngưỡng nén biến động trước đó tối thiểu để cho phép bứt phá (0.10 -> 0.90, Step 0.05 -> 16 bước)
+    /// 🌪️ [TODO-AUDIT-NEW-43] Ngưỡng nén biến động vi mô đồng trục `bb_mom` trước đó tối thiểu để cho phép bứt phá (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_momentum_squeeze_threshold")]
     pub squeeze_threshold: f64,
 
-    /// 🛑 [TODO-AUDIT-NEW-170] Cự ly vọt ra ngoài dải Bollinger vi mô tối đa cho phép để tránh đu đỉnh Climax (0.50 -> 3.50 ATR, Step 0.15 -> 20 bước)
-    #[dna(min = 0.50, max = 3.50, step = 0.15)]
+    /// 🛑 [Tiểu chặng 5C-3] Trần True Range tối đa theo `base_equiv_atr` chặn Blow-Off kiệt sức & Gap qua đêm (1.80 -> 5.40 ATR, Step 0.20 -> 18 bước)
+    #[dna(min = 1.80, max = 5.40, step = 0.20)]
     #[serde(default = "default_momentum_max_breakout_extension_atr", alias = "climax_expansion_cap")]
     pub max_breakout_extension_atr: f64,
-
-    /// 🚀 [TODO-AUDIT-NEW-172] Chiều dài nến kích hỏa tối thiểu so với ATR để loại nến que tăm (0.20 -> 1.50 ATR, Step 0.10 -> 13 bước)
-    #[dna(min = 0.20, max = 1.50, step = 0.10)]
-    #[serde(default = "default_momentum_min_ignition_range_atr")]
-    pub min_ignition_range_atr: f64,
 }
 
 impl Default for TacticalMomentumParams {
@@ -165,12 +157,10 @@ impl Default for TacticalMomentumParams {
             struct_sl_buffer_atr: default_momentum_sl_buffer_atr(),
             min_clv: default_momentum_min_clv(),
             max_adverse_force: default_momentum_max_adverse_force(),
-            w_breakout: default_momentum_w_breakout(),
             stagnation_exit_bars: default_momentum_stagnation_bars(),
             stagnation_min_r: default_momentum_stagnation_min_r(),
             squeeze_threshold: default_momentum_squeeze_threshold(),
             max_breakout_extension_atr: default_momentum_max_breakout_extension_atr(),
-            min_ignition_range_atr: default_momentum_min_ignition_range_atr(),
         }
     }
 }
@@ -419,12 +409,8 @@ fn default_momentum_max_adverse_force() -> f64 {
     0.15
 }
 
-fn default_momentum_w_breakout() -> f64 {
-    0.50
-}
-
 fn default_momentum_stagnation_bars() -> usize {
-    4
+    6
 }
 
 fn default_momentum_stagnation_min_r() -> f64 {
@@ -436,16 +422,7 @@ fn default_momentum_squeeze_threshold() -> f64 {
 }
 
 fn default_momentum_max_breakout_extension_atr() -> f64 {
-    1.50
-}
-
-fn default_momentum_min_ignition_range_atr() -> f64 {
-    0.60
-}
-
-#[allow(dead_code)]
-fn default_momentum_climax_cap() -> f64 {
-    default_momentum_max_breakout_extension_atr()
+    2.80
 }
 
 fn default_range_max_squeeze_intensity() -> f64 {
