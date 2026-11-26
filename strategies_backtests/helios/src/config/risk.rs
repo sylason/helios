@@ -70,6 +70,11 @@ pub struct RiskBaseParams {
     /// 13. Hệ Số Co Giãn Rủi Ro Động Từ Tầng Ngoài (0.0 < defense_scale <= 1.0, mặc định 1.0)
     #[serde(default = "default_defense_scale")]
     pub defense_scale: f64,
+
+    /// 14. Van Phanh Lỗ Tùy Chọn Theo % Tiền Cọc Đã Chọn (Non-DNA, mặc định 0.0 = TẮT;
+    ///     0.0 < val < 1.0 giới hạn lỗ tối đa = (equity * max_margin_pct) * val; NaN / <0 / >=1 -> Fail-Closed 0.0)
+    #[serde(default)]
+    pub max_margin_loss_ratio: f64,
 }
 
 fn default_risk_per_trade_pct() -> f64 { 0.015 }
@@ -78,7 +83,7 @@ fn default_leverage() -> f64 { 20.0 }
 fn default_min_order_usd() -> f64 { 21.0 }
 fn default_taker_fee_rate() -> f64 { 0.0004 }
 fn default_slippage_allowance_pct() -> f64 { 0.0002 }
-fn default_maintenance_margin_rate() -> f64 { 0.01 }
+fn default_maintenance_margin_rate() -> f64 { 0.0 }
 fn default_liquidation_buffer_ratio() -> f64 { 0.15 }
 fn default_defense_scale() -> f64 { 1.0 }
 
@@ -98,6 +103,7 @@ impl Default for RiskBaseParams {
             max_notional_usd: 0.0,
             max_effective_leverage: 0.0,
             defense_scale: default_defense_scale(),
+            max_margin_loss_ratio: 0.0,
         }
     }
 }
@@ -106,17 +112,17 @@ impl Default for RiskBaseParams {
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct RiskStopParams {
     // =========================================================================
-    // 1. KHÓA LÃI TRƠN PHI THỨ NGUYÊN THEO ĐƠN VỊ 1R & TIẾN ĐỘ TP (4 GEN)
+    // 1. KHÓA LÃI TRƠN PHI THỨ NGUYÊN THEO ĐƠN VỊ 1R (4 GEN — HỢP NHẤT CÁCH B)
     // =========================================================================
-    /// 1. Ngưỡng R kích hoạt Hòa Vốn Ròng (Net BE) & bắt đầu khóa lãi cho Nhánh B Open-Runner (0.60 -> 1.80 R, Step 0.10 -> 12 bước)
+    /// 1. Ngưỡng R kích hoạt Hòa Vốn Ròng (Net BE) cho Nhóm Sóng Lớn (TrendPB, Momentum, Absorption) (0.60 -> 1.80 R, Step 0.10 -> 12 bước)
     #[dna(min = 0.60, max = 1.80, step = 0.10)]
     #[serde(default = "default_be_trigger_r")]
     pub be_trigger_r: f64,
 
-    /// 1b. Tỷ lệ tiến độ đường tới TP kích hoạt Net BE & khoảng thở cho Nhánh A Fixed-TP (0.35 -> 0.85, Step 0.05 -> 10 bước)
-    #[dna(min = 0.35, max = 0.85, step = 0.05)]
-    #[serde(default = "default_tp_be_ratio")]
-    pub tp_be_ratio: f64,
+    /// 1b. Ngưỡng R kích hoạt Hòa Vốn Ròng (Net BE) cho Nhóm Biên Hẹp (RangeOscillator & ClimaxReversal) (0.40 -> 1.20 R, Step 0.05 -> 16 bước)
+    #[dna(min = 0.40, max = 1.20, step = 0.05)]
+    #[serde(default = "default_range_be_trigger_r", alias = "tp_be_ratio")]
+    pub range_be_trigger_r: f64,
 
     /// 2. Ngưỡng R bước vào chế độ Siêu Sóng Mega Trend (2.50 -> 6.50 R, Step 0.25 -> 16 bước)
     /// Tách biệt hoàn toàn khỏi `be_trigger_r` (max 1.80) để mẫu số nội suy >= 0.70, triệt tiêu chia cho 0.
@@ -205,7 +211,7 @@ impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
             be_trigger_r: default_be_trigger_r(),
-            tp_be_ratio: default_tp_be_ratio(),
+            range_be_trigger_r: default_range_be_trigger_r(),
             mega_trend_r: default_mega_trend_r(),
             mega_trend_lock_ratio: default_mega_trend_lock_ratio(),
             tsl_atr_tight: default_tsl_atr_tight(),
@@ -222,7 +228,7 @@ impl Default for RiskStopParams {
 }
 
 fn default_be_trigger_r() -> f64 { 1.20 }
-fn default_tp_be_ratio() -> f64 { 0.55 }
+fn default_range_be_trigger_r() -> f64 { 0.70 }
 fn default_mega_trend_r() -> f64 { 3.50 }
 fn default_mega_trend_lock_ratio() -> f64 { 0.55 }
 fn default_tsl_atr_tight() -> f64 { 1.50 }

@@ -69,13 +69,13 @@ pub fn resolve_effective_mmr(configured_mmr: f64, leverage: f64) -> f64 {
 
 /// 🛡️ Tính khoảng cách Stop Loss tối đa cho phép (% giá) đảm bảo không chạm giá thanh lý sàn.
 /// Hỗ trợ từ Spot 1x (`Some(0.99)`) tới Crypto Futures (`2x..125x`) và Forex (`200x..2000x`).
-/// Trả về `None` nếu đòn bẩy quá cao so với MMR/ma sát khiến `safe_liq_dist <= min_sl_dist_pct`.
+/// Trả về `None` nếu đòn bẩy không hợp lệ (`<= 0 / NaN`, Fail-Closed [H-V2-05]) hoặc quá cao so với MMR/ma sát
+/// khiến `safe_liq_dist <= min_sl_dist_pct`.
 pub fn calculate_safe_sl_distance(risk_base: &RiskBaseParams) -> Option<f64> {
-    let lev = if !risk_base.leverage.is_finite() || risk_base.leverage <= 0.0 {
-        1.0
-    } else {
-        risk_base.leverage
-    };
+    if !risk_base.leverage.is_finite() || risk_base.leverage <= 0.0 {
+        return None;
+    }
+    let lev = risk_base.leverage;
 
     if lev <= 1.0 {
         return Some(0.99);
@@ -118,16 +118,20 @@ pub fn validate_structural_sl(
         return SlValidationResult::InvertedPrice;
     }
 
-    let lev = if !risk_base.leverage.is_finite() || risk_base.leverage <= 0.0 {
-        1.0
-    } else {
-        risk_base.leverage
-    };
     let dist_pct = if is_long {
         (price - sl) / price
     } else {
         (sl - price) / price
     };
+
+    if !risk_base.leverage.is_finite() || risk_base.leverage <= 0.0 {
+        return SlValidationResult::LiquidationRiskVeto {
+            suggested_dist_pct: dist_pct,
+            safe_liq_dist_pct: 0.0,
+            mmr: 0.0,
+        };
+    }
+    let lev = risk_base.leverage;
 
     let effective_mmr = resolve_effective_mmr(risk_base.maintenance_margin_rate, lev);
     let Some(safe_liq_dist) = calculate_safe_sl_distance(risk_base) else {

@@ -170,6 +170,12 @@ impl TacticalScanner for AbsorptionScanner {
         if has_volume && (!current_vol.is_finite() || current_vol <= 0.0) {
             return None;
         }
+        // Guard 6 [H-V2-07]: Chốt cứng thanh khoản thật trên sàn có volume & vol_z hữu hạn
+        // (chặn nến râu còi không có thanh khoản đột biến; miễn trừ sạch cho Forex 0-vol & broker dummy vol == 1.0)
+        let vol_thresh = abs_cfg.vol_z_threshold.clamp(0.50, 3.50);
+        if has_volume && raw_vol_z.is_finite() && raw_vol_z < vol_thresh {
+            return None;
+        }
 
         // Nếu matrix.directional_force[i] tường minh là NaN/Inf thì chặn thẳng, tránh bị fallback nuốt thành 0.0
         if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
@@ -193,7 +199,6 @@ impl TacticalScanner for AbsorptionScanner {
         // ở lớp ngoài cùng raw_score để chống lách luật khi squeeze_weight = 0.90.
         // =====================================================================
         let f_sqz = sat_unbounded(squeeze, sqz_thresh);
-        let vol_thresh = abs_cfg.vol_z_threshold.clamp(0.50, 3.50);
         let f_vol = if raw_vol_z.is_finite() {
             sat_unbounded(raw_vol_z, vol_thresh)
         } else {

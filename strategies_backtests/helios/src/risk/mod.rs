@@ -134,21 +134,6 @@ impl RiskManager {
     }
 
     #[inline]
-    pub fn calculate_fixed_tp_profit_lock_dist(
-        peak_dist: f64,
-        tp_dist: f64,
-        net_be_dist: f64,
-        tp_be_ratio: f64,
-    ) -> f64 {
-        trailing::calculate_fixed_tp_profit_lock_dist(
-            peak_dist,
-            tp_dist,
-            net_be_dist,
-            tp_be_ratio,
-        )
-    }
-
-    #[inline]
     pub fn calculate_profit_lock_dist(
         peak_dist: f64,
         one_r: f64,

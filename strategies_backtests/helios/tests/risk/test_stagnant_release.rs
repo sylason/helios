@@ -89,25 +89,56 @@ fn test_zombie_z3_plus_resets_on_new_peak_and_closes_stagnant_normal_trade() {
         "Z3+: Đỉnh vừa cập nhật cách 10 nến (< 60) tuyệt đối không được cắt Zombie!"
     );
 
-    // 2. Lệnh thường đi ngang 65 nến kể từ đỉnh gần nhất (effective_stagnant_bars = 65 >= 60, peak_r = 0.8R < mega_trend_r)
-    //    -> Z3+ PHẢI giải phóng vốn (Action::ClosePosition)!
-    let mut actions_zombie = SmallVec::new();
+    // 2. Guard 5 [H-V2-03] — Lệnh Zombie đi ngang 65 nến NHƯNG đang có lãi thực (close=102.0 > Net BE 100.10, peak_r=0.8R < be_trigger_r 1.2R):
+    //    KHÔNG đóng Market oan! PHẢI bật zombie_tighten = true, ép sàn locked_dist >= net_be_dist và siết SL thật sự
+    //    theo tsl_atr_tight (104.0 - 1.5*2.0 = 101.0 > net_be 100.10)!
+    let mut actions_zombie_profit = SmallVec::new();
     let trade_zombie = make_trade(2, 1.0, 100.0, 95.0, 95.0, 104.0, 10, 25, "TREND_PB");
     let trades_zombie = vec![trade_zombie];
-    let mut tick_zombie = TickContext {
+    let mut tick_zombie_profit = TickContext {
         i: 90,
         equity: 1000.0,
         data_view: &dv_fresh,
         indicator_manager: &im,
         trades: &trades_zombie,
         last_closed_trade: None,
-        actions: &mut actions_zombie,
+        actions: &mut actions_zombie_profit,
         position: Position::default(),
     };
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_zombie, &sensors, false);
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_zombie_profit, &sensors, false);
     assert!(
-        matches!(actions_zombie.first(), Some(Action::ClosePosition { .. })),
-        "Z3+: Lệnh thường đứng im 65 nến từ đỉnh (>= 60) PHẢI đóng để giải phóng vốn!"
+        !actions_zombie_profit.iter().any(|a| matches!(a, Action::ClosePosition { .. })),
+        "Guard 5 [H-V2-03]: Lệnh Zombie đang có lãi thực (> Net BE) tuyệt đối không được đóng Market oan!"
+    );
+    match actions_zombie_profit.first() {
+        Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => {
+            assert!(
+                (*sl - 101.0).abs() < 1e-6,
+                "Guard 5 [H-V2-03]: Lệnh Zombie đang lãi phải vượt Cổng 3 và siết SL về 101.0, nhận {}",
+                sl
+            );
+        }
+        other => panic!("Kỳ vọng UpdateTradeSlTp(101.0) từ Guard 5, nhận {:?}", other),
+    }
+
+    // 3. Guard 5 [H-V2-03] — Lệnh Zombie đi ngang 65 nến và đang hòa/lỗ (close=99.5 <= Net BE 100.10):
+    //    PHẢI giải phóng vốn (Action::ClosePosition)!
+    let dv_loss = DataView::new(make_cache(len, 100.0, 98.5, 99.5));
+    let mut actions_zombie_loss = SmallVec::new();
+    let mut tick_zombie_loss = TickContext {
+        i: 90,
+        equity: 1000.0,
+        data_view: &dv_loss,
+        indicator_manager: &im,
+        trades: &trades_zombie,
+        last_closed_trade: None,
+        actions: &mut actions_zombie_loss,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_zombie_loss, &sensors, false);
+    assert!(
+        matches!(actions_zombie_loss.first(), Some(Action::ClosePosition { .. })),
+        "Guard 5 [H-V2-03]: Lệnh Zombie đứng im 65 nến đang hòa/lỗ (<= Net BE) PHẢI đóng giải phóng vốn!"
     );
 }
 
@@ -301,7 +332,9 @@ fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
         "5D-3: HeliosBridge có peak_timestamp ở bar 45 (5 nến < 30) phải giữ lệnh kể cả khi peak_bar == 0!"
     );
 
-    // 3. Ngược lại, HeliosBridge có peak_timestamp cũ ở bar 10 (cách bar 50 đúng 40 nến >= 30) -> PHẢI đóng Zombie!
+    // 3. Ngược lại, HeliosBridge có peak_timestamp cũ ở bar 10 (cách bar 50 đúng 40 nến >= 30) khi đang lỗ (close=99.5 <= Net BE)
+    //    -> PHẢI đóng Zombie!
+    let dv_live_loss = DataView::new(make_cache(len, 100.0, 99.0, 99.5));
     let mut t_live_stale = make_trade(3, 1.0, 100.0, 95.0, 95.0, 104.0, 0, 49, "TREND_PB");
     t_live_stale.peak_timestamp = Some(10 * 60_000);
     let trades_live_stale = vec![t_live_stale];
@@ -309,7 +342,7 @@ fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
     let mut tick_live_stale = TickContext {
         i: 50,
         equity: 1000.0,
-        data_view: &dv_live,
+        data_view: &dv_live_loss,
         indicator_manager: &im,
         trades: &trades_live_stale,
         last_closed_trade: None,
@@ -319,6 +352,6 @@ fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
     RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_live_stale, &sensors, false);
     assert!(
         matches!(actions_live_stale.first(), Some(Action::ClosePosition { .. })),
-        "5D-3: HeliosBridge có peak_timestamp ở bar 10 (40 nến >= 30) PHẢI đóng Zombie!"
+        "5D-3 + Guard 5: HeliosBridge có peak_timestamp ở bar 10 (40 nến >= 30) đang lỗ PHẢI đóng Zombie!"
     );
 }

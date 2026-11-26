@@ -49,13 +49,13 @@ mod tests {
         let i = len - 1;
         // Hộp cấu trúc: VAH = 2100.0, VAL = 2000.0, POC = 2050.0 (box_height = 100.0 >= 2.0 * atr)
         let mut opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
         
         // Thiết lập cực trị trong cửa sổ 40 nến:
-        highs[10] = 2100.0; // VAH
-        lows[15] = 2000.0;  // VAL
+        highs[10] = 2100.0; lows[10] = 2090.0; // VAH
+        lows[15] = 2000.0; highs[15] = 2010.0; // VAL
 
         // Nến hiện tại: nảy tại sàn VAL (Close = 2012 -> delta_norm = (2012 - 2050)/50 = -0.76 <= -0.70)
         // Lực nến CLV: High = 2015, Low = 2000, Close = 2012 -> CLV = (4024 - 2015 - 2000) / 15 = 9 / 15 = +0.60 >= 0.35
@@ -97,11 +97,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let mut opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0; // VAH
-        lows[15] = 2000.0;  // VAL
+        highs[10] = 2100.0; lows[10] = 2090.0; // VAH
+        lows[15] = 2000.0; highs[15] = 2010.0; // VAL
 
         // Nến hiện tại: nảy tại trần VAH (Close = 2088 -> delta_norm = (2088 - 2050)/50 = +0.76 >= 0.70)
         // Lực nến CLV: High = 2100, Low = 2085, Close = 2088 -> CLV = (4176 - 2100 - 2085) / 15 = -9 / 15 = -0.60 <= -0.35
@@ -142,11 +142,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0; // VAH
-        lows[15] = 2000.0;  // VAL
+        highs[10] = 2100.0; lows[10] = 2090.0; // VAH
+        lows[15] = 2000.0; highs[15] = 2010.0; // VAL
 
         // Giá lơ lửng tại 2045 (delta_norm = (2045 - 2050)/50 = -0.10, |delta_norm| < 0.50)
         closes[i] = 2045.0;
@@ -213,11 +213,11 @@ mod tests {
         let i = len - 1;
         // Hộp: VAH = 2100, VAL = 2000, POC = 2050 (BoxHeight = 100 >= 2 * ATR)
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         // Kịch bản 1: Quét thanh khoản dưới VAL (Low = 1992 < 2000) rồi rút chân mạnh vào hộp
         // Close = 2022 -> delta_norm = -0.56 (nằm trong [-0.70, -0.50]), CLV = +0.714, R:R = 2.36 >= 1.50
@@ -288,11 +288,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         // Kịch bản 1: Quét thanh khoản trên VAH (High = 2108 > 2100) rồi đóng cửa rút chân vào hộp
         // Close = 2078 -> delta_norm = +0.56, CLV = -0.714, R:R = 2.36 >= 1.50
@@ -347,12 +347,12 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
         // Thiết lập hộp cấu trúc 40 nến: VAL = 2000.0, VAH = 2100.0, POC = 2050.0
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         let config = HeliosConfigV3::default();
         let mut sensors = HeliosSensors::default();
@@ -435,12 +435,12 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
         // Hộp chuẩn: VAH = 2100, VAL = 2000, POC = 2050 (đã hồi về POC tại các nến sau idx 15)
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
         lows[i] = 2002.0;
         highs[i] = 2015.0;
         closes[i] = 2012.0; // CLV = +0.54, delta_norm = -0.76
@@ -544,13 +544,13 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
         // Hộp: VAH = 2100, VAL = 2000, POC = 2050, half_box = 50
         // dead_zone = 0.50 -> edge_thresh = 0.75 -> vùng sát vách đáy <= 2012.5
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         // Nến i đóng ở 2022 (delta_norm = -0.56 <= -0.50, vượt qua dead_zone) nhưng râu chỉ xuống 2015 > 2012.5 (lơ lửng xa vách)
         lows[i - 1] = 2020.0;
@@ -589,11 +589,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
         // Nến i rút chân vừa phải: low = 2002, high = 2018, close = 2013 -> CLV = (4026 - 4020) / 16 = 0.375 >= 0.35
         lows[i] = 2002.0;
         highs[i] = 2018.0;
@@ -660,12 +660,12 @@ mod tests {
         let i = len - 1;
         // Mô phỏng đồng meme giá siêu nhỏ quanh $0.00001000 (nhỏ hơn rất nhiều ngưỡng 1e-5 cũ)
         let opens = vec![0.00001050; len];
-        let mut highs = vec![0.00001060; len];
-        let mut lows = vec![0.00001040; len];
+        let mut highs = vec![0.00001055; len];
+        let mut lows = vec![0.00001045; len];
         let mut closes = vec![0.00001050; len];
         // Hộp: VAH = 0.00001100, VAL = 0.00001000, POC = 0.00001050, box_height = 0.00000100 (10%)
-        highs[10] = 0.00001100;
-        lows[15] = 0.00001000;
+        highs[10] = 0.00001100; lows[10] = 0.00001090;
+        lows[15] = 0.00001000; highs[15] = 0.00001010;
         // Nến i rút chân ngay vách đáy VAL = 0.00001000 (low = 0.00001002 > VAL -> SL phải neo dưới VAL - buffer!)
         lows[i] = 0.00001002;
         highs[i] = 0.00001015;
@@ -742,11 +742,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         let config = HeliosConfigV3::default();
         let mut sensors = HeliosSensors::default();
@@ -866,8 +866,8 @@ mod tests {
         );
 
         // Khi hộp mở rộng lên VAL = 1990.0, VAH = 2010.0 -> box_height = 20.0 >= max(3.0, 6.0) -> PHẢI ĐƯỢC DUYỆT
-        highs[15] = 2010.0;
-        lows[20] = 1990.0;
+        highs[15] = 2010.0; lows[15] = 2008.0;
+        lows[20] = 1990.0; highs[20] = 1992.0;
         opens[i] = 1990.5;
         lows[i] = 1990.0;
         highs[i] = 1993.0;
@@ -964,13 +964,13 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
 
         // Hộp cấu trúc chuẩn 40 nến: VAH = 2100.0, VAL = 2000.0, POC = 2050.0
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         // Nến i - 1: Cú rướn bứt phá giả ngoài trần VAH (High = 2118.0 > 2100.0 + 1.8 ATR)
         highs[i - 1] = 2118.0;
@@ -1030,13 +1030,13 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
 
         // Hộp cấu trúc: VAH = 2100.0, VAL = 2000.0, POC = 2050.0
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
 
         // Nến i - 1: Cú nhúng giả thủng sàn VAL (Low = 1982.0 < 2000.0 - 1.8 ATR)
         highs[i - 1] = 2005.0;
@@ -1162,9 +1162,11 @@ mod tests {
         let i = len - 1;
 
         let mut opens = vec![2000.0; len];
-        let mut highs = vec![2050.0; len];
-        let mut lows = vec![1970.0; len];
+        let mut highs = vec![2015.0; len];
+        let mut lows = vec![2005.0; len];
         let mut closes = vec![2000.0; len];
+        highs[10] = 2050.0; lows[10] = 2040.0;
+        lows[15] = 1970.0; highs[15] = 1980.0;
         opens[i] = 1972.0;
         highs[i] = 1985.0;
         lows[i] = 1970.0;
@@ -1342,9 +1344,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let mut opens = vec![2000.0; len];
-        let mut highs = vec![2050.0; len];
-        let mut lows = vec![1970.0; len];
+        let mut highs = vec![2015.0; len];
+        let mut lows = vec![2005.0; len];
         let mut closes = vec![2000.0; len];
+        highs[10] = 2050.0; lows[10] = 2040.0;
+        lows[15] = 1970.0; highs[15] = 1980.0;
         opens[i] = 1972.0;
         highs[i] = 1985.0;
         lows[i] = 1970.0;
@@ -1416,9 +1420,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let mut opens = vec![2000.0; len];
-        let mut highs = vec![2050.0; len];
-        let mut lows = vec![1970.0; len];
+        let mut highs = vec![2015.0; len];
+        let mut lows = vec![2005.0; len];
         let mut closes = vec![2000.0; len];
+        highs[10] = 2050.0; lows[10] = 2040.0;
+        lows[15] = 1970.0; highs[15] = 1980.0;
         // Nến Spring quét râu ra ngoài biên dưới VAL (1970.0) nhưng đóng nến rút chân vào trong
         opens[i] = 1975.0;
         highs[i] = 1985.0;
@@ -1475,11 +1481,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0; // VAH
-        lows[15] = 2000.0;  // VAL
+        highs[10] = 2100.0; lows[10] = 2090.0; // VAH
+        lows[15] = 2000.0; highs[15] = 2010.0; // VAL
 
         let config = HeliosConfigV3::default();
         let mut sensors = HeliosSensors::default();
@@ -1553,11 +1559,11 @@ mod tests {
         let len = 50;
         let i = len - 1;
         let opens = vec![2050.0; len];
-        let mut highs = vec![2060.0; len];
-        let mut lows = vec![2040.0; len];
+        let mut highs = vec![2055.0; len];
+        let mut lows = vec![2045.0; len];
         let mut closes = vec![2050.0; len];
-        highs[10] = 2100.0;
-        lows[15] = 2000.0;
+        highs[10] = 2100.0; lows[10] = 2090.0;
+        lows[15] = 2000.0; highs[15] = 2010.0;
         lows[i] = 2000.0;
         highs[i] = 2015.0;
         closes[i] = 2012.0;
@@ -1655,6 +1661,101 @@ mod tests {
         assert!(
             RangeOscScanner.scan(&tick_bad, &sensors, &matrix, &config).is_none(),
             "RangeOscillator PHẢI chặn khi nến i - 1 có dữ liệu hỏng prev_high < prev_low!"
+        );
+    }
+
+    /// 🛡️ Chặng 5 Vòng 2 — Guard 7 [H-V2-08]: "Hộp sạch sau cú sốc" (FlashCrashBreaker shock_atr_threshold)
+    /// - Nếu có nến sốc gần cuối khiến đoạn sau sốc < 10 nến -> return None.
+    /// - Nếu có nến sốc ở đầu cửa sổ (phóng đỉnh 2200) nhưng đoạn sau sốc đủ >= 10 nến dựng hộp mới sạch [2000, 2100]
+    ///   -> PHẢI cắt bỏ quá khứ từ shock_idx trở về trước, chỉ dựng hộp mới (TP = 2100.0, KHÔNG bị nhiễm 2200.0).
+    #[test]
+    fn test_range_guard_7_clean_box_after_shock_candle() {
+        let len = 50;
+        let i = len - 1; // 49, base_end = 48
+        let config = HeliosConfigV3::default(); // shock_atr_threshold = 4.0, atr_tf = 5m
+        let mut sensors = HeliosSensors::default();
+        sensors.atr_sl = Arc::new(vec![10.0; len]); // base_equiv_atr ≈ 4.472 -> shock_range_limit ≈ 17.89
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+        matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+
+        // Kịch bản A: Nến sốc tại idx = 40 (còn base_end - 41 = 48 - 41 = 7 < 10 nến sau sốc) -> PHẢI TRẢ VỀ None!
+        let opens_a = vec![2050.0; len];
+        let mut highs_a = vec![2055.0; len];
+        let mut lows_a = vec![2045.0; len];
+        let mut closes_a = vec![2050.0; len];
+        // Hộp cũ đẹp trước khi sốc
+        highs_a[10] = 2100.0; lows_a[10] = 2090.0;
+        lows_a[15] = 2000.0; highs_a[15] = 2010.0;
+        // Cú sốc biên độ 50.0 >= 17.89 tại idx = 40
+        highs_a[40] = 2080.0;
+        lows_a[40] = 2030.0;
+        // Nến i rút chân đẹp tại VAL = 2000
+        lows_a[i] = 2000.0;
+        highs_a[i] = 2015.0;
+        closes_a[i] = 2012.0;
+
+        let (dv_a, im_a, mut act_a, tr_a) = setup_mock_tick(opens_a, highs_a, lows_a, closes_a, i);
+        let tick_a = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_a,
+            indicator_manager: &im_a,
+            trades: &tr_a,
+            last_closed_trade: None,
+            actions: &mut act_a,
+            position: Position::default(),
+        };
+        assert!(
+            RangeOscScanner.scan(&tick_a, &sensors, &matrix, &config).is_none(),
+            "Guard 7: Khi đoạn sau cú sốc có < 10 nến (7 nến), RangeOscillator PHẢI trả về None!"
+        );
+
+        // Kịch bản B: Nến sốc cực đại tại idx = 18 (phóng đỉnh 2200.0, đáy 2100.0 -> range 100.0 >= 17.89),
+        // sau đó hình thành hộp mới sạch trên 19..48 (29 >= 10 nến) với VAH = 2100.0, VAL = 2000.0, POC = 2050.0
+        let opens_b = vec![2050.0; len];
+        let mut highs_b = vec![2055.0; len];
+        let mut lows_b = vec![2045.0; len];
+        let mut closes_b = vec![2050.0; len];
+        // Nến sốc cũ tại idx = 18 (sẽ bị cắt sạch)
+        highs_b[18] = 2200.0;
+        lows_b[18] = 2100.0;
+        // Hộp mới sạch hình thành sau cú sốc (idx = 22 và idx = 26)
+        highs_b[22] = 2100.0; lows_b[22] = 2090.0; // VAH mới = 2100.0
+        lows_b[26] = 2000.0; highs_b[26] = 2010.0; // VAL mới = 2000.0 (idx 27..47 có high=2055 >= POC 2050 -> hồi POC đạt)
+        // Nến i rút chân tại VAL mới = 2000.0
+        lows_b[i] = 2000.0;
+        highs_b[i] = 2015.0;
+        closes_b[i] = 2012.0;
+
+        let (dv_b, im_b, mut act_b, tr_b) = setup_mock_tick(opens_b, highs_b, lows_b, closes_b, i);
+        let tick_b = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_b,
+            indicator_manager: &im_b,
+            trades: &tr_b,
+            last_closed_trade: None,
+            actions: &mut act_b,
+            position: Position::default(),
+        };
+        let prop_b = RangeOscScanner
+            .scan(&tick_b, &sensors, &matrix, &config)
+            .expect("Guard 7: Hộp mới sạch >= 10 nến sau cú sốc PHẢI ĐẬU!");
+        assert_eq!(prop_b.signal_type, SignalType::Long);
+        assert_eq!(
+            prop_b.suggested_tp,
+            Some(2100.0),
+            "Guard 7: Hộp mới PHẢI cắt sạch đỉnh sốc cũ 2200.0 và dựng VAH mới = 2100.0!"
+        );
+
+        // Kịch bản C: shock_atr_threshold = NaN -> PHẢI chặn an toàn (không để NaN.clamp() lọt qua)
+        let mut cfg_nan = config.clone();
+        cfg_nan.circuit_breaker.shock_atr_threshold = f64::NAN;
+        assert!(
+            RangeOscScanner.scan(&tick_b, &sensors, &matrix, &cfg_nan).is_none(),
+            "Guard 7: Khi circuit_breaker.shock_atr_threshold là NaN PHẢI trả về None!"
         );
     }
 

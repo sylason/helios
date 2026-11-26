@@ -60,6 +60,7 @@ impl TacticalScanner for RangeOscScanner {
             || !range_cfg.breakout_vol_z.is_finite()
             || !range_cfg.min_activation_score.is_finite()
             || !range_cfg.min_rr_ratio.is_finite()
+            || !config.circuit_breaker.shock_atr_threshold.is_finite()
         {
             return None;
         }
@@ -124,10 +125,28 @@ impl TacticalScanner for RangeOscScanner {
         // BƯỚC 2: XÁC LẬP HỘP CỐ ĐỊNH [VAL, VAH] & BẰNG CHỨNG ĐI NGANG QUA TRỤC POC
         // =========================================================================
         // Quét cửa sổ cơ sở (i - lookback)..(i - 1) để mốc cản gốc không bị nến i - 1 làm méo (bảo toàn Spring/UTAD 1–2 nến)
+        // Guard 7 [H-V2-08] ("Hộp sạch sau cú sốc"): Dùng chung ngưỡng sốc động học của FlashCrashBreaker
+        // (0 số ma thuật, 0 gen mới). Nếu xuất hiện cây nến sốc có `(h - l) >= shock_thresh * base_equiv_atr`,
+        // cắt bỏ quá khứ từ `shock_idx` trở về trước; nếu đoạn sau cú sốc `< 10` nến -> đứng ngoài chờ hộp mới.
         let base_end = prev_idx;
+        let shock_thresh = config.circuit_breaker.shock_atr_threshold.clamp(3.50, 10.00);
+        let shock_range_limit = shock_thresh * base_equiv_atr;
+        let mut box_start = i - lookback;
+        for idx in ((i - lookback)..base_end).rev() {
+            let h = highs.get(idx).copied().unwrap_or(f64::NAN);
+            let l = lows.get(idx).copied().unwrap_or(f64::NAN);
+            if h.is_finite() && l.is_finite() && (h - l) >= shock_range_limit {
+                box_start = idx + 1;
+                break;
+            }
+        }
+        if base_end.saturating_sub(box_start) < 10 {
+            return None;
+        }
+
         let mut vah = f64::NEG_INFINITY;
         let mut val = f64::INFINITY;
-        for idx in (i - lookback)..base_end {
+        for idx in box_start..base_end {
             let h = highs.get(idx).copied().unwrap_or(f64::NAN);
             let l = lows.get(idx).copied().unwrap_or(f64::NAN);
             if h.is_finite() && h > vah {
@@ -209,7 +228,7 @@ impl TacticalScanner for RangeOscScanner {
         // Lưu ý thứ tự: kiểm tra `if seen_edge && h >= poc` TRƯỚC `if l_norm <= -edge_thresh` để không bỏ sót nến thân rộng
         let mut seen_edge = false;
         let mut poc_recovered = false;
-        for idx in (i - lookback)..base_end {
+        for idx in box_start..base_end {
             let h = highs.get(idx).copied().unwrap_or(f64::NAN);
             let l = lows.get(idx).copied().unwrap_or(f64::NAN);
             if !h.is_finite() || !l.is_finite() {

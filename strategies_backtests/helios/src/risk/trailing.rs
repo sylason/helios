@@ -69,39 +69,7 @@ pub fn resolve_one_r(
     Some(atr_dist.max(safe_floor))
 }
 
-/// 🎯 Hàm khóa lợi nhuận cho Nhánh A Fixed-TP (`5D1-TpRatchet` — RangeOscillator & ClimaxReversal):
-/// - Tách hoàn toàn khỏi `be_trigger_r`, `mega_trend_r`, `mega_trend_lock_ratio` của Open-Runner (0% Phanh-Ga).
-/// - `activation_dist = (tp_be_ratio.clamp(0.35, 0.85) * tp_dist).max(2.0 * net_be_dist)`.
-/// - Dưới `activation_dist` -> trả `0.0` (giữ `Initial_SL`, không siết nhiễu `+8%..+10% ROE`).
-/// - Từ `activation_dist` trở lên -> `(peak_dist - activation_dist).max(net_be_dist)` (liên tục C0, 0 chia 0,
-///   giữ lãi khi bị front-run ở `85%..99% TP` mà vẫn chừa trọn khoảng thở `activation_dist`).
-pub fn calculate_fixed_tp_profit_lock_dist(
-    peak_dist: f64,
-    tp_dist: f64,
-    net_be_dist: f64,
-    tp_be_ratio: f64,
-) -> f64 {
-    if !(peak_dist.is_finite()
-        && peak_dist > 0.0
-        && tp_dist.is_finite()
-        && tp_dist > 0.0
-        && net_be_dist.is_finite()
-        && net_be_dist >= 0.0
-        && tp_be_ratio.is_finite())
-    {
-        return 0.0;
-    }
-
-    let ratio = tp_be_ratio.clamp(0.35, 0.85);
-    let activation_dist = (ratio * tp_dist).max(2.0 * net_be_dist);
-    if peak_dist < activation_dist {
-        return 0.0;
-    }
-
-    (peak_dist - activation_dist).max(net_be_dist)
-}
-
-/// 📈 Hàm khóa lợi nhuận tiệm cận cho Nhánh B Open-Runner (`5D2-AsymptoticChandelier`) phi thứ nguyên theo `1R`:
+/// 📈 Hàm khóa lợi nhuận tiệm cận hợp nhất (`5D2-AsymptoticChandelier` — Cách B) phi thứ nguyên theo `1R`:
 /// - Dưới ngưỡng kích hoạt kép `max(be_trigger_r * 1R, 2.0 * net_be_dist)` -> trả `0.0` (giữ nguyên `Initial_SL`).
 /// - Trong vùng `[be_trigger_r, mega_trend_r]`: `excess_r = 0.0` -> trả đúng `net_be_dist` (100% Pure Chandelier ATR + sàn Net BE,
 ///   chấm dứt bóp chết nhịp hồi đầu 38%–50%).
@@ -165,12 +133,14 @@ fn bars_since_timestamp_or_bar(
     i.saturating_sub(fallback_bar)
 }
 
-/// 🛡️ Quản lý toàn bộ vị thế đang mở theo kiến trúc Risk V4 (`1R + ATR + Regime-Aware`):
-/// - Cổng 1: Chốt lời dự phòng cho lệnh Fixed-TP (`tp_price`).
-/// - Cổng 2: Impulse Stagnation cho `MomentumIgnition` theo đơn vị `R` (`stagnation_min_r`).
-/// - Cổng 3: Giải phóng lệnh Zombie `Z3+` đo từ đỉnh gần nhất (miễn tử Siêu Sóng + siết `tsl_atr_tight`).
-/// - Cổng 4: 2 nhánh phòng thủ lãi rõ ràng (Fixed-TP Phương Án B vs Open-Runner `T1`), vá lỗi `Chaos`.
-/// - Cổng 5: Chống lỗi Binance `-2021`, Monotonic Ratchet Guard & Anti-Spam `0.05 * ATR`.
+/// 🛡️ Quản lý toàn bộ vị thế đang mở theo kiến trúc Risk Hợp Nhất (Cách B — `1R + ATR + Regime-Aware`):
+/// - Cổng 1: Impulse Stagnation cho `MomentumIgnition` theo đơn vị `R` (`stagnation_min_r`).
+/// - Cổng 2: Guard 5 `[H-V2-03]` Giải phóng lệnh Zombie `Z3+` tách Lãi/Lỗ đo từ đỉnh gần nhất
+///   (đang lãi thực `> net_be_dist` -> siết `tsl_atr_tight` + ép sàn `net_be_dist`; hòa/lỗ -> đóng Market).
+/// - Cổng 3: 1 động cơ Trailing SL hợp nhất (`5D2-AsymptoticChandelier`) cho cả 5 Scanners với 2 mốc BE riêng
+///   (`range_be_trigger_r` cho `RangeOscillator | ClimaxReversal`, `be_trigger_r` cho nhóm sóng lớn).
+/// - Cổng 4: Guard 1 `[H-V2-02]` kẹp trần SL chống `-2021` (không cắt Market oan), Monotonic Ratchet Guard
+///   & Guard 4 `[H-V2-04]` Anti-Spam 2 vế `0.05 * ATR`.
 pub fn manage_trailing_stop(
     config: &HeliosConfigV3,
     matrix: &MarketMatrixV3,
@@ -242,26 +212,6 @@ pub fn manage_trailing_stop(
             continue;
         }
         let is_long = trade.is_long();
-
-        // ---------------------------------------------------------------------
-        // CỔNG 1: CHỐT LỜI DỰ PHÒNG CHO FIXED-TP (BẢO VỆ LIVE KHI CHƯA CÓ TP CLOUD)
-        // ---------------------------------------------------------------------
-        if let Some(tp) = trade.tp_price {
-            if tp.is_finite()
-                && tp > 0.0
-                && ((is_long && tp > entry && current_close >= tp)
-                    || (!is_long && tp < entry && current_close <= tp))
-            {
-                if debug_mode {
-                    tracing::info!(
-                        "🎯 [FIXED-TP BACKUP CLOSE] Bar: {} | Trade #{} | Close: {:.6} reached TP: {:.6}",
-                        i, trade.id, current_close, tp
-                    );
-                }
-                tick.close(None);
-                continue;
-            }
-        }
 
         // ---------------------------------------------------------------------
         // TÍNH ĐỈNH THUẬN LỢI O(1) ĐỐI XỨNG LONG/SHORT & THỜI GIAN ĐỨNG IM TỪ ĐỈNH
@@ -340,18 +290,19 @@ pub fn manage_trailing_stop(
                     );
                 }
                 tick.close(None);
-                continue;
+                break;
             }
         }
 
         // ---------------------------------------------------------------------
-        // CỔNG 3: GIẢI PHÓNG LỆNH ZOMBIE ĐI NGANG (Z3+ — RESET THEO ĐỈNH MỚI)
+        // CỔNG 2: GUARD 5 [H-V2-03] — GIẢI PHÓNG LỆNH ZOMBIE TÁCH LÃI / LỖ
         // ---------------------------------------------------------------------
         let mut zombie_tighten = false;
         let max_hold = risk_cfg.max_stagnant_hold_bars;
         if max_hold > 0 && effective_stagnant_bars >= max_hold {
-            if is_mega_trend {
-                // Miễn tử Siêu Sóng: không đóng lệnh đột ngột mà siết đệm ATR về tsl_atr_tight
+            if current_dist > net_be_dist {
+                // Guard 5 [H-V2-03]: Đang có lãi thực (> Net BE) — không đóng Market oan
+                // mà siết chặt đệm ATR về `tsl_atr_tight` kèm ép sàn khóa lãi tối thiểu `net_be_dist`.
                 zombie_tighten = true;
             } else {
                 if debug_mode {
@@ -361,43 +312,33 @@ pub fn manage_trailing_stop(
                     );
                 }
                 tick.close(None);
-                continue;
+                break;
             }
         }
 
         // ---------------------------------------------------------------------
-        // CỔNG 4: PHÒNG THỦ LÃI 2 NHÁNH (NHÁNH A: 5D1-TpRatchet vs NHÁNH B: 5D2-AsymptoticChandelier)
+        // CỔNG 3: ĐỘNG CƠ TRAILING SL HỢP NHẤT (CÁCH B — 5D2-AsymptoticChandelier)
         // ---------------------------------------------------------------------
-        let valid_tp_dist = trade.tp_price.and_then(|tp| {
-            if tp.is_finite() && tp > 0.0 {
-                let dist = if is_long { tp - entry } else { entry - tp };
-                if dist.is_finite() && dist > 0.0 {
-                    Some(dist)
-                } else {
-                    None
-                }
-            } else {
-                None
+        let active_be_trigger_r = match scanner_id {
+            Some(ScannerId::RangeOscillator | ScannerId::ClimaxReversal) => {
+                risk_cfg.range_be_trigger_r
             }
-        });
-
-        let locked_dist = match valid_tp_dist {
-            Some(tp_dist) => calculate_fixed_tp_profit_lock_dist(
-                peak_dist,
-                tp_dist,
-                net_be_dist,
-                risk_cfg.tp_be_ratio,
-            ),
-            None => calculate_profit_lock_dist(
-                peak_dist,
-                one_r,
-                net_be_dist,
-                risk_cfg.be_trigger_r,
-                mega_trend_r,
-                risk_cfg.mega_trend_lock_ratio,
-            ),
+            _ => risk_cfg.be_trigger_r,
         };
-        if locked_dist <= 0.0 {
+
+        let mut locked_dist = calculate_profit_lock_dist(
+            peak_dist,
+            one_r,
+            net_be_dist,
+            active_be_trigger_r,
+            mega_trend_r,
+            risk_cfg.mega_trend_lock_ratio,
+        );
+        if zombie_tighten {
+            // Guard 5 [H-V2-03]: Ép sàn khóa lãi tối thiểu `net_be_dist` để luôn vượt Cổng 3 và siết SL thật sự.
+            locked_dist = locked_dist.max(net_be_dist);
+        }
+        if !zombie_tighten && locked_dist <= 0.0 {
             continue;
         }
 
@@ -407,67 +348,37 @@ pub fn manage_trailing_stop(
             entry - locked_dist
         };
 
-        let mut calculated_sl = if valid_tp_dist.is_some() {
-            // NHÁNH A — FIXED-TP (RangeOsc / ClimaxReversal — 5D1-TpRatchet):
-            // Chỉ nâng mượt theo `lock_price`; chỉ kích hoạt ATR siết chặt khi gặp bão Chaos lúc đang lãi.
-            if is_chaos && current_dist > 0.0 {
-                let chaos_sl = if is_long {
-                    peak_val - current_atr * tsl_tight
-                } else {
-                    peak_val + current_atr * tsl_tight
-                };
-                if is_long {
-                    lock_price.max(chaos_sl)
-                } else {
-                    lock_price.min(chaos_sl)
-                }
-            } else {
-                lock_price
-            }
+        // Chọn đệm ATR theo Chaos / Zombie đang lãi / Mega Trend / Regime của Scanner.
+        // `RangeOscillator` và `ClimaxReversal` dùng `tsl_tight` bình thường và tự thăng cấp Siêu Sóng nếu giá bứt phá.
+        let atr_mult = if (is_chaos && current_dist > 0.0) || zombie_tighten {
+            tsl_tight
+        } else if is_mega_trend {
+            tsl_loose
         } else {
-            // NHÁNH B — OPEN-RUNNER (TrendPB / Momentum / Absorption — 5D2-AsymptoticChandelier):
-            // Chọn đệm ATR theo Chaos / Zombie Siêu Sóng / Mega Trend / Regime của Scanner.
-            let atr_mult = if (is_chaos && current_dist > 0.0) || zombie_tighten {
-                tsl_tight
-            } else if is_mega_trend {
-                tsl_loose
-            } else {
-                match scanner_id {
-                    Some(ScannerId::MomentumIgnition) => tsl_loose,
-                    Some(ScannerId::TrendPullback | ScannerId::AbsorptionScout) => tsl_normal,
-                    Some(ScannerId::RangeOscillator | ScannerId::ClimaxReversal) => tsl_tight,
-                    None => tsl_normal,
-                }
-            };
-
-            let atr_sl = if is_long {
-                peak_val - current_atr * atr_mult
-            } else {
-                peak_val + current_atr * atr_mult
-            };
-            if is_long {
-                atr_sl.max(lock_price)
-            } else {
-                atr_sl.min(lock_price)
+            match scanner_id {
+                Some(ScannerId::MomentumIgnition) => tsl_loose,
+                Some(ScannerId::TrendPullback | ScannerId::AbsorptionScout) => tsl_normal,
+                Some(ScannerId::RangeOscillator | ScannerId::ClimaxReversal) => tsl_tight,
+                None => tsl_normal,
             }
         };
 
-        // ---------------------------------------------------------------------
-        // CỔNG 5: CHỐNG LỖI BINANCE -2021 + MONOTONIC RATCHET + ANTI-SPAM 0.05*ATR
-        // ---------------------------------------------------------------------
-        if (is_long && calculated_sl >= current_close)
-            || (!is_long && calculated_sl <= current_close)
-        {
-            if debug_mode {
-                tracing::info!(
-                    "🛡️ [LOCKED-SL BREACH EXIT (-2021 GUARD)] Bar: {} | Trade #{} | CalcSL: {:.6} crossed Close: {:.6}",
-                    i, trade.id, calculated_sl, current_close
-                );
-            }
-            tick.close(None);
-            continue;
-        }
+        let atr_sl = if is_long {
+            peak_val - current_atr * atr_mult
+        } else {
+            peak_val + current_atr * atr_mult
+        };
+        let mut calculated_sl = if is_long {
+            atr_sl.max(lock_price)
+        } else {
+            atr_sl.min(lock_price)
+        };
 
+        // ---------------------------------------------------------------------
+        // CỔNG 4: GUARD 1 [H-V2-02] KẸP TRẦN SL (-2021) + MONOTONIC RATCHET + GUARD 4 [H-V2-04] ANTI-SPAM 2 VẾ
+        // ---------------------------------------------------------------------
+        // Guard 1 [H-V2-02]: Không cắt Market oan khi gặp râu 1m — luôn kẹp trần dưới `current_close - min_sl_dist` (Long)
+        // hoặc trên `current_close + min_sl_dist` (Short), để Monotonic Ratchet quyết định có nâng SL hay giữ nguyên.
         if is_long {
             calculated_sl = calculated_sl.min(current_close - min_sl_dist);
         } else {
@@ -492,14 +403,15 @@ pub fn manage_trailing_stop(
             continue;
         }
 
-        // Ưu tiên nhát kéo SL đầu tiên vượt từ vùng lỗ lên vùng >= Net BE ngay lập tức;
-        // các nhát kéo tiếp theo phải tiến >= 0.05 * ATR để chống spam API Weight.
+        // Guard 4 [H-V2-04]: `is_first_be_move` chỉ true khi đồng thời SL cũ nằm dưới Net BE
+        // VÀ `calculated_sl` thực sự vượt lên >= Net BE (đối xứng cho Short);
+        // các nhát kéo còn lại phải tiến >= 0.05 * ATR để chống spam API Weight.
         let is_first_be_move = match trade.sl_price {
             Some(old) if old.is_finite() => {
                 if is_long {
-                    old < entry + net_be_dist - 1e-12
+                    old < entry + net_be_dist - 1e-12 && calculated_sl >= entry + net_be_dist - 1e-12
                 } else {
-                    old > entry - net_be_dist + 1e-12
+                    old > entry - net_be_dist + 1e-12 && calculated_sl <= entry - net_be_dist + 1e-12
                 }
             }
             _ => true,

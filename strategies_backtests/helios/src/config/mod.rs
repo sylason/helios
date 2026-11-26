@@ -314,7 +314,11 @@ mod tests {
         let parsed: RiskStopParams = serde_json::from_value(legacy_stop_json).unwrap();
         assert_eq!(RiskStopParams::DNA_WIDTH, 8);
         assert!((parsed.be_trigger_r - 1.20).abs() < 1e-12);
-        assert!((parsed.tp_be_ratio - 0.55).abs() < 1e-12);
+        assert!((parsed.range_be_trigger_r - 0.70).abs() < 1e-12);
+        // Xác minh alias tương thích ngược từ `tp_be_ratio` sang `range_be_trigger_r`
+        let alias_parsed: RiskStopParams =
+            serde_json::from_value(serde_json::json!({ "tp_be_ratio": 0.65 })).unwrap();
+        assert!((alias_parsed.range_be_trigger_r - 0.65).abs() < 1e-12);
         assert!((parsed.mega_trend_r - 3.50).abs() < 1e-12);
         assert!((parsed.mega_trend_lock_ratio - 0.60).abs() < 1e-12);
         assert!((parsed.tsl_atr_tight - 1.25).abs() < 1e-12);

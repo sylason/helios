@@ -118,18 +118,7 @@ mod tests {
             "Nến chết volume = 0.0 khi has_volume = true bắt buộc phải trả về None!"
         );
 
-        // 2. Volume suy yếu (100 vs SMA 1000 -> vol_pen = 0.10) bị phạt mượt đúng 10x so với volume chuẩn 1000
-        let (dv_low, im_low, mut act_low, tr_low) = make_tick_data(100.0);
-        let tick_low = TickContext {
-            i,
-            equity: 1000.0,
-            data_view: &dv_low,
-            indicator_manager: &im_low,
-            trades: &tr_low,
-            last_closed_trade: None,
-            actions: &mut act_low,
-            position: Position::default(),
-        };
+        // 1b. Guard 6 [H-V2-07]: Trên sàn có thanh khoản, vol_z = -0.5 < vol_z_threshold (2.0) -> PHẢI bị chặn cứng!
         let (dv_norm, im_norm, mut act_norm, tr_norm) = make_tick_data(1000.0);
         let tick_norm = TickContext {
             i,
@@ -141,8 +130,26 @@ mod tests {
             actions: &mut act_norm,
             position: Position::default(),
         };
-        let p_low = scanner.scan(&tick_low, &sensors, &matrix, &config).expect("vol=100 với min_score=0.01 vẫn trả điểm phạt mượt");
-        let p_norm = scanner.scan(&tick_norm, &sensors, &matrix, &config).expect("vol=1000 phải PASS");
+        assert!(
+            scanner.scan(&tick_norm, &sensors, &matrix, &config).is_none(),
+            "Guard 6: Khi has_volume && raw_vol_z.is_finite() mà raw_vol_z (-0.5) < vol_thresh (2.0) PHẢI trả về None!"
+        );
+
+        // 2. Khi vượt Guard 6 (vol_z >= vol_thresh = 2.0): Volume suy yếu (100 vs SMA 1000 -> vol_pen = 0.10) bị phạt mượt đúng 10x so với volume chuẩn 1000
+        sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
+        let (dv_low, im_low, mut act_low, tr_low) = make_tick_data(100.0);
+        let tick_low = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_low,
+            indicator_manager: &im_low,
+            trades: &tr_low,
+            last_closed_trade: None,
+            actions: &mut act_low,
+            position: Position::default(),
+        };
+        let p_low = scanner.scan(&tick_low, &sensors, &matrix, &config).expect("vol=100 với vol_z=2.0 & min_score=0.01 vẫn trả điểm phạt mượt");
+        let p_norm = scanner.scan(&tick_norm, &sensors, &matrix, &config).expect("vol=1000 với vol_z=2.0 phải PASS");
         assert!(
             (p_low.raw_score - 0.10 * p_norm.raw_score).abs() < 1e-12,
             "vol_pen phải phạt mượt đúng tỷ lệ 0.10x: low={}, norm={}",
@@ -196,9 +203,10 @@ mod tests {
 
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.absorption.vol_z_threshold = 1.5;
 
-        // Volume Z = 1.8 (bình thường, chưa phải cá mập bùng nổ), dải BB width = 40.0
+        // Volume Z = 1.8 (vượt nhẹ ngưỡng 1.5, chưa phải cá mập bùng nổ), dải BB width = 40.0
         sensors.vol_z_score = std::sync::Arc::new(vec![1.8; len]);
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
@@ -1404,7 +1412,7 @@ mod tests {
         sensors.bb_lower = Arc::new(vec![1980.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
-        // Mô phỏng vol_z_score MTF trễ âm (-0.4), nhưng vol_1m > vol_sma cứu thanh khoản thành công!
+        // Guard 6 [H-V2-07]: Nếu vol_z hữu hạn mà âm (-0.4 < 2.0) -> PHẢI bị chặn cứng
         sensors.vol_z_score = Arc::new(vec![-0.4; len]);
         sensors.vol_sma = Arc::new(vec![500.0; len]);
 
@@ -1412,9 +1420,16 @@ mod tests {
         matrix.squeeze_intensity = Arc::new(vec![0.75; len]);
         matrix.directional_force = Arc::new(vec![0.0; len]);
 
+        assert!(
+            AbsorptionScanner.scan(&tick_fx, &sensors, &matrix, &config).is_none(),
+            "Guard 6: Khi vol_z_score hữu hạn (-0.4) < vol_z_threshold (2.0) PHẢI bị chặn!"
+        );
+
+        // Khi vol_z_score = NaN (broker/Forex không có Z-score hợp lệ) -> miễn trừ Guard 6, chạy mượt theo vol_pen
+        sensors.vol_z_score = Arc::new(vec![f64::NAN; len]);
         let p_rescued = AbsorptionScanner
             .scan(&tick_fx, &sensors, &matrix, &config)
-            .expect("Forex NaN Orderflow phải chạy mượt với Residual Boost khi vol_1m > vol_sma dù vol_z MTF trễ âm!");
+            .expect("Forex NaN Orderflow & NaN vol_z phải chạy mượt với Residual Boost khi vol_1m > vol_sma!");
         assert_eq!(p_rescued.signal_type, SignalType::Long);
 
         // Tiểu chặng 5C-4: Khi vol_1m = 400 < vol_sma = 500 -> vol_pen = 0.80 phạt mượt đúng 0.80x (không chết đột ngột)
@@ -1598,10 +1613,10 @@ mod tests {
             .scan(&tick_fx, &sensors_fx, &matrix, &config)
             .expect("Forex 0-vol PHẢI PASS thay vì chết 100%!");
 
-        // 2. Broker dummy const volume == 1.0 (vol = 1.0, vol_sma = 1.0, vol_z = 0.0, orderflow = NaN)
+        // 2. Broker dummy const volume == 1.0 (vol = 1.0, vol_sma = 1.0, std = 0 -> vol_z = NaN, orderflow = NaN)
         let mut sensors_dummy = sensors_fx.clone();
         sensors_dummy.vol_sma = Arc::new(vec![1.0; len]);
-        sensors_dummy.vol_z_score = Arc::new(vec![0.0; len]);
+        sensors_dummy.vol_z_score = Arc::new(vec![f64::NAN; len]);
         let (dv_dm, im_dm, mut act_dm, tr_dm) = make_env(1.0, HashMap::new());
         let tick_dm = TickContext {
             i,
@@ -1615,9 +1630,16 @@ mod tests {
         };
         let p_dm = AbsorptionScanner
             .scan(&tick_dm, &sensors_dummy, &matrix, &config)
-            .expect("Broker dummy vol == 1.0 PHẢI PASS!");
+            .expect("Broker dummy vol == 1.0 (vol_z = NaN) PHẢI miễn trừ Guard 6 và PASS!");
 
-        // 3. Crypto trung tính (vol = 1000, vol_sma = 1000, vol_z = 0.0, orderflow = 0.0)
+        assert!(
+            (p_fx.raw_score - p_dm.raw_score).abs() < 1e-12,
+            "Điểm Forex 0-vol ({}) và Dummy vol==1.0 ({}) PHẢI ngang bằng tuyệt đối 100%!",
+            p_fx.raw_score,
+            p_dm.raw_score
+        );
+
+        // 3. Crypto có vol_z = 0.0 < vol_z_threshold (2.0) -> Guard 6 chặn cứng nến râu còi
         let mut sensors_cr = sensors_fx.clone();
         sensors_cr.vol_sma = Arc::new(vec![1000.0; len]);
         sensors_cr.vol_z_score = Arc::new(vec![0.0; len]);
@@ -1633,17 +1655,21 @@ mod tests {
             actions: &mut act_cr,
             position: Position::default(),
         };
+        assert!(
+            AbsorptionScanner.scan(&tick_cr, &sensors_cr, &matrix, &config).is_none(),
+            "Guard 6: Crypto với vol_z = 0.0 < vol_z_threshold (2.0) PHẢI bị chặn!"
+        );
+
+        // 4. Crypto có vol_z >= vol_z_threshold (2.0) -> PASS với Residual Boost cao hơn Forex
+        sensors_cr.vol_z_score = Arc::new(vec![2.0; len]);
         let p_cr = AbsorptionScanner
             .scan(&tick_cr, &sensors_cr, &matrix, &config)
-            .expect("Crypto trung tính PHẢI PASS!");
-
+            .expect("Crypto đạt ngưỡng vol_z = 2.0 PHẢI PASS!");
         assert!(
-            (p_fx.raw_score - p_dm.raw_score).abs() < 1e-12
-                && (p_fx.raw_score - p_cr.raw_score).abs() < 1e-12,
-            "Điểm Forex 0-vol ({}), Dummy vol==1.0 ({}) và Crypto trung tính ({}) PHẢI ngang bằng tuyệt đối 100%!",
-            p_fx.raw_score,
-            p_dm.raw_score,
-            p_cr.raw_score
+            p_cr.raw_score > p_fx.raw_score,
+            "Crypto đạt đột biến vol_z = 2.0 ({}) phải có điểm Residual Boost cao hơn Forex ({})!",
+            p_cr.raw_score,
+            p_fx.raw_score
         );
     }
 
@@ -1693,7 +1719,7 @@ mod tests {
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
-        sensors.vol_z_score = Arc::new(vec![0.0; len]);
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.squeeze_intensity = Arc::new(vec![0.95; len]);
@@ -1731,7 +1757,7 @@ mod tests {
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]); // base_equiv_atr = 10 / sqrt(5) ≈ 4.472
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
-        sensors.vol_z_score = Arc::new(vec![1.5; len]);
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.squeeze_intensity = Arc::new(vec![0.80; len]);
@@ -1827,6 +1853,119 @@ mod tests {
         let mut cfg_nan_w = config.clone();
         cfg_nan_w.tactical_sniper.absorption.squeeze_weight = f64::NAN;
         assert!(AbsorptionScanner.scan(&tick_ok, &sensors, &matrix, &cfg_nan_w).is_none());
+    }
+
+    /// 🛡️ Chặng 5 Vòng 2 — Guard 6 [H-V2-07]: Chốt cứng thanh khoản thật Vol_Z >= vol_thresh trên Crypto,
+    /// đồng thời miễn trừ sạch cho Forex 0-vol và broker dummy vol == 1.0 (vol_z = NaN).
+    #[test]
+    fn test_absorption_guard_6_hard_vol_z_gate_and_forex_dummy_exemption() {
+        let len = 20;
+        let i = len - 1;
+        let mut lows = vec![1990.0; len];
+        let mut highs = vec![1996.0; len];
+        let mut closes = vec![1994.0; len];
+        lows[i] = 1981.0;
+        highs[i] = 1996.0;
+        closes[i] = 1994.0;
+
+        let make_tick_env = |vol: f64| {
+            let cache = RawDataCache {
+                datetime: Arc::new(vec![0i64; len]),
+                open: Arc::new(vec![1983.0; len]),
+                high: Arc::new(highs.clone()),
+                low: Arc::new(lows.clone()),
+                close: Arc::new(closes.clone()),
+                volume: Arc::new(vec![vol; len]),
+                custom_columns: HashMap::new(),
+            };
+            (DataView::new(cache), IndicatorManager::new(), SmallVec::new(), Vec::new())
+        };
+
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.absorption.vol_z_threshold = 1.50;
+
+        let mut sensors = HeliosSensors::default();
+        sensors.orderflow_initialized = true;
+        sensors.bb_lower = Arc::new(vec![1980.0; len]);
+        sensors.bb_middle = Arc::new(vec![2000.0; len]);
+        sensors.bb_upper = Arc::new(vec![2020.0; len]);
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = Arc::new(vec![0.80; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
+
+        let (dv_cr, im_cr, mut act_cr, tr_cr) = make_tick_env(1000.0);
+        let tick_cr = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_cr,
+            indicator_manager: &im_cr,
+            trades: &tr_cr,
+            last_closed_trade: None,
+            actions: &mut act_cr,
+            position: Position::default(),
+        };
+
+        // 1. Crypto Vol_Z = 0.39 < 1.50 (nến râu còi không có thanh khoản đột biến) -> PHẢI CHẶN
+        sensors.vol_z_score = Arc::new(vec![0.39; len]);
+        assert!(
+            AbsorptionScanner.scan(&tick_cr, &sensors, &matrix, &config).is_none(),
+            "Guard 6: Crypto Vol_Z = 0.39 < 1.50 PHẢI bị chặn!"
+        );
+
+        // 2. Crypto Vol_Z = 1.49 < 1.50 (sát ngưỡng dưới) -> PHẢI CHẶN
+        sensors.vol_z_score = Arc::new(vec![1.49; len]);
+        assert!(
+            AbsorptionScanner.scan(&tick_cr, &sensors, &matrix, &config).is_none(),
+            "Guard 6: Crypto Vol_Z = 1.49 < 1.50 PHẢI bị chặn!"
+        );
+
+        // 3. Crypto Vol_Z = 1.50 >= 1.50 (đạt chuẩn thanh khoản đột biến) -> PHẢI ĐẬU
+        sensors.vol_z_score = Arc::new(vec![1.50; len]);
+        let p_pass = AbsorptionScanner
+            .scan(&tick_cr, &sensors, &matrix, &config)
+            .expect("Guard 6: Crypto Vol_Z = 1.50 >= 1.50 PHẢI ĐẬU!");
+        assert_eq!(p_pass.signal_type, SignalType::Long);
+
+        // 4. Forex 0-vol (vol = 0.0, vol_sma = 0.0, vol_z = NaN) -> MIỄN TRỪ SẠCH
+        sensors.vol_sma = Arc::new(vec![0.0; len]);
+        sensors.vol_z_score = Arc::new(vec![f64::NAN; len]);
+        let (dv_fx, im_fx, mut act_fx, tr_fx) = make_tick_env(0.0);
+        let tick_fx = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_fx,
+            indicator_manager: &im_fx,
+            trades: &tr_fx,
+            last_closed_trade: None,
+            actions: &mut act_fx,
+            position: Position::default(),
+        };
+        assert!(
+            AbsorptionScanner.scan(&tick_fx, &sensors, &matrix, &config).is_some(),
+            "Guard 6: Forex 0-vol (!has_volume) PHẢI được miễn trừ sạch!"
+        );
+
+        // 5. Broker dummy vol == 1.0 (vol = 1.0, vol_sma = 1.0, vol_z = NaN) -> MIỄN TRỪ SẠCH
+        sensors.vol_sma = Arc::new(vec![1.0; len]);
+        sensors.vol_z_score = Arc::new(vec![f64::NAN; len]);
+        let (dv_dm, im_dm, mut act_dm, tr_dm) = make_tick_env(1.0);
+        let tick_dm = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv_dm,
+            indicator_manager: &im_dm,
+            trades: &tr_dm,
+            last_closed_trade: None,
+            actions: &mut act_dm,
+            position: Position::default(),
+        };
+        assert!(
+            AbsorptionScanner.scan(&tick_dm, &sensors, &matrix, &config).is_some(),
+            "Guard 6: Broker dummy vol == 1.0 (!raw_vol_z.is_finite()) PHẢI được miễn trừ sạch!"
+        );
     }
 
 }

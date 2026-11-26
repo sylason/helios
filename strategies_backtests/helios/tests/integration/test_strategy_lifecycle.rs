@@ -75,7 +75,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 67, "Chặng 5D (sau 5C-3 + 5C-4 + 5D): DNA_WIDTH phải là 67 (65 + 2 gen: RiskStopParams.tp_be_ratio + Momentum.stagnation_exit_bars)!");
+    assert_eq!(width, 67, "Chặng 5 Vòng 2 (Cách B): DNA_WIDTH phải giữ nguyên 67 (đổi tp_be_ratio -> range_be_trigger_r)!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
@@ -144,7 +144,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // 🛡️ Chặng 3B + 5D: Xác minh trọn bộ 8 gen DNA trực giao của RiskStopParams (chia hết step đều đặn)
     let expected_risk_stop_genes: [(&str, f64, f64, f64); 8] = [
         ("risk_management.stop_management.be_trigger_r", 0.60, 1.80, 0.10),
-        ("risk_management.stop_management.tp_be_ratio", 0.35, 0.85, 0.05),
+        ("risk_management.stop_management.range_be_trigger_r", 0.40, 1.20, 0.05),
         ("risk_management.stop_management.mega_trend_r", 2.50, 6.50, 0.25),
         ("risk_management.stop_management.mega_trend_lock_ratio", 0.30, 0.75, 0.05),
         ("risk_management.stop_management.tsl_atr_tight", 0.50, 4.00, 0.25),
@@ -272,8 +272,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.vol_z_shock_threshold")), "defs KHÔNG được còn vol_z_shock_threshold!");
     assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.vacuum_atr_threshold")), "defs KHÔNG được còn vacuum_atr_threshold!");
     let expected_4b2_genes: [(&str, f64, f64, f64); 2] = [
-        ("circuit_breaker.shock_atr_threshold", 2.50, 10.00, 0.25),
-        ("circuit_breaker.freeze_bars", 2.0, 40.0, 2.0),
+        ("circuit_breaker.shock_atr_threshold", 3.50, 10.00, 0.25),
+        ("circuit_breaker.freeze_bars", 10.0, 40.0, 2.0),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_4b2_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
@@ -340,7 +340,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!((parsed_arbiter.chaos_veto_threshold - 0.75).abs() < 1e-12);
     assert!((parsed_arbiter.min_natr_friction_mult - 2.25).abs() < 1e-12);
     let expected_4b1_genes: [(&str, f64, f64, f64); 2] = [
-        ("macro_regime.min_trending_er", 0.15, 0.65, 0.05),
+        ("macro_regime.min_trending_er", 0.15, 0.50, 0.05),
         ("macro_regime.min_trending_adx", 15.0, 45.0, 2.5),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_4b1_genes {
@@ -560,7 +560,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, 0.05);
     check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, 0.025);
     check_range("tactical_sniper.momentum.stagnation_exit_bars", 4.0, 20.0, 2.0);
-    check_range("risk_management.stop_management.tp_be_ratio", 0.35, 0.85, 0.05);
+    check_range("risk_management.stop_management.range_be_trigger_r", 0.40, 1.20, 0.05);
     check_range("indicators.vol_z_score.lookback", 15.0, 300.0, 15.0);
     check_range("indicators.bbands_momentum.nbdev", 1.5, 3.0, 0.25);
     check_range("indicators.atr.period", 8.0, 60.0, 2.0);
@@ -941,10 +941,10 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
         );
         assert!(sm.max_stagnant_hold_bars >= 30);
         assert!(
-            sm.tp_be_ratio.is_finite() && (0.35..=0.85).contains(&sm.tp_be_ratio),
-            "[{}] tp_be_ratio ({}) phải nằm trong [0.35, 0.85]",
+            sm.range_be_trigger_r.is_finite() && (0.40..=1.20).contains(&sm.range_be_trigger_r),
+            "[{}] range_be_trigger_r ({}) phải nằm trong [0.40, 1.20]",
             label,
-            sm.tp_be_ratio
+            sm.range_be_trigger_r
         );
         assert!(
             (4..=20).contains(&cfg.tactical_sniper.momentum.stagnation_exit_bars),

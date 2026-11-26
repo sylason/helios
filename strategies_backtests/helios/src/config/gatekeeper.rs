@@ -8,8 +8,8 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// theo điều kiện đồng thuận kép (ER && max(ADX, |DI+ - DI-|)) — Tiểu chặng 4B-1 (Cách 4B+).
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
-    /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng (0.15 -> 0.65, step 0.05 -> 11 nấc)
-    #[dna(min = 0.15, max = 0.65, step = 0.05)]
+    /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng (0.15 -> 0.50, step 0.05 -> 8 nấc)
+    #[dna(min = 0.15, max = 0.50, step = 0.05)]
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
@@ -38,13 +38,13 @@ fn default_min_trending_adx() -> f64 { 25.0 }
 /// ngưỡng sốc động học `TR / ATR` và thời lượng đóng băng, Universal cho mọi sàn (kể cả Forex 0-vol).
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct FlashCrashBreakerConfig {
-    /// ⚡ Ngưỡng sốc động học giá theo bội số ATR sạch trước sự kiện (2.50 -> 10.00, step 0.25 -> 31 nấc)
-    #[dna(min = 2.50, max = 10.00, step = 0.25)]
+    /// ⚡ Ngưỡng sốc động học giá theo bội số ATR sạch trước sự kiện (3.50 -> 10.00, step 0.25 -> 27 nấc)
+    #[dna(min = 3.50, max = 10.00, step = 0.25)]
     #[serde(default = "default_shock_atr_threshold", alias = "vacuum_atr_threshold")]
     pub shock_atr_threshold: f64,
 
-    /// ⚡ Số nến cơ sở đóng băng khẩn cấp phong tỏa mở vị thế mới (2 -> 40 nến, step 2 -> 20 nấc)
-    #[dna(min = 2.0, max = 40.0, step = 2.0)]
+    /// ⚡ Số nến cơ sở đóng băng khẩn cấp phong tỏa mở vị thế mới (10 -> 40 nến, step 2 -> 16 nấc)
+    #[dna(min = 10.0, max = 40.0, step = 2.0)]
     #[serde(default = "default_shock_freeze_bars", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub freeze_bars: usize,
 }

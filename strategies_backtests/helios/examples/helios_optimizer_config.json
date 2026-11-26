@@ -10,10 +10,16 @@
     "warmup_bars": 5760,
     "min_trades": 2
   },
+  "fitness": {
+    "slippage_rate": 0.0002,
+    "min_daily_frequency": 0.40,
+    "max_daily_frequency": 1.50,
+    "dd_smoothing": 2.0
+  },
   "prospector": {
     "worker_config": {
-      "population_size": 100,
-      "n_generations": 8,
+      "population_size": 80,
+      "n_generations": 7,
       "cxpb": 0.75,
       "mutpb": 0.35,
       "tournament_size": 4,
