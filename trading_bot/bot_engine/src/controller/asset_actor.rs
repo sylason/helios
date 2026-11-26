@@ -2,10 +2,10 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{info, error, warn, debug};
 use chrono::{TimeZone, Utc};
-use crate::models::models::{Candle, AssetState, EmergencyCmd, TradeSignal, Asset, StatusUpdate};
+use crate::models::models::{Candle, AssetState, DnaChannelState, EmergencyCmd, TradeSignal, Asset, StatusUpdate};
 use crate::models::repository::{CandleRepository, StrategyRepository};
 use crate::optimizer::helios_bridge::HeliosBridge;
-use ferro_trade::strategy::Strategy;
+use ferro_trade::strategy::{RuntimeMarketContext, Strategy};
 use ferro_trade::broker::actions::Action;
 use ferro_trade::optimizer::DnaMappable;
 use helios::config::HeliosConfigV3;
@@ -128,7 +128,7 @@ pub struct AssetActor {
     pub asset: Asset,
     pub candle_repo: Arc<dyn CandleRepository>,
     pub strategy_repo: Arc<dyn StrategyRepository>,
-    pub dna_rx: tokio::sync::watch::Receiver<Option<crate::models::models::OptimizedDna>>,
+    pub dna_rx: tokio::sync::watch::Receiver<DnaChannelState>,
     pub data_rx: broadcast::Receiver<(Candle, bool)>,
     pub sync_data_rx: Option<mpsc::Receiver<(Candle, bool)>>,
     pub account_rx: broadcast::Receiver<AccountEvent>,
@@ -141,6 +141,14 @@ pub struct AssetActor {
     pub initial_sync_until: Option<i64>,
     /// Bộ DNA mới đang chờ nạp khi vị thế hiện tại đóng hoàn toàn (Lock DNA on Active Trade)
     pub pending_dna: Option<crate::models::models::OptimizedDna>,
+    /// 🛡️ [E-V2-05 / Guard 9]: Cờ phòng thủ đứng ngoài thật khi WFE Gate từ chối toàn bộ Top-K.
+    /// Khi `true`: vẫn quản lý SL/Trailing bình thường cho vị thế đang mở, nhưng chặn tuyệt đối mở lệnh mới (`Buy`/`Sell`)
+    /// cho tới khi nhận được `DnaChannelState::Active(dna)` mới.
+    pub is_flat_defense: bool,
+    /// 🛡️ [E-V2-07]: Tỷ lệ tiền cọc tối đa trên mỗi lệnh do người dùng chọn (mặc định `0.10` = 10%).
+    pub max_capital_pct: f64,
+    /// 🛡️ [E-V2-07]: Cờ đánh dấu asset đã dừng mở lệnh mới do không đủ `min_notional` (tuyệt đối không tự nâng size).
+    pub is_insufficient_budget_halted: bool,
     /// Chốt chặn Cooldown hai chiều tại Engine chống bẫy Alternating Whipsaw (Dual Sentinels)
     pub cooldown_guard: EngineCooldownGuard,
     /// Bộ đếm số lượng nến đơn điệu tăng dần (Monotonic Sequence Counter)
@@ -167,7 +175,7 @@ impl AssetActor {
         strategy_id: String,
         candle_repo: Arc<dyn CandleRepository>,
         strategy_repo: Arc<dyn StrategyRepository>,
-        dna_rx: tokio::sync::watch::Receiver<Option<crate::models::models::OptimizedDna>>,
+        dna_rx: tokio::sync::watch::Receiver<DnaChannelState>,
         data_tx: broadcast::Sender<(Candle, bool)>,
         emergency_rx: mpsc::Receiver<EmergencyCmd>,
         status_tx: mpsc::Sender<StatusUpdate>,
@@ -194,6 +202,9 @@ impl AssetActor {
             config,
             initial_sync_until: None,
             pending_dna: None,
+            is_flat_defense: false,
+            max_capital_pct: 0.10,
+            is_insufficient_budget_halted: false,
             cooldown_guard: EngineCooldownGuard::default(),
             processed_candles_count: 0,
             helios_config: HeliosConfigV3::default(),
@@ -204,21 +215,97 @@ impl AssetActor {
         actor
     }
 
-    /// 🛡️ [TODO-AUDIT-NEW-32]: Đồng bộ MMR theo quy mô vị thế Notional từ MarketFilter vào HeliosConfig
+    /// 🛡️ [TODO-AUDIT-NEW-32]: Đồng bộ MMR theo quy mô vị thế Notional từ MarketFilter vào HeliosConfig & Strategy
     pub fn sync_dynamic_mmr(&mut self) {
+        self.sync_runtime_market_context(0.0);
+    }
+
+    /// 🛡️ [5A-Clean]: Đồng bộ duy nhất 1 nguồn `RuntimeMarketContext` từ `EngineConfig` & `MarketFilter`
+    /// vào đồng thời `self.helios_config` và `self.strategy` (loại bỏ lệch pha 2 bản sao & lỗi thứ tự khởi tạo).
+    pub fn sync_runtime_market_context(&mut self, ref_price: f64) {
+        let leverage = if self.config.margin_rate.is_finite() && self.config.margin_rate > 0.0 {
+            (1.0 / self.config.margin_rate).clamp(1.0, 2000.0)
+        } else {
+            self.helios_config.risk_management.risk_base.leverage.max(1.0)
+        };
+        let taker_fee_rate = if self.config.commission_rate.is_finite() && self.config.commission_rate >= 0.0 {
+            self.config.commission_rate
+        } else {
+            self.helios_config.risk_management.risk_base.taker_fee_rate
+        };
+
+        let allocated = {
+            let cap = self.execution_engine.get_allocated_capital();
+            if cap > 0.0 {
+                cap
+            } else {
+                self.config.initial_cash
+            }
+        };
+
+        let mut dynamic_mmr: Option<f64> = None;
+        let mut dynamic_min_order_usd: Option<f64> = None;
+        let mut exchange_min_sl_pct: Option<f64> = None;
+
         if let Some(mf) = self.execution_engine.get_market_filter() {
-            let leverage = self.helios_config.risk_management.risk_base.leverage.max(1.0);
-            let allocated = {
-                let cap = self.execution_engine.get_allocated_capital();
-                if cap > 0.0 {
-                    cap
-                } else {
-                    self.config.initial_cash
-                }
-            };
             let notional = allocated * leverage;
-            let dynamic_mmr = mf.resolve_mmr_for_notional(notional);
-            self.helios_config.risk_management.risk_base.maintenance_margin_rate = dynamic_mmr;
+            dynamic_mmr = Some(mf.resolve_mmr_for_notional(notional));
+
+            let effective_price = if ref_price.is_finite() && ref_price > 0.0 {
+                ref_price
+            } else {
+                self.asset.ohlcv.back().map(|c| c.close).unwrap_or(0.0)
+            };
+
+            let raw_min_notional = if effective_price > 0.0 {
+                mf.min_notional.max(mf.min_qty * effective_price)
+            } else {
+                mf.min_notional
+            };
+            if raw_min_notional.is_finite() && raw_min_notional > 0.0 {
+                dynamic_min_order_usd = Some(raw_min_notional * 1.05);
+            }
+
+            if effective_price > 0.0 && mf.tick_size.is_finite() && mf.tick_size > 0.0 {
+                let tick_guard = (2.0 * mf.tick_size) / effective_price;
+                if tick_guard.is_finite() && tick_guard >= 0.0 && tick_guard < 0.20 {
+                    exchange_min_sl_pct = Some(tick_guard);
+                }
+            }
+        }
+
+        let ctx = RuntimeMarketContext {
+            leverage: Some(leverage),
+            max_capital_pct: Some(self.max_capital_pct),
+            risk_per_trade_pct: None,
+            min_order_usd: dynamic_min_order_usd,
+            taker_fee_rate: Some(taker_fee_rate),
+            slippage_allowance_pct: None,
+            maintenance_margin_rate: dynamic_mmr,
+            live_spread_pct: None,
+            exchange_min_sl_pct,
+        };
+
+        let rb = &mut self.helios_config.risk_management.risk_base;
+        rb.leverage = leverage;
+        rb.max_margin_pct = self.max_capital_pct;
+        rb.taker_fee_rate = taker_fee_rate;
+        if let Some(mmr) = dynamic_mmr {
+            if mmr.is_finite() && (0.0..0.50).contains(&mmr) {
+                rb.maintenance_margin_rate = mmr;
+            }
+        }
+        if let Some(min_usd) = dynamic_min_order_usd {
+            if min_usd.is_finite() && min_usd >= 0.0 {
+                rb.min_order_usd = min_usd;
+            }
+        }
+        if let Some(min_sl) = exchange_min_sl_pct {
+            rb.exchange_min_sl_pct = min_sl;
+        }
+
+        if let Some(ref mut strategy) = self.strategy {
+            strategy.update_market_context(&ctx);
         }
     }
 
@@ -232,6 +319,7 @@ impl AssetActor {
     pub fn with_strategy(mut self, mut strategy: Box<dyn Strategy + Send>) -> Self {
         strategy.set_telemetry_enabled(true);
         self.strategy = Some(strategy);
+        self.sync_runtime_market_context(0.0);
         self
     }
 
@@ -260,6 +348,71 @@ impl AssetActor {
         self.config.max_live_mem_candles = cap;
         self.asset.max_capacity = cap;
         self
+    }
+
+    /// 🛡️ [E-V2-07]: Thiết lập phần trăm tiền cọc tối đa trên mỗi lệnh (mặc định `0.10` = 10%) và đồng bộ sang Helios
+    pub fn with_max_capital_pct(mut self, max_capital_pct: f64) -> Self {
+        self.max_capital_pct = max_capital_pct;
+        self.sync_runtime_market_context(0.0);
+        self
+    }
+
+    /// 🛡️ [E-V2-07]: Kiểm tra ngân sách tối thiểu trước khi mở lệnh (`asset_budget * margin_pct * leverage < min_notional`).
+    /// Tuyệt đối không nâng size! Trả về `Some((planned_notional, required_min_notional))` nếu không đủ kinh phí tối thiểu.
+    pub fn check_insufficient_budget_for_entry(&self, ref_price: f64) -> Option<(f64, f64)> {
+        let budget = {
+            let cap = self.execution_engine.get_allocated_capital();
+            if cap.is_finite() && cap > 0.0 {
+                cap
+            } else {
+                let eq = self.execution_engine.get_equity();
+                if eq.is_finite() && eq > 0.0 {
+                    eq
+                } else {
+                    self.config.initial_cash
+                }
+            }
+        };
+        let leverage = self.helios_config.risk_management.risk_base.leverage;
+        let margin_pct = self.max_capital_pct;
+
+        let required_min_notional = if let Some(mf) = self.execution_engine.get_market_filter() {
+            let effective_price = if ref_price.is_finite() && ref_price > 0.0 {
+                ref_price
+            } else {
+                self.asset.ohlcv.back().map(|c| c.close).unwrap_or(0.0)
+            };
+            let raw_min = if effective_price > 0.0 {
+                mf.min_notional.max(mf.min_qty * effective_price)
+            } else {
+                mf.min_notional
+            };
+            raw_min.max(self.helios_config.risk_management.risk_base.min_order_usd)
+        } else {
+            self.helios_config.risk_management.risk_base.min_order_usd
+        };
+
+        if !required_min_notional.is_finite() || required_min_notional <= 0.0 {
+            return None;
+        }
+
+        let planned_notional = if budget.is_finite()
+            && budget > 0.0
+            && margin_pct.is_finite()
+            && margin_pct > 0.0
+            && leverage.is_finite()
+            && leverage >= 1.0
+        {
+            budget * margin_pct * leverage
+        } else {
+            0.0
+        };
+
+        if planned_notional < (required_min_notional - 1e-4) {
+            Some((planned_notional, required_min_notional))
+        } else {
+            None
+        }
     }
 
     /// 🛡️ ĐIỂM CHỐT DUY NHẤT: ĐỒNG BỘ VÀ XỬ LÝ VỊ THẾ VỪA ĐÓNG (UNIFIED LIFECYCLE SENTINEL)
@@ -361,6 +514,9 @@ impl AssetActor {
                 }
             }
 
+            // Đồng bộ lại MMR / min_order_usd sau khi vốn lãi kép thay đổi vì vị thế vừa đóng
+            self.sync_runtime_market_context(current_close);
+
             self.previous_position = current_pos;
             return true;
         }
@@ -405,47 +561,67 @@ impl AssetActor {
                     if self.handle_emergency(cmd).await { break; }
                 }
 
-                // Lắng nghe DNA mới từ Optimizer
+                // Lắng nghe DNA mới từ Optimizer (3 trạng thái: Pending / Active / FlatDefense - Guard 9)
                 Ok(_) = self.dna_rx.changed() => {
-                    let new_dna_opt = self.dna_rx.borrow().clone();
-                    if let Some(dna) = new_dna_opt {
-                        // 🧬 SENSOR PROBE & LOCK DNA ON ACTIVE TRADE:
-                        // Nếu đang có vị thế mở -> Khóa vị thế với DNA cũ, lưu DNA mới vào pending_dna để kích hoạt sau khi vị thế đóng.
-                        if let Some(pos) = self.execution_engine.get_position() {
-                            let side_str = if pos.position_amt > 0.0 { "LONG" } else { "SHORT" };
-                            let current_bars = self.processed_candles_count.saturating_sub(pos.live_entry_bar);
+                    let dna_state = self.dna_rx.borrow().clone();
+                    match dna_state {
+                        DnaChannelState::Pending => {}
+                        DnaChannelState::FlatDefense => {
+                            self.is_flat_defense = true;
+                            self.pending_dna = None;
                             warn!(
-                                "🔒 [LOCK DNA ON ACTIVE TRADE] Symbol: {} | Active Position: {} @ {:.2} (Age: {} bars) \
-                                | DNA HOT-SWAP RECEIVED MID-TRADE! Locking active trade with existing DNA. Storing new DNA (Fitness: {:.2}%, Dim: {}) in pending_dna!",
-                                self.symbol, side_str, pos.entry_price, current_bars, dna.fitness, dna.dna.len()
+                                "🛡️ [FLAT DEFENSE ACTIVATED] Symbol: {} | WFE Gate rejected all Top-K candidates -> \
+                                Chặn tuyệt đối mở lệnh mới (Buy/Sell) cho tới khi nhận Active DNA mới! Vị thế đang mở (nếu có) vẫn được quản lý SL/Trailing bình thường.",
+                                self.symbol
                             );
-                            self.pending_dna = Some(dna.clone());
-                        } else {
-                            // Không có vị thế (Flat) -> Cập nhật trực tiếp vào strategy ngay lập tức
-                            if self.apply_dna(&dna.dna, dna.fitness, "DNA Hot-Swap Flat") {
-                                self.pending_dna = None;
-                            }
                         }
-
-                        let candles_vec = self.asset.get_candles_vec();
-                        let current_close = candles_vec.last().map(|c| c.close).unwrap_or(0.0);
-                        let current_time_str = candles_vec.last()
-                            .and_then(|c| Utc.timestamp_millis_opt(c.timestamp).single())
-                            .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
-                            .unwrap_or_else(|| "N/A".to_string());
-
-                        // 1. Xuất báo cáo Paper Trade tích lũy & Bảng trạng thái vị thế tại mốc Re-Opt này
-                        self.log_paper_report(current_close, &format!("Re-Opt Update @ {}", current_time_str));
-                        self.log_all_trades_report(current_close);
-
-                        // 2. Chạy Backtest chẩn đoán 1 lần duy nhất khi nhận được DNA mới
-                        match HeliosBridge::diagnostic_backtest(&candles_vec, &dna.dna) {
-                            Ok(result) => {
-                                info!("📊 [DIAGNOSTIC BACKTEST] Window: 30D + Ticks | Return: {:.2}% | Max DD: {:.2}% | Trades: {} (Win Rate: {:.1}%)", 
-                                    result.stats.return_pct, result.stats.max_drawdown_pct, result.stats.total_trades, result.stats.win_rate_pct);
+                        DnaChannelState::Active(dna) => {
+                            if self.is_flat_defense {
+                                self.is_flat_defense = false;
+                                info!(
+                                    "✅ [FLAT DEFENSE CLEARED] Symbol: {} | Đã nhận Active DNA mới -> Mở khóa giao dịch trở lại.",
+                                    self.symbol
+                                );
                             }
-                            Err(e) => {
-                                error!("❌ [DIAGNOSTIC BACKTEST] Failed to run: {}", e);
+
+                            // 🧬 SENSOR PROBE & LOCK DNA ON ACTIVE TRADE:
+                            // Nếu đang có vị thế mở -> Khóa vị thế với DNA cũ, lưu DNA mới vào pending_dna để kích hoạt sau khi vị thế đóng.
+                            if let Some(pos) = self.execution_engine.get_position() {
+                                let side_str = if pos.position_amt > 0.0 { "LONG" } else { "SHORT" };
+                                let current_bars = self.processed_candles_count.saturating_sub(pos.live_entry_bar);
+                                warn!(
+                                    "🔒 [LOCK DNA ON ACTIVE TRADE] Symbol: {} | Active Position: {} @ {:.2} (Age: {} bars) \
+                                    | DNA HOT-SWAP RECEIVED MID-TRADE! Locking active trade with existing DNA. Storing new DNA (Fitness: {:.2}%, Dim: {}) in pending_dna!",
+                                    self.symbol, side_str, pos.entry_price, current_bars, dna.fitness, dna.dna.len()
+                                );
+                                self.pending_dna = Some(dna.clone());
+                            } else {
+                                // Không có vị thế (Flat) -> Cập nhật trực tiếp vào strategy ngay lập tức
+                                if self.apply_dna(&dna.dna, dna.fitness, "DNA Hot-Swap Flat") {
+                                    self.pending_dna = None;
+                                }
+                            }
+
+                            let candles_vec = self.asset.get_candles_vec();
+                            let current_close = candles_vec.last().map(|c| c.close).unwrap_or(0.0);
+                            let current_time_str = candles_vec.last()
+                                .and_then(|c| Utc.timestamp_millis_opt(c.timestamp).single())
+                                .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
+                                .unwrap_or_else(|| "N/A".to_string());
+
+                            // 1. Xuất báo cáo Paper Trade tích lũy & Bảng trạng thái vị thế tại mốc Re-Opt này
+                            self.log_paper_report(current_close, &format!("Re-Opt Update @ {}", current_time_str));
+                            self.log_all_trades_report(current_close);
+
+                            // 2. Chạy Backtest chẩn đoán 1 lần duy nhất khi nhận được DNA mới
+                            match HeliosBridge::diagnostic_backtest(&candles_vec, &dna.dna) {
+                                Ok(result) => {
+                                    info!("📊 [DIAGNOSTIC BACKTEST] Window: 30D + Ticks | Return: {:.2}% | Max DD: {:.2}% | Trades: {} (Win Rate: {:.1}%)", 
+                                        result.stats.return_pct, result.stats.max_drawdown_pct, result.stats.total_trades, result.stats.win_rate_pct);
+                                }
+                                Err(e) => {
+                                    error!("❌ [DIAGNOSTIC BACKTEST] Failed to run: {}", e);
+                                }
                             }
                         }
                     }
@@ -542,11 +718,31 @@ impl AssetActor {
         self.helios_config.update_from_dna(dna_slice);
         // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop cho bản sao helios_config
         self.helios_config.risk_management.stop_management.enforce_tsl_hierarchy();
-        // 🛡️ [TODO-AUDIT-NEW-32]: Đồng bộ lại MMR khi DNA có thể đã cập nhật đòn bẩy
-        self.sync_dynamic_mmr();
+        // 🛡️ [TODO-AUDIT-NEW-32 / 5A-Clean]: Đồng bộ lại toàn bộ RuntimeMarketContext sau khi nạp DNA
+        self.sync_runtime_market_context(0.0);
+        let stop = &self.helios_config.risk_management.stop_management;
+        let mr = &self.helios_config.macro_regime;
+        let cb = &self.helios_config.circuit_breaker;
+        let arb = &self.helios_config.arbiter;
         info!(
             "✨ [{}] Áp dụng DNA thành công [{}]! (Fitness: {:.2}%, Dim: {})",
             self.symbol, context, fitness, dna_slice.len()
+        );
+        info!(
+            "🧬 [ACTIVE DNA SNAPSHOT] BE: {:.2}R | RangeBE: {:.2}R | Mega: {:.2}R (Lock: {:.0}%) | TSL: {:.2}/{:.2}/{:.2} ATR | Stag: {}b | Regime(ER>={:.2}, ADX>={:.1}) | ChaosMax: {:.2} | Shock: {:.2}x/{}b",
+            stop.be_trigger_r,
+            stop.range_be_trigger_r,
+            stop.mega_trend_r,
+            stop.mega_trend_lock_ratio * 100.0,
+            stop.tsl_atr_tight,
+            stop.tsl_atr_normal,
+            stop.tsl_atr_loose,
+            stop.max_stagnant_hold_bars,
+            mr.min_trending_er,
+            mr.min_trending_adx,
+            arb.chaos_veto_threshold,
+            cb.shock_atr_threshold,
+            cb.freeze_bars
         );
         true
     }
@@ -582,22 +778,39 @@ impl AssetActor {
         self.apply_dna(dna, 0.0, "Manual / Forward Test Update");
     }
 
-    /// Kiểm tra và cập nhật DNA từ Receiver nếu có DNA mới từ Re-Optimizer
+    /// Kiểm tra và cập nhật DNA từ Receiver nếu có tín hiệu mới từ Re-Optimizer (3 trạng thái - Guard 9)
     pub fn check_and_update_dna(&mut self) {
         if self.dna_rx.has_changed().unwrap_or(false) {
-            let dna_opt = self.dna_rx.borrow_and_update().clone();
-            if let Some(dna) = dna_opt {
-                if let Some(pos) = self.execution_engine.get_position() {
-                    let side_str = if pos.position_amt > 0.0 { "LONG" } else { "SHORT" };
-                    let current_bars = self.processed_candles_count.saturating_sub(pos.live_entry_bar);
+            let dna_state = self.dna_rx.borrow_and_update().clone();
+            match dna_state {
+                DnaChannelState::Pending => {}
+                DnaChannelState::FlatDefense => {
+                    self.is_flat_defense = true;
+                    self.pending_dna = None;
                     warn!(
-                        "🔒 [LOCK DNA ON ACTIVE TRADE] Symbol: {} | Active Position: {} @ {:.2} (Age: {} bars) \
-                        | Postponing DNA update (Fitness: {:.2}%) until position closes! Storing in pending_dna.",
-                        self.symbol, side_str, pos.entry_price, current_bars, dna.fitness
+                        "🛡️ [FLAT DEFENSE ACTIVATED] Symbol: {} | WFE Gate rejected all Top-K candidates -> \
+                        Blocking new Buy/Sell entries until next Active DNA! Existing positions remain managed.",
+                        self.symbol
                     );
-                    self.pending_dna = Some(dna);
-                } else {
-                    if self.apply_dna(&dna.dna, dna.fitness, "Re-Optimizer Check") {
+                }
+                DnaChannelState::Active(dna) => {
+                    if self.is_flat_defense {
+                        self.is_flat_defense = false;
+                        info!(
+                            "✅ [FLAT DEFENSE CLEARED] Symbol: {} | Received Active DNA -> Resuming entries.",
+                            self.symbol
+                        );
+                    }
+                    if let Some(pos) = self.execution_engine.get_position() {
+                        let side_str = if pos.position_amt > 0.0 { "LONG" } else { "SHORT" };
+                        let current_bars = self.processed_candles_count.saturating_sub(pos.live_entry_bar);
+                        warn!(
+                            "🔒 [LOCK DNA ON ACTIVE TRADE] Symbol: {} | Active Position: {} @ {:.2} (Age: {} bars) \
+                            | Postponing DNA update (Fitness: {:.2}%) until position closes! Storing in pending_dna.",
+                            self.symbol, side_str, pos.entry_price, current_bars, dna.fitness
+                        );
+                        self.pending_dna = Some(dna);
+                    } else if self.apply_dna(&dna.dna, dna.fitness, "Re-Optimizer Check") {
                         self.pending_dna = None;
                     }
                 }
@@ -698,6 +911,26 @@ impl AssetActor {
             let current_equity = self.execution_engine.get_equity();
             let current_position = pos_after.clone();
 
+            // 🛡️ [E-V2-07]: Nếu đang Flat và ngân sách không đủ min_notional (budget * margin_pct * leverage < min_notional),
+            // phát cảnh báo rõ ràng cho người dùng & chuyển sang trạng thái Observing (dừng mở lệnh mới, tuyệt đối không nâng size).
+            if current_position.is_none() {
+                if let Some((planned_notional, required_min)) = self.check_insufficient_budget_for_entry(current_close) {
+                    if !self.is_insufficient_budget_halted {
+                        self.is_insufficient_budget_halted = true;
+                        let msg = format!(
+                            "Ngân sách dự kiến (${:.2} với cọc {:.1}% x {:.1}x) thấp hơn mức tối thiểu sàn (${:.2}). Dừng mở lệnh mới (không tự nâng size).",
+                            planned_notional,
+                            self.max_capital_pct * 100.0,
+                            self.helios_config.risk_management.risk_base.leverage,
+                            required_min
+                        );
+                        error!("🚨 [INSUFFICIENT BUDGET - ENTRY HALTED] Symbol: {} | {}", self.symbol, msg);
+                        self.update_state(AssetState::Observing, &msg).await;
+                    }
+                    return;
+                }
+            }
+
             // BƯỚC 3.3: Gọi HeliosBridge::evaluate_live_tick để đánh giá tín hiệu và dời Trailing SL cho nến tiếp theo
             if let Some(ref mut strategy) = self.strategy {
                 let actions = HeliosBridge::evaluate_live_tick(
@@ -711,12 +944,42 @@ impl AssetActor {
                 );
                 self.last_closed_trade_for_bridge = None;
 
-                // 🛡️ BƯỚC 2: CHỐT CHẶN REVENGE RE-ENTRY & COOLDOWN GUARD (DUAL SENTINELS)
+                // 🛡️ BƯỚC 2: CHỐT CHẶN FLAT DEFENSE, INSUFFICIENT BUDGET, REVENGE RE-ENTRY & COOLDOWN GUARD
                 let mut valid_actions = Vec::new();
+                let mut suppressed_by_actor = false;
+                let mut insufficient_budget_notice: Option<String> = None;
 
                 for action in actions {
                     match &action {
                         Action::Buy { .. } | Action::Sell { .. } => {
+                            // TẦNG 0A (Guard 9): CHẶN TUYỆT ĐỐI MỞ LỆNH MỚI KHI ĐANG Ở FLAT DEFENSE
+                            if self.is_flat_defense {
+                                warn!(
+                                    "🛡️ [FLAT DEFENSE VETO] Symbol: {} | Action {:?} BLOCKED (WFE FlatDefense đang kích hoạt)!",
+                                    self.symbol, action
+                                );
+                                suppressed_by_actor = true;
+                                continue;
+                            }
+
+                            // TẦNG 0B ([E-V2-07]): CHẶN MỞ LỆNH KHI KHÔNG ĐỦ KINH PHÍ TỐI THIỂU (TUYỆT ĐỐI KHÔNG NÂNG SIZE)
+                            if let Some((planned_notional, required_min)) = self.check_insufficient_budget_for_entry(current_close) {
+                                let msg = format!(
+                                    "Ngân sách dự kiến (${:.2} với cọc {:.1}% x {:.1}x) thấp hơn mức tối thiểu sàn (${:.2}). Dừng mở lệnh mới (không tự nâng size).",
+                                    planned_notional,
+                                    self.max_capital_pct * 100.0,
+                                    self.helios_config.risk_management.risk_base.leverage,
+                                    required_min
+                                );
+                                error!("🚨 [INSUFFICIENT BUDGET VETO] Symbol: {} | Action {:?} BLOCKED! {}", self.symbol, action, msg);
+                                self.is_insufficient_budget_halted = true;
+                                if current_position.is_none() {
+                                    insufficient_budget_notice = Some(msg);
+                                }
+                                suppressed_by_actor = true;
+                                continue;
+                            }
+
                             // TẦNG 1: CẤM TUYỆT ĐỐI MỞ LỆNH TRÊN CÙNG CÂY NẾN VỪA ĐÓNG VỊ THẾ (No Same-Bar Re-entry)
                             if closed_intra_candle {
                                 let prev_side = prev_side_before.as_deref().unwrap_or("UNKNOWN");
@@ -724,6 +987,7 @@ impl AssetActor {
                                     "🛡️ [REVENGE RE-ENTRY BLOCKED] Symbol: {} | Position {} was closed intra-candle at bar_idx {} -> SUPPRESSED new order {:?} on the SAME candle!",
                                     self.symbol, prev_side, current_bar_idx, action
                                 );
+                                suppressed_by_actor = true;
                                 continue;
                             }
 
@@ -737,6 +1001,7 @@ impl AssetActor {
                                     Locked until bar_idx: {} (Remaining: {} bars) | Streak: {}",
                                     self.symbol, action, self.cooldown_guard.locked_until_bar, remaining, self.cooldown_guard.consecutive_losses
                                 );
+                                suppressed_by_actor = true;
                                 continue;
                             }
 
@@ -766,11 +1031,19 @@ impl AssetActor {
                         }
                     }
                 } else {
-                    // 🛡️ QUANT DECISION TELEMETRY: Xuất Thẻ Đỏ VETO hoặc cảnh báo Chuyển đổi trạng thái bão nếu có
+                    // 🛡️ QUANT DECISION TELEMETRY: Xuất Thẻ Đỏ VETO hoặc cảnh báo Chuyển đổi trạng thái bão nếu có.
+                    // Luôn gọi take_decision_telemetry() để xả sạch buffer (tránh rò sang nến sau),
+                    // nhưng KHÔNG in thẻ ORDER APPROVED giả nếu lệnh đã bị Actor chặn (REVENGE / COOLDOWN).
                     if let Some(card) = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry()) {
-                        info!(target: "quant_telemetry", "\n{}", card);
+                        if !suppressed_by_actor {
+                            info!(target: "quant_telemetry", "\n{}", card);
+                        }
                     }
                     debug!("🧠 [{}] Strategy evaluated. No actions executed on close {}.", self.symbol, current_close);
+                }
+
+                if let Some(msg) = insufficient_budget_notice {
+                    self.update_state(AssetState::Observing, &msg).await;
                 }
             }
 
@@ -1049,7 +1322,7 @@ mod tests {
         let candle_repo: Arc<dyn CandleRepository> = store.clone();
         let strategy_repo: Arc<dyn StrategyRepository> = store;
 
-        let (_dna_tx, dna_rx) = tokio::sync::watch::channel(None);
+        let (_dna_tx, dna_rx) = tokio::sync::watch::channel(DnaChannelState::Pending);
         let (data_tx, _) = broadcast::channel(16);
         let (_emergency_tx, emergency_rx) = mpsc::channel(16);
         let (status_tx, status_rx) = mpsc::channel(16);
@@ -1193,5 +1466,124 @@ mod tests {
 
         let status = status_rx.try_recv().expect("Phải bắn status update Stopped");
         assert_eq!(status.state, AssetState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn test_sync_runtime_market_context_propagates_to_strategy() {
+        use std::sync::{Arc, Mutex};
+        use ferro_trade::optimizer::params::ParamValue;
+        use ferro_trade::strategy::{InitContext, TickContext};
+
+        struct RecordingStrategy {
+            captured: Arc<Mutex<Option<RuntimeMarketContext>>>,
+        }
+        impl Strategy for RecordingStrategy {
+            fn new(_params: &std::collections::HashMap<String, ParamValue>) -> Self {
+                Self { captured: Arc::new(Mutex::new(None)) }
+            }
+            fn init(&mut self, _ctx: &mut InitContext) {}
+            fn next(&mut self, _tick: &mut TickContext) {}
+            fn update_market_context(&mut self, ctx: &RuntimeMarketContext) {
+                *self.captured.lock().unwrap() = Some(*ctx);
+            }
+        }
+
+        let captured = Arc::new(Mutex::new(None));
+        let strat = Box::new(RecordingStrategy { captured: captured.clone() });
+        let (actor, _status_rx) = create_test_actor("BTCUSDT", None);
+        let mut actor = actor.with_strategy(strat);
+        actor.sync_runtime_market_context(90_000.0);
+
+        let ctx = captured.lock().unwrap().expect("with_strategy & sync_runtime_market_context phải đẩy RuntimeMarketContext vào strategy!");
+        assert!(ctx.leverage.unwrap_or(0.0) >= 1.0);
+        assert!(ctx.taker_fee_rate.is_some());
+        assert_eq!(ctx.max_capital_pct, Some(0.10), "Mặc định phải truyền max_capital_pct = 0.10 sang Helios");
+
+        let mut actor = actor.with_max_capital_pct(0.25);
+        actor.sync_runtime_market_context(90_000.0);
+        let ctx2 = captured.lock().unwrap().expect("Phải cập nhật max_capital_pct mới");
+        assert_eq!(ctx2.max_capital_pct, Some(0.25), "Phải truyền đúng max_capital_pct người dùng chọn");
+    }
+
+    #[tokio::test]
+    async fn test_guard9_flat_defense_toggles_cleanly_via_dna_channel() {
+        let store = Arc::new(crate::data_engine::sqlite_impl::SqliteStore::new(":memory:").unwrap());
+        let candle_repo: Arc<dyn CandleRepository> = store.clone();
+        let strategy_repo: Arc<dyn StrategyRepository> = store;
+
+        let (dna_tx, dna_rx) = tokio::sync::watch::channel(DnaChannelState::Pending);
+        let (data_tx, _) = broadcast::channel(16);
+        let (_emergency_tx, emergency_rx) = mpsc::channel(16);
+        let (status_tx, _status_rx) = mpsc::channel(16);
+        let (_account_tx, account_rx) = broadcast::channel(16);
+        let mock_engine = Box::new(MockExecutionEngine::default());
+
+        let mut actor = AssetActor::new(
+            "ETHUSDT".to_string(),
+            "HELIOS_V3".to_string(),
+            candle_repo,
+            strategy_repo,
+            dna_rx,
+            data_tx,
+            emergency_rx,
+            status_tx,
+            account_rx,
+            mock_engine,
+            EngineConfig::default(),
+        );
+        assert!(!actor.is_flat_defense, "Mặc định is_flat_defense phải là false");
+
+        // 1. ProspectorRunner gửi FlatDefense khi ALL REJECTED
+        dna_tx.send(DnaChannelState::FlatDefense).unwrap();
+        actor.check_and_update_dna();
+        assert!(actor.is_flat_defense, "Guard 9: Nhận FlatDefense phải bật is_flat_defense = true!");
+
+        // 2. Chu kỳ sau nhận được Active DNA -> tự động tắt FlatDefense
+        let dummy_dna = crate::models::models::OptimizedDna {
+            symbol: "ETHUSDT".to_string(),
+            strategy_id: "HELIOS_V3".to_string(),
+            dna: vec![0.0; HeliosConfigV3::DNA_WIDTH],
+            mapping: std::collections::HashMap::new(),
+            fitness: 12.5,
+            stats: std::collections::HashMap::new(),
+            updated_at: 1000,
+        };
+        dna_tx.send(DnaChannelState::Active(dummy_dna)).unwrap();
+        actor.check_and_update_dna();
+        assert!(!actor.is_flat_defense, "Guard 9: Nhận Active(dna) mới phải tự động tắt is_flat_defense = false!");
+    }
+
+    #[tokio::test]
+    async fn test_ev2_07_insufficient_budget_halts_entry_without_upsizing() {
+        let (mut actor, mut status_rx) = create_test_actor("ETHUSDT", None);
+        actor.state = AssetState::Trading;
+        // Giả lập vốn nhỏ (initial_cash = 60, equity mock = 1000 -> kiểm tra bằng min_order_usd cao hơn planned notional)
+        // Với equity = 1000, max_capital_pct = 0.01 (1%), leverage = 20x => planned_notional = 200 USD.
+        // Đặt min_order_usd = 250 USD -> phải phát hiện thiếu ngân sách!
+        actor = actor.with_max_capital_pct(0.01);
+        actor.helios_config.risk_management.risk_base.min_order_usd = 250.0;
+
+        let check = actor.check_insufficient_budget_for_entry(3000.0);
+        assert!(check.is_some(), "Phải phát hiện planned_notional ($200) < min_order_usd ($250)!");
+        let (planned, req) = check.unwrap();
+        assert!((planned - 200.0).abs() < 1e-6);
+        assert!((req - 250.0).abs() < 1e-6);
+
+        // Chạy on_new_candle khi Flat -> phải chuyển sang Observing & bật is_insufficient_budget_halted
+        let candle = Candle {
+            symbol: "ETHUSDT".to_string(),
+            timestamp: 60_000,
+            open: 3000.0,
+            high: 3010.0,
+            low: 2990.0,
+            close: 3005.0,
+            volume: 100.0,
+            extras: Default::default(),
+        };
+        actor.on_new_candle(candle, true).await;
+        assert!(actor.is_insufficient_budget_halted, "Phải bật cờ is_insufficient_budget_halted!");
+        assert_eq!(actor.state, AssetState::Observing, "Phải chuyển sang trạng thái Observing dừng mở lệnh mới!");
+        let status = status_rx.try_recv().expect("Phải phát cảnh báo lên status_tx cho người dùng!");
+        assert_eq!(status.state, AssetState::Observing);
     }
 }

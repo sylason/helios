@@ -128,6 +128,19 @@ impl ExecutionEngine for PaperExecutionEngine {
             if self.paper_trader.position_type == PositionType::None {
                 self.live_position = None;
             }
+        } else if let Some(ref mut pos) = self.live_position {
+            // [E-V2-01] Đồng bộ đỉnh thuận lợi & peak_timestamp khớp 1:1 với LiveEngine khi lệnh vẫn đang mở
+            match self.paper_trader.position_type {
+                PositionType::Long => {
+                    pos.highest_favorable_price = self.paper_trader.highest_price_seen;
+                    pos.peak_timestamp = self.paper_trader.peak_timestamp;
+                }
+                PositionType::Short => {
+                    pos.highest_favorable_price = self.paper_trader.lowest_price_seen;
+                    pos.peak_timestamp = self.paper_trader.peak_timestamp;
+                }
+                PositionType::None => {}
+            }
         }
         Ok(())
     }
@@ -335,6 +348,68 @@ mod tests {
         let pos_after = engine.get_position().unwrap();
         assert_eq!(pos_after.current_sl_price, Some(102.0), "Trailing SL mới phải được cập nhật!");
         assert_eq!(pos_after.initial_sl_price, Some(95.0), "initial_sl_price PHẢI bất biến suốt vòng đời lệnh!");
+    }
+
+    #[tokio::test]
+    async fn test_paper_engine_syncs_peak_on_candle_ctx_long_and_short() {
+        // 1. Long: đồng bộ highest_favorable_price & peak_timestamp ngay trong on_candle_ctx
+        let mut engine = create_test_engine(1000.0, 5.0);
+        let buy_action = Action::Buy {
+            size: 1.0,
+            limit: None,
+            stop: None,
+            policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                sl_price: Some(90.0),
+                tp_price: None,
+            }),
+            tag: Some("TREND_PB".to_string()),
+        };
+        engine.execute_action_ctx(&buy_action, 100.0, 1_000, 1).await.unwrap();
+
+        let mut c_up = create_test_candle(105.0);
+        c_up.high = 112.5;
+        c_up.low = 99.0;
+        c_up.timestamp = 2_000;
+        engine.on_candle_ctx(&c_up, 2).await.unwrap();
+
+        let pos = engine.get_position().unwrap();
+        assert_eq!(pos.highest_favorable_price, 112.5);
+        assert_eq!(pos.peak_timestamp, 2_000);
+
+        // Nến sau không phá đỉnh -> giữ nguyên đỉnh & timestamp cũ
+        let mut c_flat = create_test_candle(104.0);
+        c_flat.high = 108.0;
+        c_flat.low = 101.0;
+        c_flat.timestamp = 3_000;
+        engine.on_candle_ctx(&c_flat, 3).await.unwrap();
+
+        let pos2 = engine.get_position().unwrap();
+        assert_eq!(pos2.highest_favorable_price, 112.5);
+        assert_eq!(pos2.peak_timestamp, 2_000);
+
+        // 2. Short: đồng bộ lowest_price_seen & peak_timestamp ngay trong on_candle_ctx
+        let mut engine_short = create_test_engine(1000.0, 5.0);
+        let sell_action = Action::Sell {
+            size: 1.0,
+            limit: None,
+            stop: None,
+            policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                sl_price: Some(110.0),
+                tp_price: None,
+            }),
+            tag: Some("REVERSAL".to_string()),
+        };
+        engine_short.execute_action_ctx(&sell_action, 100.0, 1_000, 1).await.unwrap();
+
+        let mut c_down = create_test_candle(94.0);
+        c_down.high = 101.0;
+        c_down.low = 91.25;
+        c_down.timestamp = 4_000;
+        engine_short.on_candle_ctx(&c_down, 2).await.unwrap();
+
+        let pos_s = engine_short.get_position().unwrap();
+        assert_eq!(pos_s.highest_favorable_price, 91.25);
+        assert_eq!(pos_s.peak_timestamp, 4_000);
     }
 }
 

@@ -11,6 +11,7 @@ use ferro_trade::optimizer::prospector::{Prospector, ProspectorConfig};
 use ferro_trade::optimizer::{Candidate, DnaKey};
 use ferro_trade::optimizer::params::DnaMappable;
 use ferro_trade::stats::StatItem;
+use ferro_trade::strategy::RuntimeMarketContext;
 use helios::strategy::HeliosStrategyV3;
 use polars::prelude::*;
 
@@ -126,7 +127,7 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
     ) -> Result<(), String> {
         let now = chrono::Utc::now().timestamp_millis();
         let thirty_days_ms = 30 * 24 * 60 * 60 * 1000;
@@ -141,7 +142,7 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
     ) -> Result<(), String> {
         let now = chrono::Utc::now().timestamp_millis();
         let thirty_days_ms = 30 * 24 * 60 * 60 * 1000;
@@ -167,13 +168,13 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
         start_time: i64,
         end_time: i64,
         seed_dna: Option<Vec<f64>>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, None
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, None, None
         ).await
     }
 
@@ -184,14 +185,33 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
         start_time: i64,
         end_time: i64,
         seed_dna: Option<Vec<f64>>,
         validation_span_bars: Option<usize>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, None
+        ).await
+    }
+
+    /// Chạy 1 chu kỳ tối ưu hóa đầy đủ (tùy chọn Smart Seed + cửa sổ WFE + RuntimeMarketContext đồng bộ 1:1)
+    pub async fn run_optimization_cycle_range_with_context(
+        symbol: &str,
+        strategy_id: &str,
+        db: Arc<SqliteStore>,
+        config_path: &str,
+        prospector_db_path: &str,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
+        start_time: i64,
+        end_time: i64,
+        seed_dna: Option<Vec<f64>>,
+        validation_span_bars: Option<usize>,
+        market_ctx: Option<RuntimeMarketContext>,
+    ) -> Result<(), String> {
+        Self::run_optimization_cycle_range_internal(
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx
         ).await
     }
 
@@ -202,12 +222,12 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
         start_time: i64,
         end_time: i64,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, None
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, None, None
         ).await
     }
 
@@ -218,13 +238,13 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
         start_time: i64,
         end_time: i64,
         validation_span_bars: Option<usize>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, validation_span_bars
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, validation_span_bars, None
         ).await
     }
 
@@ -234,11 +254,12 @@ impl ProspectorRunner {
         db: Arc<SqliteStore>,
         config_path: &str,
         prospector_db_path: &str,
-        dna_tx: Option<tokio::sync::watch::Sender<Option<crate::models::models::OptimizedDna>>>,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
         start_time: i64,
         end_time: i64,
         seed_dna: Option<Vec<f64>>,
         validation_span_bars: Option<usize>,
+        market_ctx: Option<RuntimeMarketContext>,
     ) -> Result<(), String> {
         info!("🧬 [Optimizer] Bắt đầu chu kỳ tối ưu hóa cho {} (Khoảng MS: {} -> {})...", symbol, start_time, end_time);
 
@@ -289,10 +310,19 @@ impl ProspectorRunner {
 
         let account_cfg = full_config.account.clone().unwrap_or_default();
         let fitness_cfg = full_config.fitness.unwrap_or_default();
-        let leverage = 1.0 / account_cfg.margin_rate;
+        let leverage = market_ctx
+            .and_then(|c| c.leverage)
+            .filter(|v| v.is_finite() && *v >= 1.0)
+            .unwrap_or_else(|| (1.0 / account_cfg.margin_rate).max(1.0));
+        let effective_margin_rate = 1.0 / leverage;
+        let effective_commission = market_ctx
+            .and_then(|c| c.taker_fee_rate)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(account_cfg.commission_rate);
 
         // 2. Tách toàn bộ việc dựng DataFrame, Backtest & chạy GA sang luồng Blocking riêng của Tokio (tránh nghẽn Async Event Loop)
         let prospector_db_path_owned = prospector_db_path.to_string();
+        let train_window_days = (num_train_candles as f64 / 1440.0).max(1.0);
 
         let top_candidates = tokio::task::spawn_blocking(move || {
             let df = Self::candles_to_df(&train_candles).map_err(|e| e.to_string())?;
@@ -302,12 +332,12 @@ impl ProspectorRunner {
 
             let early_term = full_config.early_termination.unwrap_or_default();
             let account = full_config.account.unwrap_or_default();
-            let backtest = BacktestBuilder::new()
+            let mut builder = BacktestBuilder::new()
                 .data(df)
                 .timeframes(&prospector_config.available_timeframes)
                 .cash(account.initial_cash)
-                .commission(account.commission_rate)
-                .margin(account.margin_rate)
+                .commission(effective_commission)
+                .margin(effective_margin_rate)
                 .fractional_unit(account.fractional_unit)
                 .trade_on_close(true)
                 .exclusive_orders(true)
@@ -346,8 +376,11 @@ impl ProspectorRunner {
                         }
                         _ => -5000.0 - (term_info.total_bars - term_info.bar_index) as f64 * 0.1,
                     }
-                })
-                .build().map_err(|e| e.to_string())?;
+                });
+            if let Some(ctx) = market_ctx {
+                builder = builder.market_context(ctx);
+            }
+            let backtest = builder.build().map_err(|e| e.to_string())?;
 
 
             // [TODO-AUDIT-NEW-11]: Dọn dẹp tệp/thư mục đệm cũ nếu có để đảm bảo môi trường sạch
@@ -390,28 +423,20 @@ impl ProspectorRunner {
 
             let fitness_cfg_blocking = fitness_cfg;
             let objective = move |stats: &ferro_trade::stats::Stats| {
-                Self::calculate_enhanced_fitness_with_leverage(stats, leverage, &fitness_cfg_blocking)
+                Self::calculate_enhanced_fitness_for_window(
+                    stats,
+                    leverage,
+                    &fitness_cfg_blocking,
+                    train_window_days,
+                )
             };
 
             info!("🧬 [Optimizer] Đang chạy thuật toán Di truyền (Genetic Algorithm)...");
             prospector.run::<HeliosStrategyV3, _>(backtest, objective);
 
-            // [TODO-AUDIT-NEW-153]: Trích xuất Top-K Candidates khử trùng lặp hệ gen
+            // [TODO-AUDIT-NEW-153 / E-V2-06 Guard 10]: Trích xuất Top-K Candidates khử trùng lặp cả hệ gen lẫn hành vi
             let champs = prospector.champions.read();
-            let mut top_candidates = Vec::with_capacity(top_k);
-            let mut seen_dna = std::collections::HashSet::new();
-
-            for c in champs.iter() {
-                if let Some(dna) = &c.dna {
-                    let key = DnaKey::from_genes(dna);
-                    if seen_dna.insert(key) {
-                        top_candidates.push(c.clone());
-                        if top_candidates.len() >= top_k {
-                            break;
-                        }
-                    }
-                }
-            }
+            let top_candidates = Self::deduplicate_top_k(&champs, top_k);
 
             Ok::<_, String>(top_candidates)
         }).await.map_err(|e| e.to_string())??;
@@ -426,10 +451,16 @@ impl ProspectorRunner {
         info!("🧬 [Optimizer] Trích xuất được {} ứng viên Top-K khác biệt (Thời gian chạy: {:.2?})", top_candidates.len(), opt_elapsed);
 
         // =========================================================================
-        // 🚪 WFE VALIDATION GATE: WATERFALL THẨM ĐỊNH OOS TOP-K CANDIDATES (TODO-AUDIT-NEW-153)
+        // 🚪 WFE VALIDATION GATE: FULL TOP-K EVALUATION (E-V2-06 / Guard 10)
         // =========================================================================
         let fallback_cold_start_champion = top_candidates.first().cloned();
-        let mut approved_champion: Option<Candidate> = None;
+        let oos_dd_smoothing = if fitness_cfg.dd_smoothing.is_finite() && fitness_cfg.dd_smoothing > 0.0 {
+            fitness_cfg.dd_smoothing
+        } else {
+            2.0
+        };
+        let mut best_approved: Option<(f64, usize, Candidate)> = None;
+        let mut error_fallback_champion: Option<(usize, Candidate)> = None;
 
         for (idx, candidate) in top_candidates.into_iter().enumerate() {
             let rank = idx + 1;
@@ -450,12 +481,23 @@ impl ProspectorRunner {
 
             if validation_slice.is_empty() {
                 info!("✨ [WFE GATE] Không có dữ liệu OOS Validation. Phê duyệt Candidate #{} cho deployment.", rank);
-                approved_champion = Some(candidate);
+                best_approved = Some((f64::INFINITY, rank, candidate));
                 break;
             }
 
             let eval_start_bar = validation_slice.len().saturating_sub(val_span_bars);
-            match super::helios_bridge::HeliosBridge::diagnostic_backtest_with_eval(&validation_slice, &dna, Some(eval_start_bar)) {
+            let mut wfe_cfg = crate::models::config::EngineConfig::default();
+            wfe_cfg.initial_cash = account_cfg.initial_cash;
+            wfe_cfg.commission_rate = effective_commission;
+            wfe_cfg.margin_rate = effective_margin_rate;
+            wfe_cfg.fractional_unit = account_cfg.fractional_unit;
+            match super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context(
+                &validation_slice,
+                &dna,
+                Some(eval_start_bar),
+                &wfe_cfg,
+                market_ctx,
+            ) {
                 Ok(val_res) => {
                     let val_ret = val_res.stats.return_pct;
                     let val_dd = val_res.stats.max_drawdown_pct;
@@ -465,7 +507,7 @@ impl ProspectorRunner {
                     // 🛡️ TIÊU CHUẨN THẨM ĐỊNH OOS KỶ LUẬT VÀ THÍCH ỨNG (ROBUST & ADAPTIVE WFE GATE):
                     // 1. In-Sample: Bắt buộc phải có lệnh (trades > 0) và có lãi (ret > 0.0%).
                     // 2. Out-Of-Sample Validation (3 ngày):
-                    //    - Tầng chiến lược Helios (Gatekeeper, Arbiter, Risk, Scanner) và Broker commission 
+                    //    - Tầng chiến lược Helios (Gatekeeper, Arbiter, Risk, Scanner) và Broker commission
                     //      đã chủ động phòng vệ và khấu trừ ma sát sàn thực tế.
                     //    - Bắt buộc SOLID PASS phải có giao dịch (val_trades >= 1), không lỗ ròng (val_ret >= 0.0%)
                     //      và Drawdown an toàn (val_dd <= 15.0%).
@@ -476,31 +518,57 @@ impl ProspectorRunner {
                         warn!(
                             "🚨 [WFE GATE: REJECTED - INVALID OR DORMANT] Symbol: {} | Candidate #{} Rejected! \
                             In-Sample Return: {:.2}% (Trades: {}) | OOS Val Return: {:+.2}% (Max DD: {:.2}%, Trades: {}, Win Rate: {:.1}%) \
-                            -> REJECTED! Thử tiếp ứng viên kế tiếp trong Top-K...",
+                            -> REJECTED! Tiếp tục chấm các ứng viên còn lại trong Top-K...",
                             symbol, rank, ret, trades, val_ret, val_dd, val_trades, val_win_rate
                         );
                         continue;
                     }
 
+                    let oos_score = Self::calculate_oos_quality_score(val_ret, val_dd, oos_dd_smoothing);
                     info!(
                         "✨ [WFE GATE: SOLID PASS] Candidate #{} Validated! In-Sample Return: {:.2}% | OOS Val Return: {:+.2}% \
-                        | OOS Max DD: {:.2}% | OOS Trades: {} (Win Rate: {:.1}%) -> Approved for Deployment.",
-                        rank, ret, val_ret, val_dd, val_trades, val_win_rate
+                        | OOS Max DD: {:.2}% | OOS Trades: {} (Win Rate: {:.1}%) | OOS Quality Score: {:.4}",
+                        rank, ret, val_ret, val_dd, val_trades, val_win_rate, oos_score
                     );
-                    approved_champion = Some(candidate);
-                    break;
+
+                    let should_replace = match &best_approved {
+                        None => true,
+                        Some((best_score, _, _)) => oos_score > *best_score,
+                    };
+                    if should_replace {
+                        best_approved = Some((oos_score, rank, candidate));
+                    }
                 }
                 Err(e) => {
-                    warn!("⚠️ [WFE GATE] Lỗi khi chạy Validation Backtest cho Candidate #{}: {}. Cho phép fallback deploy.", rank, e);
-                    approved_champion = Some(candidate);
-                    break;
+                    warn!("⚠️ [WFE GATE] Lỗi khi chạy Validation Backtest cho Candidate #{}: {}. Ghi nhận làm fallback nếu không có ứng viên khác vượt chuẩn.", rank, e);
+                    if error_fallback_champion.is_none() {
+                        error_fallback_champion = Some((rank, candidate));
+                    }
                 }
             }
         }
 
+        let approved_champion: Option<Candidate> = if let Some((best_score, best_rank, champion)) = best_approved {
+            if best_score.is_finite() {
+                info!(
+                    "🏆 [WFE GATE: BEST OOS SELECTED] Symbol: {} | Candidate #{} dẫn đầu Top-K với OOS Quality Score: {:.4} -> Approved for Deployment.",
+                    symbol, best_rank, best_score
+                );
+            }
+            Some(champion)
+        } else if let Some((fallback_rank, champion)) = error_fallback_champion {
+            warn!(
+                "⚠️ [WFE GATE: ERROR FALLBACK] Symbol: {} | Dùng Candidate #{} do lỗi Validation Backtest và không có ứng viên SOLID PASS nào khác.",
+                symbol, fallback_rank
+            );
+            Some(champion)
+        } else {
+            None
+        };
+
         if let Some(champion) = approved_champion {
             if let Some(dna) = champion.dna {
-                use crate::models::models::OptimizedDna;
+                use crate::models::models::{DnaChannelState, OptimizedDna};
                 use std::collections::HashMap;
 
                 let now = chrono::Utc::now().timestamp_millis();
@@ -523,9 +591,9 @@ impl ProspectorRunner {
 
                 db.save_best_dna(opt_dna.clone()).await.map_err(|e| e.to_string())?;
 
-                // Phát tín hiệu Event-Driven
+                // Phát tín hiệu Event-Driven (Active DNA -> tắt FlatDefense nếu đang bật)
                 if let Some(tx) = &dna_tx {
-                    let _ = tx.send(Some(opt_dna));
+                    let _ = tx.send(DnaChannelState::Active(opt_dna));
                 }
                 info!("✨ [OPTIMIZER] New DNA deployed to Actor (Fitness: {:.2}%).", champion.stats.return_pct);
             }
@@ -538,7 +606,7 @@ impl ProspectorRunner {
                 // Nạp Candidate #1 In-Sample làm hạt giống mồi khởi tạo ban đầu theo quyết định /grill-me.
                 if let Some(first_champ) = fallback_cold_start_champion {
                     if let Some(dna) = &first_champ.dna {
-                        use crate::models::models::OptimizedDna;
+                        use crate::models::models::{DnaChannelState, OptimizedDna};
                         use std::collections::HashMap;
 
                         let now = chrono::Utc::now().timestamp_millis();
@@ -568,14 +636,18 @@ impl ProspectorRunner {
                         db.save_best_dna(opt_dna.clone()).await.map_err(|e| e.to_string())?;
 
                         if let Some(tx) = &dna_tx {
-                            let _ = tx.send(Some(opt_dna));
+                            let _ = tx.send(DnaChannelState::Active(opt_dna));
                         }
                     }
                 }
             } else {
+                // 🛡️ [E-V2-05 / Guard 9]: Gửi tín hiệu FlatDefense thật sang AssetActor để chặn mở lệnh mới
+                if let Some(tx) = &dna_tx {
+                    let _ = tx.send(crate::models::models::DnaChannelState::FlatDefense);
+                }
                 warn!(
                     "🛑 [WFE GATE: ALL REJECTED] Symbol: {} | Không có OOS tối ưu tại chu kỳ này. \
-                    Kích hoạt Flat Defense & giữ nguyên DNA cũ trong DB để bảo toàn vốn.",
+                    Đã gửi tín hiệu FlatDefense sang AssetActor & giữ nguyên DNA cũ trong DB để bảo toàn vốn.",
                     symbol
                 );
             }
@@ -589,15 +661,67 @@ impl ProspectorRunner {
         crate::optimizer::helios_bridge::HeliosBridge::candles_to_df(candles)
     }
 
-    /// Tính toán điểm số Fitness theo hàm Mục tiêu 2 Pha Bão hòa Mũ (Exponential Saturation Two-Phase Fitness)
-    /// - Ưu tiên tuyệt đối phòng thủ Drawdown (dd + 2.0).
+    /// 🛡️ [E-V2-06 / Guard 10]: Chữ ký hành vi `(return_pct, max_drawdown_pct, total_trades)` làm tròn 2 chữ số thập phân
+    /// giúp khử trùng lặp ứng viên Top-K tuy khác gen vô hại nhưng cho ra cùng một kết quả giao dịch.
+    #[inline]
+    pub fn behavioral_signature(stats: &ferro_trade::stats::PackedStats) -> (i64, i64, u32) {
+        let ret_bucket = if stats.return_pct.is_finite() {
+            (stats.return_pct * 100.0).round() as i64
+        } else {
+            i64::MIN
+        };
+        let dd_bucket = if stats.max_drawdown_pct.is_finite() {
+            (stats.max_drawdown_pct.abs() * 100.0).round() as i64
+        } else {
+            i64::MAX
+        };
+        (ret_bucket, dd_bucket, stats.total_trades)
+    }
+
+    /// 🛡️ [E-V2-06 / Guard 10]: Trích xuất Top-K ứng viên khử trùng lặp cả hệ gen (`DnaKey`) lẫn hành vi thực tế.
+    pub fn deduplicate_top_k(champs: &[Candidate], top_k: usize) -> Vec<Candidate> {
+        let mut top_candidates = Vec::with_capacity(top_k);
+        let mut seen_dna = std::collections::HashSet::new();
+        let mut seen_behavior = std::collections::HashSet::new();
+
+        for c in champs.iter() {
+            if let Some(dna) = &c.dna {
+                let dna_key = DnaKey::from_genes(dna);
+                let behavior_key = Self::behavioral_signature(&c.stats);
+                if seen_dna.insert(dna_key) && seen_behavior.insert(behavior_key) {
+                    top_candidates.push(c.clone());
+                    if top_candidates.len() >= top_k {
+                        break;
+                    }
+                }
+            }
+        }
+        top_candidates
+    }
+
+    /// 🛡️ [E-V2-06 / Guard 10]: Điểm chất lượng OOS dùng để xếp hạng toàn bộ ứng viên Top-K vượt chuẩn WFE.
+    #[inline]
+    pub fn calculate_oos_quality_score(val_ret: f64, val_dd: f64, dd_smoothing: f64) -> f64 {
+        let smooth = if dd_smoothing.is_finite() && dd_smoothing > 0.0 {
+            dd_smoothing
+        } else {
+            2.0
+        };
+        val_ret / (val_dd.abs() + smooth)
+    }
+
+    /// Tính toán điểm số Fitness theo hàm Mục tiêu 2 Pha Bão hòa Mũ + Guard 10 (`FitnessConfig`):
+    /// - Ưu tiên tuyệt đối phòng thủ Drawdown với `cfg.dd_smoothing` (tránh chia cho số quá nhỏ khi DD = 0).
     /// - Phạt nặng nhất cá thể đứng ngoài né trade (N = 0 -> -1000.0).
-    /// - Thưởng tăng dần theo số lệnh qua hàm trơn mượt 1 - exp(-N / 4.0), không hạn chế trần giao dịch nếu có lãi.
+    /// - Kích hoạt thật `cfg.min_daily_frequency` theo số ngày cửa sổ huấn luyện `window_days`:
+    ///   tính `min_required_trades = (window_days * min_daily_frequency).max(1.0)` và phạt mượt `(N / min_required_trades)^2`
+    ///   khi `N < min_required_trades` để chống tuyệt đối bẫy "vé số ít lệnh".
     /// - Chốt chặn tử vong khi Drawdown >= 35.0% (loại bỏ cá thể cháy tài khoản).
-    pub fn calculate_enhanced_fitness_with_leverage(
+    pub fn calculate_enhanced_fitness_for_window(
         stats: &ferro_trade::stats::Stats,
         _leverage: f64,
-        _cfg: &FitnessConfig,
+        cfg: &FitnessConfig,
+        window_days: f64,
     ) -> f64 {
         let ret = stats.return_pct;
         let dd = stats.max_drawdown_pct.abs();
@@ -614,12 +738,34 @@ impl ProspectorRunner {
             return ret - dd - 500.0;
         }
 
+        let dd_smoothing = if cfg.dd_smoothing.is_finite() && cfg.dd_smoothing > 0.0 {
+            cfg.dd_smoothing
+        } else {
+            2.0
+        };
+        let effective_days = if window_days.is_finite() && window_days > 0.0 {
+            window_days
+        } else {
+            30.0
+        };
+        let min_daily_freq = if cfg.min_daily_frequency.is_finite() && cfg.min_daily_frequency > 0.0 {
+            cfg.min_daily_frequency
+        } else {
+            0.40
+        };
+        let min_required_trades = (effective_days * min_daily_freq).max(1.0);
+
         // 3. Pha 1: Cá thể có lợi nhuận dương và có phát sinh giao dịch
         if ret > 0.0 && n > 0.0 {
             let n_scale = (1.0 - (-n / 4.0).exp()).max(0.0);
+            let freq_penalty = if n < min_required_trades {
+                let ratio = (n / min_required_trades).clamp(0.0, 1.0);
+                ratio * ratio
+            } else {
+                1.0
+            };
             let wr_bonus = 0.50 + (win_rate / 100.0);
-            let dd_smoothing = 2.0;
-            return (ret / (dd + dd_smoothing)) * wr_bonus * n_scale;
+            return (ret / (dd + dd_smoothing)) * wr_bonus * n_scale * freq_penalty;
         }
 
         // 4. Pha 2: Cá thể chưa có lãi hoặc không trade
@@ -631,6 +777,15 @@ impl ProspectorRunner {
             let n_penalty_scale = (-n / 4.0).exp();
             ret - dd - (50.0 * n_penalty_scale)
         }
+    }
+
+    /// Wrapper tương thích ngược cho unit test và caller (mặc định cửa sổ 30 ngày)
+    pub fn calculate_enhanced_fitness_with_leverage(
+        stats: &ferro_trade::stats::Stats,
+        leverage: f64,
+        cfg: &FitnessConfig,
+    ) -> f64 {
+        Self::calculate_enhanced_fitness_for_window(stats, leverage, cfg, 30.0)
     }
 
     /// Wrapper tương thích ngược cho các unit test và caller mặc định (fallback L = 20.0, default FitnessConfig)
@@ -1012,5 +1167,95 @@ mod tests {
         }
 
         assert!(approved_champion.is_none(), "Khi toàn bộ Top-K đều trượt, approved_champion bắt buộc phải là None để bảo vệ vốn!");
+    }
+
+    #[test]
+    fn test_guard10_fitness_config_activation_min_freq_and_dd_smoothing() {
+        // 1. Kiểm chứng kích hoạt thật `min_daily_frequency`:
+        // Cửa sổ 30 ngày, min_daily_frequency = 0.40 => min_required_trades = 12.
+        // Cá thể "vé số" 2 lệnh lãi 40% phải bị phạt mạnh hơn cá thể 14 lệnh lãi 25% cùng DD.
+        let cfg = FitnessConfig {
+            slippage_rate: 0.0002,
+            min_daily_frequency: 0.40,
+            max_daily_frequency: 1.50,
+            dd_smoothing: 2.0,
+        };
+        let mut lottery = ferro_trade::stats::Stats::default();
+        lottery.return_pct = 40.0;
+        lottery.max_drawdown_pct = 4.0;
+        lottery.win_rate_pct = 100.0;
+        lottery.total_trades = 2;
+
+        let mut consistent = ferro_trade::stats::Stats::default();
+        consistent.return_pct = 25.0;
+        consistent.max_drawdown_pct = 4.0;
+        consistent.win_rate_pct = 65.0;
+        consistent.total_trades = 14;
+
+        let fit_lottery = ProspectorRunner::calculate_enhanced_fitness_for_window(&lottery, 20.0, &cfg, 30.0);
+        let fit_consistent = ProspectorRunner::calculate_enhanced_fitness_for_window(&consistent, 20.0, &cfg, 30.0);
+        assert!(
+            fit_consistent > fit_lottery,
+            "Guard 10: Cá thể ổn định 14 lệnh ({:.4}) phải thắng cá thể vé số 2 lệnh ({:.4})!",
+            fit_consistent, fit_lottery
+        );
+
+        // 2. Kiểm chứng kích hoạt thật `dd_smoothing`:
+        let cfg_high_smooth = FitnessConfig {
+            dd_smoothing: 10.0,
+            ..cfg
+        };
+        let fit_smooth_2 = ProspectorRunner::calculate_enhanced_fitness_for_window(&consistent, 20.0, &cfg, 30.0);
+        let fit_smooth_10 = ProspectorRunner::calculate_enhanced_fitness_for_window(&consistent, 20.0, &cfg_high_smooth, 30.0);
+        assert!(
+            fit_smooth_2 > fit_smooth_10,
+            "dd_smoothing lớn hơn (10.0) phải làm mẫu số lớn hơn và giảm điểm ({:.4} vs {:.4})",
+            fit_smooth_2, fit_smooth_10
+        );
+    }
+
+    #[test]
+    fn test_guard10_behavioral_deduplication_and_oos_quality_selection() {
+        let mut c1 = Candidate {
+            params: std::collections::HashMap::new(),
+            fitness: 30.0,
+            stats: ferro_trade::stats::PackedStats::default(),
+            dna: Some(vec![1.0, 2.0]),
+        };
+        c1.stats.return_pct = 20.004;
+        c1.stats.max_drawdown_pct = 5.001;
+        c1.stats.total_trades = 12;
+
+        // c2 khác DNA nhưng hành vi làm tròn 2 chữ số thập phân y hệt c1 -> phải bị loại!
+        let mut c2 = Candidate {
+            params: std::collections::HashMap::new(),
+            fitness: 29.9,
+            stats: ferro_trade::stats::PackedStats::default(),
+            dna: Some(vec![1.0, 9.9]),
+        };
+        c2.stats.return_pct = 20.002;
+        c2.stats.max_drawdown_pct = 5.004;
+        c2.stats.total_trades = 12;
+
+        // c3 khác hành vi -> được giữ lại
+        let mut c3 = Candidate {
+            params: std::collections::HashMap::new(),
+            fitness: 22.0,
+            stats: ferro_trade::stats::PackedStats::default(),
+            dna: Some(vec![3.0, 4.0]),
+        };
+        c3.stats.return_pct = 18.50;
+        c3.stats.max_drawdown_pct = 3.20;
+        c3.stats.total_trades = 15;
+
+        let deduped = ProspectorRunner::deduplicate_top_k(&[c1, c2, c3], 5);
+        assert_eq!(deduped.len(), 2, "Phải khử trùng lặp ứng viên có cùng hành vi làm tròn!");
+        assert_eq!(deduped[0].dna, Some(vec![1.0, 2.0]));
+        assert_eq!(deduped[1].dna, Some(vec![3.0, 4.0]));
+
+        // Kiểm chứng chấm điểm OOS Quality Score: val_ret / (val_dd + dd_smoothing)
+        let score_rank1 = ProspectorRunner::calculate_oos_quality_score(3.0, 8.0, 2.0); // 3 / 10 = 0.30
+        let score_rank2 = ProspectorRunner::calculate_oos_quality_score(4.0, 2.0, 2.0); // 4 / 4  = 1.00
+        assert!(score_rank2 > score_rank1, "Ứng viên OOS vững hơn phải có điểm chất lượng cao hơn");
     }
 }

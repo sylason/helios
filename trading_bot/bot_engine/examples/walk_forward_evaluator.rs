@@ -92,7 +92,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let config_path = common::resolve_strategy_config_path("helios");
 
-    let (dna_tx, dna_rx) = tokio::sync::watch::channel(None);
+    let (dna_tx, dna_rx) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
 
     ProspectorRunner::run_optimization_cycle_range(
         SYMBOL,

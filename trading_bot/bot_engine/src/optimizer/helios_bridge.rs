@@ -410,6 +410,17 @@ impl HeliosBridge {
         eval_start_bar: Option<usize>,
         config: &crate::models::config::EngineConfig,
     ) -> Result<ferro_trade::backtest::engine::BacktestResult, String> {
+        Self::diagnostic_backtest_with_context(candles, dna, eval_start_bar, config, None)
+    }
+
+    /// [DIAGNOSTIC] Chạy lại toàn bộ pipeline Backtest kèm `RuntimeMarketContext` đồng bộ 1:1 với GA & Live/Paper
+    pub fn diagnostic_backtest_with_context(
+        candles: &[Candle],
+        dna: &[f64],
+        eval_start_bar: Option<usize>,
+        config: &crate::models::config::EngineConfig,
+        market_ctx: Option<ferro_trade::strategy::RuntimeMarketContext>,
+    ) -> Result<ferro_trade::backtest::engine::BacktestResult, String> {
         if candles.is_empty() {
             return Err("Empty candles".into());
         }
@@ -440,11 +451,15 @@ impl HeliosBridge {
             .calculate_metrics(&[
                 ferro_trade::stats::StatItem::ReturnPct,
                 ferro_trade::stats::StatItem::TotalTrades,
+                ferro_trade::stats::StatItem::WinRatePct,
                 ferro_trade::stats::StatItem::MaxDrawdownPct,
             ]);
 
         if let Some(start) = eval_start_bar {
             builder = builder.eval_start_bar(start);
+        }
+        if let Some(ctx) = market_ctx {
+            builder = builder.market_context(ctx);
         }
 
         let backtest = builder.build().map_err(|e| e.to_string())?;

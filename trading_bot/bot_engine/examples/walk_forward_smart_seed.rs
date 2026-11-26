@@ -25,7 +25,7 @@ use bot_engine::optimizer::prospector_runner::ProspectorRunner;
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
 use bot_engine::telemetry::visual_report::VisualReportGenerator;
 use helios::strategy::HeliosStrategyV3;
-use ferro_trade::strategy::Strategy;
+use ferro_trade::strategy::{RuntimeMarketContext, Strategy};
 
 #[path = "common/mod.rs"]
 mod common;
@@ -53,8 +53,7 @@ const BACKTEST_INTERVAL_MINS: i64 = 240;  // M MINUTES: Tần suất chạy Sing
 const INITIAL_CASH: f64 = 60.0;          // Vốn khởi tạo ($60)
 const LEVERAGE: f64 = 20.0;              // Đòn bẩy tài khoản tiêu chuẩn (20x)
 const RISK_PER_TRADE_PCT: f64 = 0.015;   // Ngân sách rủi ro ròng mỗi lệnh (1.5% vốn)
-const MIN_ORDER_USD: f64 = 21.0;         // Kích thước lệnh tối thiểu sàn cho phép ($21)
-const MAX_CAPITAL_FRACTION: f64 = 0.25;  // Trần tỷ lệ ký quỹ tối đa trên mỗi vị thế (25% vốn)
+const MAX_CAPITAL_FRACTION: f64 = 0.10;  // Trần tỷ lệ vốn gốc phân bổ tối đa trên mỗi vị thế (10% asset_budget — khớp 1:1 với GA)
 const COMMISSION_RATE: f64 = 0.0004;     // Tỷ lệ phí giao dịch (0.04% Maker/Taker Binance Futures)
 const FRACTIONAL_UNIT: f64 = 0.0001;     // Đơn vị bước nhảy khối lượng
 
@@ -122,12 +121,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     info!("📊 [Data Summary] Tổng số nến: {} | Từ {} -> Đến {}", candles.len(), start_date_str, end_date_str);
 
-    // 5. HUẤN LUYỆN ĐẦU TIÊN (IN-SAMPLE 30 NGÀY ĐẦU)
+    // 5. HUẤN LUYỆN ĐẦU TIÊN (IN-SAMPLE 40 NGÀY ĐẦU) — TẢI MARKET FILTER & DỰNG 1 RUNTIME CONTEXT DUY NHẤT (PARITY 1:1)
+    let market_filter = syncer.fetch_market_filter(SYMBOL).await.unwrap_or_default();
+    let ref_price = candles.last().map(|c| c.close).unwrap_or(0.0);
+    let raw_min_notional = if ref_price > 0.0 {
+        market_filter.min_notional.max(market_filter.min_qty * ref_price)
+    } else {
+        market_filter.min_notional
+    };
+    let dynamic_min_order_usd = (raw_min_notional * 1.05).max(0.0);
+    let dynamic_mmr = market_filter.resolve_mmr_for_notional(INITIAL_CASH * LEVERAGE);
+    let exchange_min_sl_pct = if ref_price > 0.0 && market_filter.tick_size > 0.0 {
+        Some(((2.0 * market_filter.tick_size) / ref_price).min(0.19))
+    } else {
+        None
+    };
+
+    let shared_market_ctx = RuntimeMarketContext {
+        leverage: Some(LEVERAGE),
+        max_capital_pct: Some(MAX_CAPITAL_FRACTION),
+        risk_per_trade_pct: Some(RISK_PER_TRADE_PCT),
+        min_order_usd: Some(dynamic_min_order_usd),
+        taker_fee_rate: Some(COMMISSION_RATE),
+        slippage_allowance_pct: None,
+        maintenance_margin_rate: Some(dynamic_mmr),
+        live_spread_pct: None,
+        exchange_min_sl_pct,
+    };
+
+    let mut shared_engine_config = EngineConfig::for_days(TRAIN_WINDOW_DAYS as u64);
+    shared_engine_config.initial_cash = INITIAL_CASH;
+    shared_engine_config.commission_rate = COMMISSION_RATE;
+    shared_engine_config.margin_rate = 1.0 / LEVERAGE;
+    shared_engine_config.fractional_unit = Some(FRACTIONAL_UNIT);
+    shared_engine_config.buffer_padding_bars = BUFFER_PADDING_BARS;
+    shared_engine_config.opt_num_threads = 4;
+
+    info!(
+        "⚙️ [UNIFIED RUNTIME CONTEXT] Leverage: {:.0}x | MaxCap: {:.0}% | Risk: {:.2}% | MinOrder: ${:.2} | MMR: {:.4} | Fee: {:.4}%",
+        LEVERAGE,
+        MAX_CAPITAL_FRACTION * 100.0,
+        RISK_PER_TRADE_PCT * 100.0,
+        dynamic_min_order_usd,
+        dynamic_mmr,
+        COMMISSION_RATE * 100.0
+    );
+
     let train_start_ts = min_ts;
     let train_end_ts = min_ts + (TRAIN_WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
     info!("--------------------------------------------------------------------------------");
-    info!("🧬 [INITIAL OPTIMIZE] Chạy GA Optimizer huấn luyện ban đầu trên 30 ngày...");
+    info!("🧬 [INITIAL OPTIMIZE] Chạy GA Optimizer huấn luyện ban đầu trên {} ngày...", TRAIN_WINDOW_DAYS);
 
     let prospector_db = format!("examples/storage/{}_prospector.db", STRATEGY_ID);
     if Path::new(&prospector_db).exists() {
@@ -137,9 +181,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Tự động tìm kiếm file cấu hình chiến lược qua Config Resolver dùng chung
     let config_path = common::resolve_strategy_config_path("helios");
 
-    let (dna_tx, dna_rx) = tokio::sync::watch::channel(None);
+    let (dna_tx, dna_rx) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
 
-    ProspectorRunner::run_optimization_cycle_range_custom(
+    ProspectorRunner::run_optimization_cycle_range_with_context(
         SYMBOL,
         STRATEGY_ID,
         db_store.clone(),
@@ -148,7 +192,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(dna_tx.clone()),
         train_start_ts,
         train_end_ts,
+        None,
         Some(VALIDATION_SPAN_BARS),
+        Some(shared_market_ctx),
     ).await?;
 
     let initial_champ = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await?;
@@ -177,23 +223,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
 
-        let market_filter = syncer.fetch_market_filter(SYMBOL).await.unwrap_or_default();
         let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
         strategy_inst.debug_mode = true; // BẬT TELEMETRY CHO ASSET ACTOR TRONG WALK FORWARD (GA Optimizer KHÔNG bị ảnh hưởng)
-        strategy_inst.config.risk_management.risk_base.leverage = LEVERAGE;
-        strategy_inst.config.risk_management.risk_base.risk_per_trade_pct = RISK_PER_TRADE_PCT;
-        strategy_inst.config.risk_management.risk_base.min_order_usd = MIN_ORDER_USD;
-        strategy_inst.config.risk_management.risk_base.max_margin_pct = MAX_CAPITAL_FRACTION;
-        strategy_inst.config.risk_management.risk_base.taker_fee_rate = COMMISSION_RATE;
+        strategy_inst.update_market_context(&shared_market_ctx);
         let strategy = Box::new(strategy_inst);
 
-        let mut engine_config = EngineConfig::for_days(TRAIN_WINDOW_DAYS as u64);
-        engine_config.initial_cash = INITIAL_CASH;
-        engine_config.commission_rate = COMMISSION_RATE;
-        engine_config.margin_rate = 1.0 / LEVERAGE;
-        engine_config.fractional_unit = Some(FRACTIONAL_UNIT);
-        engine_config.buffer_padding_bars = BUFFER_PADDING_BARS;
-        engine_config.opt_num_threads = 4;
+        let engine_config = shared_engine_config.clone();
 
         let paper_engine = ExecutionEngineFactory::create_paper(
             SYMBOL,
@@ -272,7 +307,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let current_time_str = Utc.timestamp_millis_opt(current_ts).unwrap().format("%Y-%m-%d %H:%M").to_string();
                 
                 let eval_start_instant = std::time::Instant::now();
-                match HeliosBridge::diagnostic_backtest(&window_candles, &current_dna_vec) {
+                match HeliosBridge::diagnostic_backtest_with_context(
+                    &window_candles,
+                    &current_dna_vec,
+                    None,
+                    &shared_engine_config,
+                    Some(shared_market_ctx),
+                ) {
                     Ok(result) => {
                         let eval_duration = eval_start_instant.elapsed();
                         info!("📊 [SINGLE BACKTEST EVAL #{:04}] Time: {} | Window: 30D ({} candles) | Return: {:.2}% | Max DD: {:.2}% | Trades: {} | Win Rate: {:.2}% | Duration: {:.2}ms | Paper Trade Active: {}", 
@@ -324,7 +365,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let prospector_db_clone = prospector_db.clone();
             let config_path_owned = config_path.to_string();
 
-            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_smart_seed_custom(
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_with_context(
                 SYMBOL,
                 STRATEGY_ID,
                 db_opt,
@@ -335,6 +376,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 current_ts,
                 rank1_seed_dna,
                 Some(VALIDATION_SPAN_BARS),
+                Some(shared_market_ctx),
             ).await {
                 warn!("⚠️ Lỗi Re-Optimize lần {}: {}", reopt_count, e);
             } else if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {

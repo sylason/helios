@@ -96,7 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // [MỚI] Khởi tạo kênh truyền tin Event-Driven cho Optimizer -> Actor
-    let (dna_tx, dna_rx) = tokio::sync::watch::channel(None);
+    let (dna_tx, dna_rx) = tokio::sync::watch::channel(crate::models::models::DnaChannelState::Pending);
 
     // [MỚI] Khởi chạy Optimizer ngầm (Mỗi 15 phút chạy 1 lần)
     let db_for_opt = db_store.clone();

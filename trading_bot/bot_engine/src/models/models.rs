@@ -124,6 +124,20 @@ pub struct OptimizedDna {
     pub updated_at: i64,
 }
 
+/// 🛡️ [E-V2-05 / Guard 9]: Trạng thái kênh truyền DNA 3 trạng thái giữa ProspectorRunner và AssetActor.
+/// Phân biệt rõ ràng giữa trạng thái khởi tạo (`Pending`), DNA hợp lệ (`Active`),
+/// và chế độ phòng thủ đứng ngoài thật sự (`FlatDefense`) khi toàn bộ Top-K trượt WFE Gate.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub enum DnaChannelState {
+    /// Chưa có tín hiệu mới từ Optimizer (trạng thái khởi tạo kênh)
+    #[default]
+    Pending,
+    /// Đã có bộ DNA hợp lệ vượt chuẩn WFE Gate (hoặc Cold Start Fallback)
+    Active(OptimizedDna),
+    /// Toàn bộ ứng viên Top-K bị WFE Gate từ chối -> khóa mở lệnh mới, vẫn quản lý SL/Trailing vị thế đang mở
+    FlatDefense,
+}
+
 /// [THE BRAIN] Quản lý dữ liệu OHLCV và các chỉ báo của một tài sản
 pub struct Asset {
     pub symbol: String,

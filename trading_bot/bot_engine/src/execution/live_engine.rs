@@ -34,6 +34,8 @@ pub struct BinanceLiveExecutionEngine {
     pub pending_initial_sl: Option<f64>,
     /// Giá Take Profit ban đầu đang chờ đồng bộ từ Action mở lệnh (phục vụ đồng bộ current_tp_price trên Live)
     pub pending_initial_tp: Option<f64>,
+    /// [E-V2-02] Sàn vốn cơ sở bất biến (Base Floor Protection): allocated_capital không bao giờ tụt dưới ngưỡng này khi cộng dồn Realized PnL
+    pub initial_base_capital: f64,
 }
 
 impl BinanceLiveExecutionEngine {
@@ -43,6 +45,7 @@ impl BinanceLiveExecutionEngine {
         account_tx: broadcast::Sender<AccountEvent>,
     ) -> Self {
         let symbol = core.symbol.clone();
+        let initial_base_capital = core.allocated_capital.max(0.0);
         Self {
             core,
             executor,
@@ -57,6 +60,7 @@ impl BinanceLiveExecutionEngine {
             pending_playbook_tag: None,
             pending_initial_sl: None,
             pending_initial_tp: None,
+            initial_base_capital,
         }
     }
 
@@ -88,6 +92,11 @@ impl BinanceLiveExecutionEngine {
                 _ => ExitReason::StrategySignalClose,
             };
 
+            // [E-V2-02] Hạch toán Realized PnL vào allocated_capital (Compounding) & giữ sàn Base Floor
+            if r_pnl.is_finite() {
+                self.core.allocated_capital = (self.core.allocated_capital + r_pnl).max(self.initial_base_capital);
+            }
+
             let trade_record = PaperTradeRecord {
                 id: 1,
                 pos_type,
@@ -100,7 +109,7 @@ impl BinanceLiveExecutionEngine {
                 opening_playbook_tag: pos.opening_playbook_tag.clone(),
                 net_pnl: r_pnl,
                 pnl_pct,
-                equity_after: self.account_state.wallet_balance,
+                equity_after: self.core.allocated_capital,
                 mfe_pct: 0.0,
                 mae_pct: 0.0,
             };
@@ -135,7 +144,12 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
             }
         }
 
-        let usable_capital = self.account_state.available_balance;
+        // [E-V2-02] Khóa vốn thực thi theo đúng asset_budget (allocated_capital), kẹp không vượt available_balance thật trên sàn nếu > 0.0
+        let usable_capital = if self.account_state.available_balance > 0.0 {
+            self.core.allocated_capital.min(self.account_state.available_balance)
+        } else {
+            self.core.allocated_capital
+        };
         let leverage = self.core.leverage;
         let symbol = self.core.symbol.clone();
         let action_clone = action.clone();
@@ -222,8 +236,23 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
     }
 
     fn get_equity(&self) -> f64 {
-        let u_pnl = self.position_state.unrealized_profit;
-        (self.account_state.wallet_balance + u_pnl).max(self.core.allocated_capital)
+        // [E-V2-02] Khóa equity theo đúng asset_budget (allocated_capital) của riêng cặp này,
+        // kẹp trần theo số dư khả dụng của sàn khi đang flat (hoặc wallet_balance khi đang giữ lệnh) nếu > 0.0,
+        // và kẹp sàn 0.0 theo cơ chế Isolated Margin.
+        let has_open_pos = self.position_state.position_amt != 0.0;
+        let u_pnl = if has_open_pos && self.position_state.unrealized_profit.is_finite() {
+            self.position_state.unrealized_profit
+        } else {
+            0.0
+        };
+        let base_budget = if !has_open_pos && self.account_state.available_balance > 0.0 {
+            self.core.allocated_capital.min(self.account_state.available_balance)
+        } else if has_open_pos && self.account_state.wallet_balance > 0.0 {
+            self.core.allocated_capital.min(self.account_state.wallet_balance)
+        } else {
+            self.core.allocated_capital
+        };
+        (base_budget + u_pnl).max(0.0)
     }
 
     fn get_position(&self) -> Option<LivePositionState> {
@@ -680,5 +709,88 @@ mod tests {
             "pnl_pct với token $0.000001 tăng 5% @ 20x phải là +100%, thực tế {}",
             closed.pnl_pct
         );
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_budget_isolation_and_base_floor() {
+        let mut engine = create_test_engine(); // allocated_capital = 100.0, initial_base_capital = 100.0
+
+        // 1. Ví tổng Binance có $10,000 nhưng asset_budget chỉ có $100 -> get_equity() PHẢI khóa tại $100
+        engine.on_account_event(&AccountEvent::AccountUpdate {
+            wallet_balance: 10_000.0,
+            available_balance: 9_500.0,
+        }).await;
+        assert_eq!(engine.get_equity(), 100.0);
+
+        // 2. Nếu available_balance thật trên sàn thấp hơn budget (VD: $60) -> kẹp theo $60
+        engine.on_account_event(&AccountEvent::AccountUpdate {
+            wallet_balance: 60.0,
+            available_balance: 60.0,
+        }).await;
+        assert_eq!(engine.get_equity(), 60.0);
+
+        // Phục hồi ví đủ tiền -> equity trở lại budget $100
+        engine.on_account_event(&AccountEvent::AccountUpdate {
+            wallet_balance: 10_000.0,
+            available_balance: 9_500.0,
+        }).await;
+
+        // 3. Đóng lệnh lãi +$25 -> compounding allocated_capital lên $125
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1.0,
+            entry_price: 50_000.0,
+            unrealized_profit: 25.0,
+        }).await;
+        assert_eq!(engine.get_equity(), 125.0);
+
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 0.0,
+            entry_price: 50_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+        engine.on_account_event(&AccountEvent::OrderTradeUpdate {
+            symbol: "BTCUSDT".into(),
+            side: "SELL".into(),
+            order_type: "STOP_MARKET".into(),
+            order_status: "FILLED".into(),
+            avg_price: 50_025.0,
+            orig_qty: 1.0,
+            executed_qty: 1.0,
+            client_order_id: "win-1".into(),
+            order_id: 101,
+            realized_pnl: 25.0,
+        }).await;
+        assert_eq!(engine.get_allocated_capital(), 125.0);
+        assert_eq!(engine.get_equity(), 125.0);
+
+        // 4. Đóng lệnh lỗ -$50 -> Base Floor bảo vệ không cho allocated_capital tụt dưới initial_base_capital ($100)
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1.0,
+            entry_price: 50_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 0.0,
+            entry_price: 50_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+        engine.on_account_event(&AccountEvent::OrderTradeUpdate {
+            symbol: "BTCUSDT".into(),
+            side: "SELL".into(),
+            order_type: "STOP_MARKET".into(),
+            order_status: "FILLED".into(),
+            avg_price: 49_950.0,
+            orig_qty: 1.0,
+            executed_qty: 1.0,
+            client_order_id: "loss-1".into(),
+            order_id: 102,
+            realized_pnl: -50.0,
+        }).await;
+        assert_eq!(engine.get_allocated_capital(), 100.0, "Base Floor phải giữ allocated_capital >= initial_base_capital ($100)!");
+        assert_eq!(engine.get_equity(), 100.0);
     }
 }

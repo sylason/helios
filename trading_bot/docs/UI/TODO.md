@@ -47,3 +47,4 @@ Danh sách nhiệm vụ phát triển Giao diện Desktop Client (React 19 + Tau
 - [ ] `[G5.5]` **Hệ Thống Toast Cảnh Báo Lỗi & Safety Position Close:** Hiển thị Floating Toast đỏ tự tắt 5s khi lỗi cô lập; tự đóng lệnh an toàn và ngắt bot của cặp tiền gặp sự cố.
 - [ ] `[G5.6]` **Lõi State Bridge Trong `src-tauri`:** Xây dựng `DesktopAppState` (Dual-Mode Local-First Desktop State), hỗ trợ `cmd_get_full_snapshot` và Delta Event Emitters (`event_asset_state_updated`, `event_position_updated`, `event_toast_notification`).
 - [ ] `[G5.7]` **Chạy Ẩn System Tray & Chặn Đóng Cửa Sổ:** Cấu hình System Tray 4 menu item (`Open Desk`, `Pause All`, `Emergency Close All`, `Exit Application`) và hook ẩn xuống khay khi bấm `[X]`.
+- [ ] `[G5.8]` **Kiểm Thử End-to-End Toàn Diện Trên Desktop Client:** Xác minh toàn bộ luồng IPC 2 chiều (Start/Pause/Stop/Rebalance/Unified Exit) từ UI React $\leftrightarrow$ `src-tauri` $\leftrightarrow$ `bot_engine`.

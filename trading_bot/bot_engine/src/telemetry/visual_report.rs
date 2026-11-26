@@ -24,6 +24,22 @@ pub struct GatekeeperZoneInput {
 pub struct VisualReportGenerator;
 
 impl VisualReportGenerator {
+    /// Độ chính xác thập phân thích ứng theo biên độ giá tài sản (BTC -> Altcoin/Forex -> Memecoin < 1e-5)
+    pub fn adaptive_price_precision(ref_price: f64) -> usize {
+        let p = ref_price.abs();
+        if !p.is_finite() || p == 0.0 || p >= 100.0 {
+            2
+        } else if p >= 10.0 {
+            3
+        } else if p >= 0.01 {
+            5
+        } else if p >= 1e-5 {
+            8
+        } else {
+            10
+        }
+    }
+
     pub fn generate(
         symbol: &str,
         candles: &[Candle],
@@ -40,6 +56,15 @@ impl VisualReportGenerator {
             ));
         }
 
+        let ref_price = candles
+            .iter()
+            .find(|c| c.close.is_finite() && c.close > 0.0)
+            .map(|c| c.close)
+            .unwrap_or(100.0);
+        let price_prec = Self::adaptive_price_precision(ref_price);
+        let min_move_val = 10_f64.powi(-(price_prec as i32));
+        let min_move_str = format!("{:.prec$}", min_move_val, prec = price_prec);
+
         // 1. Phân tích vùng bảo vệ từ JSON
         let zones: Vec<GatekeeperZoneInput> = zones_json
             .and_then(|json| serde_json::from_str(json).ok())
@@ -48,6 +73,10 @@ impl VisualReportGenerator {
         let flatline_zones_count = zones
             .iter()
             .filter(|z| z.reason.contains("Flatline") || z.reason.contains("FLATLINE"))
+            .count();
+        let flash_crash_zones_count = zones
+            .iter()
+            .filter(|z| z.reason.contains("FlashCrash") || z.reason.contains("FLASH_CRASH"))
             .count();
 
         // 2. Thống kê số liệu tài khoản & giao dịch
@@ -74,20 +103,21 @@ impl VisualReportGenerator {
             .format("%Y-%m-%d %H:%M UTC")
             .to_string();
 
-        // 3. Chuẩn bị dữ liệu Candlestick (Lightweight Charts format)
-        let mut candle_data_json = String::with_capacity(candles.len() * 70);
+        // 3. Chuẩn bị dữ liệu Candlestick (Lightweight Charts format - Adaptive Price Precision)
+        let mut candle_data_json = String::with_capacity(candles.len() * 80);
         candle_data_json.push('[');
         for (idx, c) in candles.iter().enumerate() {
             if idx > 0 {
                 candle_data_json.push(',');
             }
             candle_data_json.push_str(&format!(
-                "{{\"time\":{},\"open\":{:.2},\"high\":{:.2},\"low\":{:.2},\"close\":{:.2}}}",
+                "{{\"time\":{},\"open\":{:.prec$},\"high\":{:.prec$},\"low\":{:.prec$},\"close\":{:.prec$}}}",
                 c.timestamp / 1000,
                 c.open,
                 c.high,
                 c.low,
-                c.close
+                c.close,
+                prec = price_prec
             ));
         }
         candle_data_json.push(']');
@@ -136,7 +166,7 @@ impl VisualReportGenerator {
                 position: if is_long { "belowBar" } else { "aboveBar" },
                 color: if is_long { "#089981" } else { "#f23645" },
                 shape: if is_long { "arrowUp" } else { "arrowDown" },
-                text: format!("#{}: {} @ {:.2} [{}]", t.id, side_str, t.entry_price, playbook_tag),
+                text: format!("#{}: {} @ {:.prec$} [{}]", t.id, side_str, t.entry_price, playbook_tag, prec = price_prec),
             });
 
             // Exit marker
@@ -154,11 +184,12 @@ impl VisualReportGenerator {
                 color: exit_color,
                 shape: "circle",
                 text: format!(
-                    "#{}: Exit {:.2} ({:+.2}%) [{}]",
+                    "#{}: Exit {:.prec$} ({:+.2}%) [{}]",
                     t.id,
                     t.exit_price,
                     t.pnl_pct,
-                    t.exit_reason.as_str()
+                    t.exit_reason.as_str(),
+                    prec = price_prec
                 ),
             });
         }
@@ -176,18 +207,20 @@ impl VisualReportGenerator {
         markers.sort_by_key(|m| m.time);
         let markers_json = serde_json::to_string(&markers).unwrap_or_else(|_| "[]".to_string());
 
-        // 6. Chuẩn bị Regime Shading Data (Overlay Histogram)
-        let mut regime_data_json = String::with_capacity(candles.len() * 70);
+        // 6. Chuẩn bị Regime Shading Data (Overlay Histogram — Đủ 4 lớp Gatekeeper Veto)
+        let mut regime_data_json = String::with_capacity(candles.len() * 75);
         regime_data_json.push('[');
         let mut flatline_bar_count = 0usize;
         let mut chaos_bar_count = 0usize;
+        let mut flash_crash_bar_count = 0usize;
+        let mut anomaly_bar_count = 0usize;
 
         for (idx, c) in candles.iter().enumerate() {
             if idx > 0 {
                 regime_data_json.push(',');
             }
-            let in_flatline = zones.iter().any(|z| {
-                (z.reason.contains("Flatline") || z.reason.contains("FLATLINE"))
+            let in_flash_crash = zones.iter().any(|z| {
+                (z.reason.contains("FlashCrash") || z.reason.contains("FLASH_CRASH"))
                     && c.timestamp >= z.start_ts
                     && c.timestamp <= z.end_ts
             });
@@ -196,17 +229,39 @@ impl VisualReportGenerator {
                     && c.timestamp >= z.start_ts
                     && c.timestamp <= z.end_ts
             });
+            let in_flatline = zones.iter().any(|z| {
+                (z.reason.contains("Flatline") || z.reason.contains("FLATLINE"))
+                    && c.timestamp >= z.start_ts
+                    && c.timestamp <= z.end_ts
+            });
+            let in_anomaly = zones.iter().any(|z| {
+                (z.reason.contains("Anomaly") || z.reason.contains("ANOMALY"))
+                    && c.timestamp >= z.start_ts
+                    && c.timestamp <= z.end_ts
+            });
 
-            if in_flatline {
-                flatline_bar_count += 1;
+            if in_flash_crash {
+                flash_crash_bar_count += 1;
                 regime_data_json.push_str(&format!(
-                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(100, 116, 139, 0.28)\"}}",
+                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(245, 158, 11, 0.30)\"}}",
                     c.timestamp / 1000
                 ));
             } else if in_chaos {
                 chaos_bar_count += 1;
                 regime_data_json.push_str(&format!(
                     "{{\"time\":{},\"value\":1,\"color\":\"rgba(239, 68, 68, 0.28)\"}}",
+                    c.timestamp / 1000
+                ));
+            } else if in_flatline {
+                flatline_bar_count += 1;
+                regime_data_json.push_str(&format!(
+                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(100, 116, 139, 0.28)\"}}",
+                    c.timestamp / 1000
+                ));
+            } else if in_anomaly {
+                anomaly_bar_count += 1;
+                regime_data_json.push_str(&format!(
+                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(168, 85, 247, 0.30)\"}}",
                     c.timestamp / 1000
                 ));
             } else {
@@ -273,13 +328,15 @@ impl VisualReportGenerator {
                     <td style=\"color:{};font-weight:bold;\">{}</td>\
                     <td><span class=\"playbook-tag\">{}</span></td>\
                     <td>{}</td>\
-                    <td>${:.2}</td>\
+                    <td>${:.prec$}</td>\
                     <td>{}</td>\
-                    <td>${:.2}</td>\
+                    <td>${:.prec$}</td>\
                     <td>{}</td>\
                     <td><code>{}</code></td>\
                     <td class=\"{}\">{:+.2} USD</td>\
                     <td class=\"{}\">{:+.2}%</td>\
+                    <td class=\"val-positive\">{:+.1}%</td>\
+                    <td class=\"val-negative\">{:+.1}%</td>\
                     <td><b>${:.2}</b></td>\
                 </tr>\n",
                 t.entry_timestamp / 1000,
@@ -298,7 +355,10 @@ impl VisualReportGenerator {
                 t.net_pnl,
                 badge_class,
                 t.pnl_pct,
-                t.equity_after
+                t.mfe_pct,
+                t.mae_pct,
+                t.equity_after,
+                prec = price_prec
             ));
         }
 
@@ -340,6 +400,8 @@ r#"<!DOCTYPE html>
         .dot {{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }}
         .dot-flatline {{ background-color: #64748b; }}
         .dot-chaos {{ background-color: #ef4444; }}
+        .dot-flashcrash {{ background-color: #f59e0b; }}
+        .dot-anomaly {{ background-color: #a855f7; }}
         .dot-trade {{ background-color: #22c55e; }}
 
         .stats-grid {{
@@ -421,8 +483,10 @@ r#"<!DOCTYPE html>
             <div class="meta">Asset: <b>{symbol}</b> | OOS Span: <b>{start_time_str}</b> &rarr; <b>{end_time_str}</b> | Bars: <b>{candles_len}</b></div>
         </div>
         <div class="badge-regime">
+            <span><span class="dot dot-flashcrash"></span>FlashCrash Frozen ({flash_crash_bar_count} bars / {flash_crash_hours:.1}h)</span>
             <span><span class="dot dot-flatline"></span>Flatline Protected ({flatline_bar_count} bars / {flatline_hours:.1}h)</span>
-            <span><span class="dot dot-chaos"></span>Chaos Whipsaw Protected ({chaos_bar_count} bars / {chaos_hours:.1}h)</span>
+            <span><span class="dot dot-chaos"></span>Chaos Whipsaw ({chaos_bar_count} bars / {chaos_hours:.1}h)</span>
+            <span><span class="dot dot-anomaly"></span>Data Anomaly ({anomaly_bar_count} bars)</span>
             <span><span class="dot dot-trade"></span>Executed Trades ({total_trades})</span>
         </div>
     </div>
@@ -447,6 +511,10 @@ r#"<!DOCTYPE html>
         <div class="stat-card">
             <div class="label">Win / Loss Count</div>
             <div class="value"><span class="val-positive">{winning_trades}W</span> / <span class="val-negative">{losing_trades}L</span></div>
+        </div>
+        <div class="stat-card">
+            <div class="label">FlashCrash Protection</div>
+            <div class="value">{flash_crash_bar_count} bars ({flash_crash_zones_count} zones)</div>
         </div>
         <div class="stat-card">
             <div class="label">Flatline Protection</div>
@@ -482,6 +550,8 @@ r#"<!DOCTYPE html>
                     <th>Exit Reason</th>
                     <th>Net PnL</th>
                     <th>ROE %</th>
+                    <th>MFE %</th>
+                    <th>MAE %</th>
                     <th>Equity After</th>
                 </tr>
             </thead>
@@ -533,13 +603,18 @@ r#"<!DOCTYPE html>
         }});
         regimeSeries.setData(regimeData);
 
-        // Candlestick Series
+        // Candlestick Series (Adaptive priceFormat cho mọi asset từ BTC -> Forex -> Memecoin)
         const candleSeries = mainChart.addCandlestickSeries({{
             upColor: '#089981',
             downColor: '#f23645',
             borderVisible: false,
             wickUpColor: '#089981',
             wickDownColor: '#f23645',
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
         }});
         candleSeries.setData(candleData);
         candleSeries.setMarkers(markersData);
@@ -615,6 +690,12 @@ r#"<!DOCTYPE html>
             flatline_hours = flatline_bar_count as f64 / 60.0,
             chaos_bar_count = chaos_bar_count,
             chaos_hours = chaos_bar_count as f64 / 60.0,
+            flash_crash_bar_count = flash_crash_bar_count,
+            flash_crash_hours = flash_crash_bar_count as f64 / 60.0,
+            flash_crash_zones_count = flash_crash_zones_count,
+            anomaly_bar_count = anomaly_bar_count,
+            price_prec = price_prec,
+            min_move_str = min_move_str,
             total_trades = total_trades,
             initial_cash = initial_cash,
             final_equity = final_equity,
@@ -709,7 +790,80 @@ mod tests {
         assert!(content.contains("ETHUSDT"));
         assert!(content.contains("TREND_PB"));
         assert!(content.contains("Flatline Protected"));
+        assert!(content.contains("+3.0%"));
+        assert!(content.contains("-0.5%"));
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn test_visual_report_flash_crash_and_memecoin_precision() {
+        let out_dir = std::env::temp_dir().join("helios_5a_visual_report_memecoin");
+        let _ = std::fs::create_dir_all(&out_dir);
+
+        let candles = vec![
+            Candle {
+                symbol: "1000PEPEUSDT".to_string(),
+                timestamp: 1728000000000,
+                open: 0.00851234,
+                high: 0.00861234,
+                low: 0.00841234,
+                close: 0.00855678,
+                volume: 1_000_000.0,
+                extras: Default::default(),
+            },
+            Candle {
+                symbol: "1000PEPEUSDT".to_string(),
+                timestamp: 1728000060000,
+                open: 0.00855678,
+                high: 0.00859000,
+                low: 0.00830000,
+                close: 0.00842000,
+                volume: 2_000_000.0,
+                extras: Default::default(),
+            },
+        ];
+        let trades = vec![PaperTradeRecord {
+            id: 1,
+            pos_type: PositionType::Short,
+            entry_price: 0.00855678,
+            exit_price: 0.00842000,
+            entry_timestamp: 1728000000000,
+            exit_timestamp: 1728000060000,
+            bars_held: 1,
+            exit_reason: ExitReason::TrailingStopLoss,
+            opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
+            net_pnl: 0.80,
+            pnl_pct: 16.0,
+            equity_after: 60.80,
+            mfe_pct: 22.4,
+            mae_pct: -1.8,
+        }];
+        let zones_json = r#"[{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"FlashCrashFreeze"}]"#;
+
+        let path = VisualReportGenerator::generate(
+            "1000PEPEUSDT",
+            &candles,
+            &trades,
+            &[],
+            Some(zones_json),
+            60.0,
+            out_dir.to_str().unwrap(),
+        )
+        .unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(VisualReportGenerator::adaptive_price_precision(0.00855678), 8);
+        assert_eq!(VisualReportGenerator::adaptive_price_precision(0.00000812), 10);
+        assert_eq!(VisualReportGenerator::adaptive_price_precision(1.08425), 5);
+        assert!(content.contains("0.00851234"), "Candle JSON phải giữ đủ 8 chữ số thập phân cho Memecoin");
+        assert!(content.contains("precision: 8"), "Lightweight Charts phải nhận precision: 8");
+        assert!(content.contains("minMove: 0.00000001"), "Lightweight Charts phải nhận minMove cố định");
+        assert!(content.contains("rgba(245, 158, 11, 0.30)"), "Phải tô màu nền FlashCrashFreeze");
+        assert!(content.contains("FlashCrash Frozen (2 bars"), "Header legend phải đếm đúng số bar FlashCrash");
+        assert!(content.contains("+22.4%"), "Bảng lệnh phải hiển thị cột MFE%");
+        assert!(content.contains("-1.8%"), "Bảng lệnh phải hiển thị cột MAE%");
+
+        let _ = std::fs::remove_dir_all(&out_dir);
     }
 }
 

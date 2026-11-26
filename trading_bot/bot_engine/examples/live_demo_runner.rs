@@ -122,7 +122,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     // [MỚI] Khởi tạo kênh truyền tin Event-Driven cho Optimizer -> Actor
-    let (dna_tx, dna_rx) = tokio::sync::watch::channel(None);
+    let (dna_tx, dna_rx) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
 
     // 7.5 [T1.3] HUẤN LUYỆN INITIAL GA ĐỒNG BỘ TRƯỚC KHI TRADE (PRE-WARMUP & FRESHNESS GUARD)
     let config_path = common::resolve_strategy_config_path("helios");
@@ -145,7 +145,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!("🛡️ [DNA FRESHNESS GUARD] Tìm thấy Champion DNA tươi (< {} phút). Return: {:.2}% | Max DD: {:.2}% | Dim: {}. Nạp ngay!", 
               DNA_FRESHNESS_MINS, champ.fitness, max_dd, champ.dna.len());
         current_dna_vec = champ.dna.clone();
-        let _ = dna_tx.send(Some(champ));
+        let _ = dna_tx.send(bot_engine::models::models::DnaChannelState::Active(champ));
     } else {
         info!("--------------------------------------------------------------------------------");
         info!("🧬 [T1.3 INITIAL OPTIMIZE] Không có DNA tươi. Bắt đầu GA huấn luyện ban đầu trên 30 ngày...");

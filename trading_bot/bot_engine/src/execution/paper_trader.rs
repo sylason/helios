@@ -466,12 +466,38 @@ impl PaperTrader {
             PositionType::Short => ("🔴 [OPEN SHORT]", "SHORT"),
             PositionType::None => ("⚪ [OPEN NONE] ", "NONE"),
         };
-        let sl_display = self.current_sl_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
-        let tp_display = self.current_tp_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
+        let entry_display = helios::telemetry::format_adaptive_price(self.entry_price);
+        let sl_display = self
+            .current_sl_price
+            .map(helios::telemetry::format_adaptive_price)
+            .unwrap_or_else(|| "None".to_string());
+        let tp_display = self
+            .current_tp_price
+            .map(helios::telemetry::format_adaptive_price)
+            .unwrap_or_else(|| "None".to_string());
         let tag_display = self.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
+        let margin_used = trade_value / self.leverage.max(1.0);
+        let margin_pct = if self.equity > 0.0 {
+            (margin_used / self.equity) * 100.0
+        } else {
+            0.0
+        };
 
-        info!("{} #{:03} [{}] @ {:.2} | Size: {:.4} (${:.1}, {:.0}x) | SL: {} | TP: {} | Tag: {}", 
-            icon, self.total_trades + 1, side_str, self.entry_price, self.position_size, trade_value, self.leverage, sl_display, tp_display, tag_display);
+        info!(
+            "{} #{:03} [{}] @ {} | Size: {:.4} (${:.1}, {:.0}x) | Margin: ${:.2} ({:.1}%) | SL: {} | TP: {} | Tag: {}",
+            icon,
+            self.total_trades + 1,
+            side_str,
+            entry_display,
+            self.position_size,
+            trade_value,
+            self.leverage,
+            margin_used,
+            margin_pct,
+            sl_display,
+            tp_display,
+            tag_display
+        );
 
         self.broadcast_account_events(account_tx);
     }
@@ -655,24 +681,34 @@ impl PaperTrader {
             Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } => {
                 if new_sl_price.is_some() || new_tp_price.is_some() || self.current_sl_price.is_some() || self.current_tp_price.is_some() {
                     // 🚨 SENSOR PROBE: Bắt vi phạm Monotonic Ratchet (Lùi SL hoặc xóa sổ SL)
+                    // [E-V2-04] Dùng ngưỡng tương đối theo giá (price * 1e-8) thay cho 1e-4 để không mất phanh trên Memecoin
                     if let (Some(old_sl), Some(new_sl)) = (self.current_sl_price, new_sl_price) {
+                        let eps = Self::price_eps(old_sl);
                         let is_loosened = match self.position_type {
-                            PositionType::Long => new_sl < old_sl - 1e-4,
-                            PositionType::Short => new_sl > old_sl + 1e-4,
+                            PositionType::Long => new_sl < old_sl - eps,
+                            PositionType::Short => new_sl > old_sl + eps,
                             PositionType::None => false,
                         };
                         if is_loosened {
                             error!(
-                                "🚨 [FLAW CONFIRMED: MONOTONIC RATCHET VIOLATION] Symbol: {} | Side: {:?} | Old SL: {:.2} -> New SL: {:.2} \
-                                | STOP LOSS RETRACTED / LOOSENED BY {:.2}! PaperTrader blind-overwriting protection!",
-                                self.symbol, self.position_type, old_sl, new_sl, (new_sl - old_sl).abs()
+                                "🚨 [FLAW CONFIRMED: MONOTONIC RATCHET VIOLATION] Symbol: {} | Side: {:?} | Old SL: {} -> New SL: {} \
+                                | STOP LOSS RETRACTED / LOOSENED BY {}! PaperTrader blind-overwriting protection!",
+                                self.symbol,
+                                self.position_type,
+                                helios::telemetry::format_adaptive_price(old_sl),
+                                helios::telemetry::format_adaptive_price(new_sl),
+                                helios::telemetry::format_adaptive_price((new_sl - old_sl).abs())
                             );
                         }
-                    } else if self.position_type != PositionType::None && self.current_sl_price.is_some() && new_sl_price.is_none() {
-                        error!(
-                            "🚨 [CRITICAL: NAKED POSITION DANGER] Symbol: {} | Side: {:?} | Current SL was {:.2} but new_sl_price is NONE! Protection wiped out!",
-                            self.symbol, self.position_type, self.current_sl_price.unwrap()
-                        );
+                    } else if self.position_type != PositionType::None && new_sl_price.is_none() {
+                        if let Some(old_sl) = self.current_sl_price {
+                            error!(
+                                "🚨 [CRITICAL: NAKED POSITION DANGER] Symbol: {} | Side: {:?} | Current SL was {} but new_sl_price is NONE! Protection wiped out!",
+                                self.symbol,
+                                self.position_type,
+                                helios::telemetry::format_adaptive_price(old_sl)
+                            );
+                        }
                     }
 
                     // 🛡️ MONOTONIC RATCHET GUARD: Chốt chặn an toàn 1 chiều
@@ -680,10 +716,14 @@ impl PaperTrader {
                     // 2. Chống xóa sổ SL (Naked Position): Nếu đang có vị thế và đã có SL, không bao giờ cho phép new_sl_price = None.
                     let safe_sl_price = match (self.position_type, self.current_sl_price, new_sl_price) {
                         (PositionType::Long, Some(old_sl), Some(new_sl)) => {
-                            if new_sl < old_sl - 1e-4 {
+                            let eps = Self::price_eps(old_sl);
+                            if new_sl < old_sl - eps {
                                 warn!(
-                                    "🛡️ [MONOTONIC RATCHET BLOCKED] Symbol: {} | Long SL retracted from {:.2} to {:.2}. Guarded & kept tighter SL: {:.2}",
-                                    self.symbol, old_sl, new_sl, old_sl
+                                    "🛡️ [MONOTONIC RATCHET BLOCKED] Symbol: {} | Long SL retracted from {} to {}. Guarded & kept tighter SL: {}",
+                                    self.symbol,
+                                    helios::telemetry::format_adaptive_price(old_sl),
+                                    helios::telemetry::format_adaptive_price(new_sl),
+                                    helios::telemetry::format_adaptive_price(old_sl)
                                 );
                                 Some(old_sl)
                             } else {
@@ -691,10 +731,14 @@ impl PaperTrader {
                             }
                         }
                         (PositionType::Short, Some(old_sl), Some(new_sl)) => {
-                            if new_sl > old_sl + 1e-4 {
+                            let eps = Self::price_eps(old_sl);
+                            if new_sl > old_sl + eps {
                                 warn!(
-                                    "🛡️ [MONOTONIC RATCHET BLOCKED] Symbol: {} | Short SL retracted from {:.2} to {:.2}. Guarded & kept tighter SL: {:.2}",
-                                    self.symbol, old_sl, new_sl, old_sl
+                                    "🛡️ [MONOTONIC RATCHET BLOCKED] Symbol: {} | Short SL retracted from {} to {}. Guarded & kept tighter SL: {}",
+                                    self.symbol,
+                                    helios::telemetry::format_adaptive_price(old_sl),
+                                    helios::telemetry::format_adaptive_price(new_sl),
+                                    helios::telemetry::format_adaptive_price(old_sl)
                                 );
                                 Some(old_sl)
                             } else {
@@ -703,8 +747,9 @@ impl PaperTrader {
                         }
                         (PositionType::Long | PositionType::Short, Some(old_sl), None) => {
                             warn!(
-                                "🛡️ [NAKED POSITION GUARD BLOCKED] Symbol: {} | Attempted to wipe out SL {:.2} with None! Guarded & kept existing SL.",
-                                self.symbol, old_sl
+                                "🛡️ [NAKED POSITION GUARD BLOCKED] Symbol: {} | Attempted to wipe out SL {} with None! Guarded & kept existing SL.",
+                                self.symbol,
+                                helios::telemetry::format_adaptive_price(old_sl)
                             );
                             Some(old_sl)
                         }
@@ -712,9 +757,12 @@ impl PaperTrader {
                     };
 
                     if let Some(new_sl) = safe_sl_price {
-                        let should_log = self.current_sl_price.map_or(true, |old_sl| (new_sl - old_sl).abs() > 1e-4);
+                        let should_log = self.current_sl_price.map_or(true, |old_sl| (new_sl - old_sl).abs() > Self::price_eps(old_sl));
                         if should_log {
-                            let old_sl_str = self.current_sl_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
+                            let old_sl_str = self
+                                .current_sl_price
+                                .map(helios::telemetry::format_adaptive_price)
+                                .unwrap_or_else(|| "None".to_string());
                             let (sl_dist_pct, locked_roe) = if self.entry_price > 0.0 {
                                 match self.position_type {
                                     PositionType::Long => {
@@ -744,8 +792,13 @@ impl PaperTrader {
                             };
 
                             info!(
-                                "🛡️ [TRAILING SL UPDATE] Symbol: {} | SL Ratchet: {} -> {:.2} ({:+.2}% from Entry) | Locked ROE: {:+.1}%{}",
-                                self.symbol, old_sl_str, new_sl, sl_dist_pct, locked_roe, tier_tag
+                                "🛡️ [TRAILING SL UPDATE] Symbol: {} | SL Ratchet: {} -> {} ({:+.2}% from Entry) | Locked ROE: {:+.1}%{}",
+                                self.symbol,
+                                old_sl_str,
+                                helios::telemetry::format_adaptive_price(new_sl),
+                                sl_dist_pct,
+                                locked_roe,
+                                tier_tag
                             );
                         }
                     }
@@ -757,19 +810,25 @@ impl PaperTrader {
         }
     }
 
+    /// [E-V2-04] Ngưỡng so sánh giá tương đối (price * 1e-8) chống mất phanh Ratchet trên Memecoin / Forex
+    #[inline]
+    pub fn price_eps(price: f64) -> f64 {
+        (price.abs() * 1e-8).max(1e-12)
+    }
+
     /// Kiểm tra xem Stop Loss hiện tại có phải là Trailing Stop Loss (đã dời có lợi / giảm rủi ro / có lãi) không
     pub fn check_is_tsl(&self, sl: f64) -> bool {
         match self.position_type {
             PositionType::Long => {
                 if let Some(init_sl) = self.initial_sl_price {
-                    sl > init_sl + 1e-6 || sl > self.entry_price
+                    sl > init_sl + Self::price_eps(init_sl) || sl > self.entry_price
                 } else {
                     sl > self.entry_price
                 }
             }
             PositionType::Short => {
                 if let Some(init_sl) = self.initial_sl_price {
-                    sl < init_sl - 1e-6 || sl < self.entry_price
+                    sl < init_sl - Self::price_eps(init_sl) || sl < self.entry_price
                 } else {
                     sl < self.entry_price
                 }
@@ -1088,6 +1147,47 @@ mod tests {
 
         // Lần gọi 2: Đã bị drain (tiêu thụ) nên trả về None
         assert!(trader.take_last_closed_trade().is_none(), "Lần gọi thứ 2 phải trả về None để chống bẫy kích hoạt 2 lần");
+    }
+
+    #[test]
+    fn test_memecoin_monotonic_ratchet_guard_relative_eps() {
+        use ferro_trade::broker::policies::RiskPolicy;
+        let mut trader = PaperTrader::new("PEPEUSDT".to_string(), 1000.0, 0.0);
+
+        // Memecoin giá $0.00001000, SL ban đầu $0.00000950
+        let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(0.00000950), tp_price: None });
+        trader.process_action(
+            Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None },
+            0.00001000,
+            1600000000,
+            0,
+            None,
+        );
+
+        // Siết SL lên $0.00000980 -> Hợp lệ
+        trader.process_action(
+            Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(0.00000980), new_tp_price: None },
+            0.00001050,
+            1600000060,
+            1,
+            None,
+        );
+        assert_eq!(trader.current_sl_price, Some(0.00000980));
+
+        // Cố tình lùi SL về $0.00000960 (chênh 2e-7 << 1e-4 cũ) -> PHẢI bị Monotonic Ratchet chặn đứng!
+        trader.process_action(
+            Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(0.00000960), new_tp_price: None },
+            0.00001020,
+            1600000120,
+            2,
+            None,
+        );
+        assert_eq!(
+            trader.current_sl_price,
+            Some(0.00000980),
+            "Ngưỡng tương đối phải chặn đứng hành vi lùi SL trên Memecoin mệnh giá $0.00001!"
+        );
+        assert!(trader.check_is_tsl(0.00000980), "check_is_tsl phải nhận diện đúng TSL trên Memecoin!");
     }
 }
 

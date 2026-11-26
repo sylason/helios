@@ -36,3 +36,20 @@ Danh sách nhiệm vụ phát triển Lõi `bot_engine` Multi-Asset Server theo 
 - [ ] `[E4.1]` Khởi tạo các Tauri Commands (`cmd_start_asset`, `cmd_pause_asset`, `cmd_force_stop_asset`, `cmd_get_full_snapshot`, `cmd_rebalance_capital`).
 - [ ] `[E4.2]` Thiết lập Tauri Event Emitter phát Delta Events (`event_candle_tick`, `event_sl_updated`, `event_order_filled`).
 - [ ] `[E4.3]` Cấu hình System Tray trong `src-tauri` và chặn sự kiện đóng cửa sổ để hiện Bảng Thoát Tổng Hợp.
+
+---
+
+## 🛡️ Kiểm Toán Risk & Execution (Chặng 5 Vòng 2 — Gói 2)
+- [x] `[E-V2-01]` **CRITICAL — `PaperExecutionEngine::on_candle_ctx` quên đồng bộ đỉnh mới & `peak_timestamp`** (`src/execution/paper_engine.rs:120-133`): Đồng bộ `highest_favorable_price` & `peak_timestamp` vào `self.live_position` mỗi nến khi lệnh còn mở (khớp 1:1 với `LiveEngine`).
+- [x] `[E-V2-02]` **CRITICAL — `LiveEngine` đánh bằng ví tổng Binance thay vì `asset_budget`** (`src/execution/live_engine.rs:138, 224-227`): Khóa vốn khả dụng và equity theo đúng `allocated_capital` (`asset_budget`) của từng cặp tiền + kiểm tra cập nhật Realized PnL vào `allocated_capital`.
+- [x] `[E-V2-03]` **CRITICAL — Guard 2: Chống hở trần SL trên Binance Live khi gặp `-2021`** (`src/execution/order_executor.rs:360-420`): Không bao giờ bỏ mặc vị thế không có SL sau khi hủy SL cũ; xử lý `-2021` theo `MarkPrice` thực tế hoặc đóng an toàn.
+- [x] `[E-V2-04]` **CRITICAL — Lỗi ngưỡng cứng `1e-4`, `$5` và `.unwrap()` trên Memecoin** (`src/execution/order_executor.rs:210-237, 291, 302-309` & `src/execution/paper_trader.rs:709-728`): Thay `1e-4` bằng tỷ lệ theo `tick_size` / giá (khắc phục đóng băng Trailing SL trên Live & mất phanh chống lùi SL trên Paper); dùng `market_filter.min_notional` & `min_qty`; xóa `.unwrap()`.
+- [x] `[E-V2-05]` **Guard 9 — Biến `FlatDefense` thành cơ chế thật khi `WFE GATE: ALL REJECTED`** (`src/models/models.rs`, `src/optimizer/prospector_runner.rs:618-624`, `src/controller/asset_actor.rs:488-531, 818`): Nâng kênh DNA lên 3 trạng thái (`Pending / Active / FlatDefense`) để khóa mở lệnh mới và tự mở lại khi có DNA Pass.
+- [x] `[E-V2-06]` **Guard 10 — Kích hoạt `FitnessConfig` & Chấm toàn bộ Top-K WFE** (`src/optimizer/prospector_runner.rs:431-542, 640-677`): Dùng thật `min_daily_frequency` + `dd_smoothing`, khử trùng Top-K theo hành vi và chọn ứng viên OOS vững nhất.
+- [x] `[E-V2-07]` **Truyền `% cọc` & Cơ chế dừng Asset khi không đủ `min_notional`** (`src/controller/asset_actor.rs:266-276`): Truyền `max_capital_pct` người dùng chọn sang `helios`; khi không đủ kinh phí tối thiểu vượt `min_notional`, tự động dừng bot của asset đó và báo người dùng (tuyệt đối không nâng size).
+
+---
+
+## 🔮 Giai đoạn Tương Lai: Realtime WebSocket MTF & Streaming Indicators (Chỉ triển khai khi Core & Strategy đã ổn định cho LIVE)
+- [ ] `[FUTURE-RT-01]` Aggregate dữ liệu WebSocket realtime thành nến nền `1m` và thực hiện resample MTF realtime (incremental) theo đúng tập `Timeframe` của DNA đang chạy.
+- [ ] `[FUTURE-RT-02]` Tính chỉ báo realtime (streaming/incremental — cân nhắc `yata`, `kand` hoặc stateful Rust indicators) đồng bộ với `GlobalCache` để giảm độ trễ thực thi ở chế độ LIVE.

@@ -108,7 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_path = common::resolve_strategy_config_path("helios");
 
     // Khởi tạo kênh truyền tín hiệu Event-Driven cho DNA Hot-Swapping (Optimizer -> AssetActor)
-    let (dna_tx, dna_rx) = tokio::sync::watch::channel(None);
+    let (dna_tx, dna_rx) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
 
     if let Err(e) = ProspectorRunner::run_optimization_cycle_range(
         SYMBOL,

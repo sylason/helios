@@ -148,8 +148,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let (_dna_tx_eth, dna_rx_eth) = tokio::sync::watch::channel(None);
-    let (_dna_tx_btc, dna_rx_btc) = tokio::sync::watch::channel(None);
+    let (_dna_tx_eth, dna_rx_eth) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
+    let (_dna_tx_btc, dna_rx_btc) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
     let (_emergency_tx_btc, emergency_rx_btc) = tokio::sync::mpsc::channel(100);
 
     let _monitor = Arc::new(WeightMonitor::new(2400));

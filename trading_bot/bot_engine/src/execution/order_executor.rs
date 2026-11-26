@@ -19,6 +19,8 @@ use binance_sdk::derivatives_trading_usds_futures::rest_api::{
     RestApi,
     CancelAllAlgoOpenOrdersParams,
     CurrentAllAlgoOpenOrdersParams,
+    MarkPriceParams,
+    MarkPriceResponse,
     NewOrderParams as RestNewOrderParams,
     NewOrderSideEnum as RestNewOrderSideEnum,
     NewOrderTypeEnum as RestNewOrderTypeEnum,
@@ -35,6 +37,15 @@ use crate::models::weight_monitor::WeightMonitor;
 use std::sync::Arc;
 use std::collections::HashMap;
 use tokio::sync::RwLock;
+
+/// [E-V2-03] Kết quả quyết định phục hồi của Guard 2 khi đặt Trailing SL mới gặp lỗi -2021 (MarkPrice trượt sát/thủng trigger)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TrailingSlRecoveryAction {
+    /// MarkPrice vẫn ở phía an toàn so với SL cũ -> Nới đệm tick hợp lệ và đặt lại SL ngay lập tức
+    RePlaceAtSafePrice(f64),
+    /// MarkPrice đã thủng hẳn SL cũ hoặc không còn biên đặt SL hợp lệ -> Đóng vị thế có kiểm soát ngay lập tức
+    ControlledClose,
+}
 
 pub struct OrderExecutor {
     #[allow(dead_code)]
@@ -189,46 +200,82 @@ impl OrderExecutor {
     /// 🛡️ MONOTONIC RATCHET GUARD & NAKED POSITION GUARD (EX-11):
     /// Kiểm tra xem mức SL mới có hợp lệ và chặt hơn mức cũ hay không.
     /// Trả về Some(valid_new_sl) nếu cần cập nhật lên sàn Binance, hoặc None nếu bị chặn/không đổi.
+    /// [E-V2-04] Dùng ngưỡng tương đối theo giá (`price * 1e-8`) khi không truyền `tick_size`.
     pub fn evaluate_ratchet_sl(
         is_long: bool,
         old_sl: Option<f64>,
         new_sl_price: Option<f64>,
         has_position: bool,
     ) -> Option<f64> {
+        Self::evaluate_ratchet_sl_with_tick(is_long, old_sl, new_sl_price, has_position, 0.0)
+    }
+
+    /// 🛡️ [E-V2-04] Phiên bản nhận `tick_size` từ `MarketFilter` để chống đóng băng Trailing SL trên Memecoin
+    /// đồng thời tránh spam API Weight khi thay đổi nhỏ hơn nửa tick.
+    pub fn evaluate_ratchet_sl_with_tick(
+        is_long: bool,
+        old_sl: Option<f64>,
+        new_sl_price: Option<f64>,
+        has_position: bool,
+        tick_size: f64,
+    ) -> Option<f64> {
         // 1. Chống xóa sổ SL (Naked Position Guard): Có vị thế và đã có SL -> CẤM xóa bằng None!
         if has_position && old_sl.is_some() && new_sl_price.is_none() {
             warn!(
-                "🛡️ [NAKED POSITION GUARD BLOCKED] Attempted to wipe out SL {:.2} with None! Guarded & kept existing SL.",
-                old_sl.unwrap()
+                "🛡️ [NAKED POSITION GUARD BLOCKED] Attempted to wipe out SL {} with None! Guarded & kept existing SL.",
+                helios::telemetry::format_adaptive_price(old_sl.unwrap_or(0.0))
             );
             return None;
         }
 
+        // Lọc giá không hợp lệ (NaN / Inf / <= 0)
+        if let Some(new) = new_sl_price {
+            if !new.is_finite() || new <= 0.0 {
+                warn!("🛡️ [MONOTONIC RATCHET BLOCKED] Invalid new_sl_price: {}", new);
+                return None;
+            }
+        }
+
+        let calc_eps = |old: f64| -> f64 {
+            let rel_eps = (old.abs() * 1e-8).max(1e-12);
+            if tick_size.is_finite() && tick_size > 0.0 {
+                (tick_size * 0.5).max(rel_eps)
+            } else {
+                rel_eps
+            }
+        };
+
         match (is_long, old_sl, new_sl_price) {
-            // Long: new_sl không được thấp hơn old_sl - 1e-4
+            // Long: new_sl không được thấp hơn old_sl - eps
             (true, Some(old), Some(new)) => {
-                if new < old - 1e-4 {
+                let eps = calc_eps(old);
+                if new < old - eps {
                     warn!(
-                        "🛡️ [MONOTONIC RATCHET BLOCKED] Long SL retracted from {:.2} to {:.2}. Guarded & kept tighter SL: {:.2}",
-                        old, new, old
+                        "🛡️ [MONOTONIC RATCHET BLOCKED] Long SL retracted from {} to {}. Guarded & kept tighter SL: {}",
+                        helios::telemetry::format_adaptive_price(old),
+                        helios::telemetry::format_adaptive_price(new),
+                        helios::telemetry::format_adaptive_price(old)
                     );
                     None
-                } else if (new - old).abs() <= 1e-4 {
+                } else if (new - old).abs() <= eps {
                     // Mức giá không đổi đáng kể -> No-op, tiết kiệm 100% API Weight
                     None
                 } else {
                     Some(new)
                 }
             }
-            // Short: new_sl không được cao hơn old_sl + 1e-4
+            // Short: new_sl không được cao hơn old_sl + eps
             (false, Some(old), Some(new)) => {
-                if new > old + 1e-4 {
+                let eps = calc_eps(old);
+                if new > old + eps {
                     warn!(
-                        "🛡️ [MONOTONIC RATCHET BLOCKED] Short SL retracted from {:.2} to {:.2}. Guarded & kept tighter SL: {:.2}",
-                        old, new, old
+                        "🛡️ [MONOTONIC RATCHET BLOCKED] Short SL retracted from {} to {}. Guarded & kept tighter SL: {}",
+                        helios::telemetry::format_adaptive_price(old),
+                        helios::telemetry::format_adaptive_price(new),
+                        helios::telemetry::format_adaptive_price(old)
                     );
                     None
-                } else if (new - old).abs() <= 1e-4 {
+                } else if (new - old).abs() <= eps {
                     // Mức giá không đổi đáng kể -> No-op, tiết kiệm 100% API Weight
                     None
                 } else {
@@ -238,6 +285,184 @@ impl OrderExecutor {
             // Chưa có SL cũ mà có SL mới -> Cho phép đặt
             (_, None, Some(new)) => Some(new),
             _ => None,
+        }
+    }
+
+    /// [E-V2-03] Nhận diện lỗi Binance `-2021` ("Order would immediately trigger") khi đặt STOP_MARKET
+    pub fn is_immediate_trigger_error(err_str: &str) -> bool {
+        err_str.contains("-2021") || err_str.to_lowercase().contains("would immediately trigger")
+    }
+
+    /// [E-V2-03] Guard 2 Pure Decision: Quyết định nới đệm đặt lại SL hay đóng vị thế có kiểm soát khi dính `-2021`
+    pub fn decide_trailing_sl_recovery(
+        is_long: bool,
+        mark_price: f64,
+        old_sl: Option<f64>,
+        tick_size: f64,
+    ) -> TrailingSlRecoveryAction {
+        if !mark_price.is_finite() || mark_price <= 0.0 {
+            return TrailingSlRecoveryAction::ControlledClose;
+        }
+
+        // Nếu MarkPrice đã thủng hẳn mức SL cũ -> Đóng vị thế có kiểm soát ngay lập tức (không bao giờ để hở trần!)
+        if let Some(old) = old_sl {
+            if old.is_finite() && old > 0.0 {
+                if is_long && mark_price <= old {
+                    return TrailingSlRecoveryAction::ControlledClose;
+                }
+                if !is_long && mark_price >= old {
+                    return TrailingSlRecoveryAction::ControlledClose;
+                }
+            }
+        }
+
+        // MarkPrice vẫn nằm phía an toàn so với SL cũ -> Tính đệm an toàn (tối thiểu 2 tick hoặc 5 bps) về phía hợp lệ
+        let min_tick_buf = if tick_size.is_finite() && tick_size > 0.0 {
+            tick_size * 2.0
+        } else {
+            0.0
+        };
+        let safe_buffer = min_tick_buf.max(mark_price * 0.0005);
+
+        if is_long {
+            let candidate = (mark_price - safe_buffer).max(old_sl.unwrap_or(0.0));
+            if candidate.is_finite() && candidate > 0.0 && candidate < mark_price {
+                TrailingSlRecoveryAction::RePlaceAtSafePrice(candidate)
+            } else {
+                TrailingSlRecoveryAction::ControlledClose
+            }
+        } else {
+            let candidate = match old_sl {
+                Some(old) if old.is_finite() && old > 0.0 => (mark_price + safe_buffer).min(old),
+                _ => mark_price + safe_buffer,
+            };
+            if candidate.is_finite() && candidate > mark_price {
+                TrailingSlRecoveryAction::RePlaceAtSafePrice(candidate)
+            } else {
+                TrailingSlRecoveryAction::ControlledClose
+            }
+        }
+    }
+
+    /// [E-V2-03] Đọc MarkPrice hiện tại từ Binance Futures REST API (Weight = 1)
+    async fn fetch_mark_price(&self, symbol: &str) -> Option<f64> {
+        let params = MarkPriceParams::builder()
+            .symbol(symbol.to_string())
+            .build()
+            .ok()?;
+        self.monitor.wait_if_needed(1).await;
+        let resp = self.rest_client.mark_price(params).await.ok()?;
+        let data = resp.data().await.ok()?;
+        let price_str = match data {
+            MarkPriceResponse::MarkPriceResponse1(single) => single.mark_price,
+            MarkPriceResponse::MarkPriceResponse2(list) => list
+                .into_iter()
+                .find(|item| item.symbol.as_deref() == Some(symbol))
+                .and_then(|item| item.mark_price),
+            MarkPriceResponse::Other(val) => val
+                .get("markPrice")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string()),
+        };
+        price_str
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|p| p.is_finite() && *p > 0.0)
+    }
+
+    /// [E-V2-03] Đóng vị thế khẩn cấp có kiểm soát (WS ưu tiên -> REST fallback) nhằm triệt tiêu 100% Naked Position
+    async fn controlled_close_position(
+        &self,
+        symbol: &str,
+        is_long: bool,
+        qty_abs: f64,
+        reason: &str,
+    ) -> Result<(), BotError> {
+        let dec_qty = self.format_qty_decimal(qty_abs)?;
+        let ws_close_side = if is_long {
+            WsNewOrderSideEnum::Sell
+        } else {
+            WsNewOrderSideEnum::Buy
+        };
+
+        let close_params = WsNewOrderParams::builder(
+            symbol.to_string(),
+            ws_close_side,
+            WsNewOrderTypeEnum::Market,
+        )
+        .quantity(dec_qty)
+        .build()
+        .map_err(|e| BotError::Internal(e.to_string()))?;
+
+        let mut closed_successfully = false;
+        if let Some(ws_panic) = self.wait_ws_ready(1000).await {
+            match ws_panic.new_order(close_params).await {
+                Ok(res) => {
+                    if let Ok(data) = res.data() {
+                        error!(
+                            "🚨 [{}] CONTROLLED CLOSE ({}) THÀNH CÔNG qua WebSocket! OrderID: {:?}",
+                            symbol, reason, data.order_id
+                        );
+                        closed_successfully = true;
+                    }
+                }
+                Err(e) => {
+                    warn!(
+                        "⚠️ [{}] Lỗi gửi Controlled Close ({}) qua WebSocket: {:?}. Chuyển sang REST fallback...",
+                        symbol, reason, e
+                    );
+                }
+            }
+        }
+
+        if !closed_successfully {
+            warn!("⚠️ [{}] Kích hoạt Last-Resort REST Controlled Close ({})...", symbol, reason);
+            let rest_side = if is_long {
+                RestNewOrderSideEnum::Sell
+            } else {
+                RestNewOrderSideEnum::Buy
+            };
+            let rest_params = RestNewOrderParams::builder(
+                symbol.to_string(),
+                rest_side,
+                RestNewOrderTypeEnum::Market,
+            )
+            .quantity(dec_qty)
+            .build()
+            .map_err(|e| BotError::Internal(e.to_string()))?;
+
+            self.monitor.wait_if_needed(1).await;
+            match self.rest_client.new_order(rest_params).await {
+                Ok(res) => {
+                    if let Ok(data) = res.data().await {
+                        error!(
+                            "🚨 [{}] LAST-RESORT REST CONTROLLED CLOSE ({}) THÀNH CÔNG! OrderID: {:?}",
+                            symbol, reason, data.order_id
+                        );
+                        closed_successfully = true;
+                    }
+                }
+                Err(e) => {
+                    error!(
+                        "💥 [CATASTROPHIC FAILURE] [{}] KHÔNG THỂ CONTROLLED CLOSE ({}) QUA CẢ WS LẪN REST: {:?}",
+                        symbol, reason, e
+                    );
+                    return Err(BotError::Internal(format!(
+                        "Catastrophic failure closing position for {} ({}): {}",
+                        symbol, reason, e
+                    )));
+                }
+            }
+        }
+
+        if closed_successfully {
+            self.clear_active_sl(symbol).await;
+            self.clear_active_algo_id(symbol).await;
+            Ok(())
+        } else {
+            Err(BotError::Internal(format!(
+                "Failed to close position for {} ({})",
+                symbol, reason
+            )))
         }
     }
 
@@ -276,8 +501,14 @@ impl OrderExecutor {
 
     /// Tính toán khối lượng giao dịch hợp lệ
     pub fn calculate_order_size(&self, risk_usdt: f64, current_price: f64, leverage: f64) -> Result<f64, BotError> {
-        if current_price <= 0.0 {
+        if !current_price.is_finite() || current_price <= 0.0 {
             return Err(BotError::Internal("Giá thị trường không hợp lệ".to_string()));
+        }
+        if !risk_usdt.is_finite() || risk_usdt <= 0.0 || !leverage.is_finite() || leverage <= 0.0 {
+            return Err(BotError::MarketFilterError(format!(
+                "Tham số khối lượng không hợp lệ (risk_usdt={}, leverage={})",
+                risk_usdt, leverage
+            )));
         }
 
         // Tính số lượng Coin (Qty)
@@ -286,27 +517,73 @@ impl OrderExecutor {
         // Làm tròn theo Market Filter step_size
         let qty = self.market_filter.round_qty(raw_qty);
 
-        // Kiểm tra Min Notional (Thường là 5 USDT trên Binance Futures)
+        // [E-V2-04] Kiểm tra min_qty & max_qty động từ MarketFilter
+        if !qty.is_finite() || qty <= 0.0 || qty < self.market_filter.min_qty {
+            return Err(BotError::MarketFilterError(format!(
+                "Khối lượng lệnh ({}) nhỏ hơn Min Qty ({})",
+                qty, self.market_filter.min_qty
+            )));
+        }
+        if self.market_filter.max_qty > 0.0 && qty > self.market_filter.max_qty {
+            return Err(BotError::MarketFilterError(format!(
+                "Khối lượng lệnh ({}) vượt quá Max Qty ({})",
+                qty, self.market_filter.max_qty
+            )));
+        }
+
+        // [E-V2-04] Kiểm tra Min Notional động từ MarketFilter thay vì hardcode $5.0
+        let min_notional = if self.market_filter.min_notional.is_finite() && self.market_filter.min_notional > 0.0 {
+            self.market_filter.min_notional
+        } else {
+            5.0
+        };
         let notional = qty * current_price;
-        if notional < 5.0 {
-            return Err(BotError::MarketFilterError(format!("Giá trị lệnh ({:.2} USDT) nhỏ hơn Min Notional (5 USDT)", notional)));
+        if notional < min_notional {
+            return Err(BotError::MarketFilterError(format!(
+                "Giá trị lệnh ({:.2} USDT) nhỏ hơn Min Notional ({:.2} USDT)",
+                notional, min_notional
+            )));
         }
 
         Ok(qty)
     }
 
-    /// Làm tròn giá thành Decimal chuẩn theo tick_size của sàn
-    fn format_price_decimal(&self, price: f64) -> rust_decimal::Decimal {
+    /// [E-V2-04] Làm tròn giá thành Decimal chuẩn theo tick_size của sàn (Fail-Closed, loại bỏ .unwrap())
+    fn format_price_decimal(&self, price: f64) -> Result<rust_decimal::Decimal, BotError> {
+        if !price.is_finite() || price <= 0.0 {
+            return Err(BotError::MarketFilterError(format!(
+                "Giá không hợp lệ để chuyển sang Decimal: {}",
+                price
+            )));
+        }
         let rounded = self.market_filter.round_price(price);
         let decimals = MarketFilter::count_decimals(self.market_filter.tick_size);
-        rust_decimal::Decimal::from_f64(rounded).unwrap().round_dp(decimals as u32)
+        let dec = rust_decimal::Decimal::from_f64(rounded).ok_or_else(|| {
+            BotError::MarketFilterError(format!(
+                "Không thể chuyển đổi giá {} (rounded={}) sang Decimal",
+                price, rounded
+            ))
+        })?;
+        Ok(dec.round_dp(decimals))
     }
 
-    /// Làm tròn khối lượng thành Decimal chuẩn theo step_size của sàn
-    fn format_qty_decimal(&self, qty: f64) -> rust_decimal::Decimal {
+    /// [E-V2-04] Làm tròn khối lượng thành Decimal chuẩn theo step_size của sàn (Fail-Closed, loại bỏ .unwrap())
+    fn format_qty_decimal(&self, qty: f64) -> Result<rust_decimal::Decimal, BotError> {
+        if !qty.is_finite() || qty <= 0.0 {
+            return Err(BotError::MarketFilterError(format!(
+                "Khối lượng không hợp lệ để chuyển sang Decimal: {}",
+                qty
+            )));
+        }
         let rounded = self.market_filter.round_qty(qty);
         let decimals = MarketFilter::count_decimals(self.market_filter.step_size);
-        rust_decimal::Decimal::from_f64(rounded).unwrap().round_dp(decimals as u32)
+        let dec = rust_decimal::Decimal::from_f64(rounded).ok_or_else(|| {
+            BotError::MarketFilterError(format!(
+                "Không thể chuyển đổi khối lượng {} (rounded={}) sang Decimal",
+                qty, rounded
+            ))
+        })?;
+        Ok(dec.round_dp(decimals))
     }
 
     /// Thực thi tín hiệu giao dịch
@@ -328,8 +605,14 @@ impl OrderExecutor {
             let has_position = position_amt.abs() > 0.0;
             let is_long = position_amt > 0.0;
 
-            // 🛡️ Đánh giá qua Monotonic Ratchet Guard & Naked Position Guard
-            let sl_to_place = match Self::evaluate_ratchet_sl(is_long, old_sl, *new_sl_price, has_position) {
+            // 🛡️ Đánh giá qua Monotonic Ratchet Guard & Naked Position Guard (theo tick_size của cặp tài sản)
+            let sl_to_place = match Self::evaluate_ratchet_sl_with_tick(
+                is_long,
+                old_sl,
+                *new_sl_price,
+                has_position,
+                self.market_filter.tick_size,
+            ) {
                 Some(sl) => sl,
                 None => {
                     // Bị Ratchet chặn hoặc mức giá không đổi -> No-op, hoàn tất an toàn
@@ -358,7 +641,10 @@ impl OrderExecutor {
             }
 
             if let Some(old_algo_id) = old_algo_id_opt {
-                let p_cancel = WsCancelAlgoOrderParams::builder().algo_id(old_algo_id).build().unwrap();
+                let p_cancel = WsCancelAlgoOrderParams::builder()
+                    .algo_id(old_algo_id)
+                    .build()
+                    .map_err(|e| BotError::Internal(e.to_string()))?;
                 match ws.cancel_algo_order(p_cancel).await {
                     Ok(_) => {
                         info!("🧹 [{}] Đã hủy Algo SL cũ (ID: {}) qua WebSocket API.", symbol, old_algo_id);
@@ -370,34 +656,45 @@ impl OrderExecutor {
                 }
             } else {
                 // 🛡️ NẾU VẪN KHÔNG CÓ algo_id: Dọn sạch mọi lệnh Algo mồ côi qua REST để phòng ngừa xung đột closePosition
-                let p_cancel = CancelAllAlgoOpenOrdersParams::builder(symbol.to_string()).build().unwrap();
+                let p_cancel = CancelAllAlgoOpenOrdersParams::builder(symbol.to_string())
+                    .build()
+                    .map_err(|e| BotError::Internal(e.to_string()))?;
                 self.monitor.wait_if_needed(1).await;
                 let _ = self.rest_client.cancel_all_algo_open_orders(p_cancel).await;
                 info!("🧹 [{}] Đã dọn sạch Algo Orders mồ côi qua REST trước khi đặt SL mới.", symbol);
             }
 
-            // 3. Đặt lệnh Trailing SL mới siêu tốc qua WebSocket API
-            let sl_side = if position_amt > 0.0 { WsNewAlgoOrderSideEnum::Sell } else { WsNewAlgoOrderSideEnum::Buy };
-            let rounded_sl = self.format_price_decimal(sl_to_place);
-            let p_sl = WsNewAlgoOrderParams::builder(
+            // 3. Đặt lệnh Trailing SL mới siêu tốc qua WebSocket API + [E-V2-03] Guard 2 (Zero Naked SL Gap)
+            let sl_side = if is_long { WsNewAlgoOrderSideEnum::Sell } else { WsNewAlgoOrderSideEnum::Buy };
+            let mut target_sl = sl_to_place;
+            let mut rounded_sl = self.format_price_decimal(target_sl)?;
+            let mut p_sl = WsNewAlgoOrderParams::builder(
                 WsNewAlgoOrderAlgoTypeEnum::Conditional,
                 symbol.to_string(),
-                sl_side,
+                sl_side.clone(),
                 WsNewAlgoOrderTypeEnum::StopMarket
             )
             .trigger_price(rounded_sl)
             .close_position(Some(WsNewAlgoOrderClosePositionEnum::True))
             .working_type(WsNewAlgoOrderWorkingTypeEnum::MarkPrice)
-            .build().unwrap();
+            .build()
+            .map_err(|e| BotError::Internal(e.to_string()))?;
 
-            // Thử lại tối đa 3 lần với WebSocket API
+            // Thử lại tối đa 3 lần với WebSocket API (tự động xử lý -2021 bằng Guard 2)
             let mut success = false;
             for attempt in 1..=3 {
                 match ws.new_algo_order(p_sl.clone()).await {
                     Ok(resp) => {
-                        let old_sl_str = old_sl.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
-                        info!("🛡️ [TRAILING SL UPDATE WS] Symbol: {} | SL Ratchet: {} -> {:.2}", symbol, old_sl_str, sl_to_place);
-                        self.set_active_sl(symbol, sl_to_place).await;
+                        let old_sl_str = old_sl
+                            .map(helios::telemetry::format_adaptive_price)
+                            .unwrap_or_else(|| "None".to_string());
+                        info!(
+                            "🛡️ [TRAILING SL UPDATE WS] Symbol: {} | SL Ratchet: {} -> {}",
+                            symbol,
+                            old_sl_str,
+                            helios::telemetry::format_adaptive_price(target_sl)
+                        );
+                        self.set_active_sl(symbol, target_sl).await;
                         if let Ok(data) = resp.data() {
                             if let Some(new_id) = data.algo_id {
                                 self.set_active_algo_id(symbol, new_id).await;
@@ -408,13 +705,126 @@ impl OrderExecutor {
                         break;
                     }
                     Err(e) => {
-                        warn!("⚠️ [{}] Thử lần {}/3 đặt Trailing SL qua WS thất bại ({}), thử lại sau 20ms...", symbol, attempt, e);
-                        tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
+                        let err_str = e.to_string();
+                        if Self::is_immediate_trigger_error(&err_str) {
+                            warn!(
+                                "🚨 [GUARD 2: -2021 DETECTED] [{}] Trailing SL {} sẽ kích hoạt ngay theo MarkPrice (attempt {}/3). Đang đọc MarkPrice thực tế để xử lý...",
+                                symbol, rounded_sl, attempt
+                            );
+                            let mark_price = self.fetch_mark_price(symbol).await.unwrap_or(current_price);
+                            match Self::decide_trailing_sl_recovery(is_long, mark_price, old_sl, self.market_filter.tick_size) {
+                                TrailingSlRecoveryAction::RePlaceAtSafePrice(safe_sl) => {
+                                    let rounded_safe_f64 = self.market_filter.round_price(safe_sl);
+                                    let still_valid_side = if is_long {
+                                        rounded_safe_f64 > 0.0 && rounded_safe_f64 < mark_price
+                                    } else {
+                                        rounded_safe_f64.is_finite() && rounded_safe_f64 > mark_price
+                                    };
+                                    if still_valid_side {
+                                        warn!(
+                                            "🛡️ [GUARD 2 RE-PLACE] [{}] MarkPrice={} | Nới đệm SL an toàn {} -> {} và đặt lại ngay!",
+                                            symbol,
+                                            helios::telemetry::format_adaptive_price(mark_price),
+                                            helios::telemetry::format_adaptive_price(target_sl),
+                                            helios::telemetry::format_adaptive_price(rounded_safe_f64)
+                                        );
+                                        target_sl = rounded_safe_f64;
+                                        rounded_sl = self.format_price_decimal(target_sl)?;
+                                        p_sl = WsNewAlgoOrderParams::builder(
+                                            WsNewAlgoOrderAlgoTypeEnum::Conditional,
+                                            symbol.to_string(),
+                                            sl_side.clone(),
+                                            WsNewAlgoOrderTypeEnum::StopMarket,
+                                        )
+                                        .trigger_price(rounded_sl)
+                                        .close_position(Some(WsNewAlgoOrderClosePositionEnum::True))
+                                        .working_type(WsNewAlgoOrderWorkingTypeEnum::MarkPrice)
+                                        .build()
+                                        .map_err(|be| BotError::Internal(be.to_string()))?;
+                                        continue;
+                                    } else if has_position {
+                                        warn!(
+                                            "🚨 [GUARD 2 CONTROLLED CLOSE] [{}] MarkPrice={} quá sát không thể đặt SL sau làm tròn ({}). Đóng vị thế có kiểm soát!",
+                                            symbol,
+                                            helios::telemetry::format_adaptive_price(mark_price),
+                                            helios::telemetry::format_adaptive_price(rounded_safe_f64)
+                                        );
+                                        return self.controlled_close_position(
+                                            symbol,
+                                            is_long,
+                                            position_amt.abs(),
+                                            "Guard 2 (-2021 no valid tick room)",
+                                        ).await;
+                                    }
+                                }
+                                TrailingSlRecoveryAction::ControlledClose => {
+                                    if has_position {
+                                        warn!(
+                                            "🚨 [GUARD 2 CONTROLLED CLOSE] [{}] MarkPrice={} đã thủng SL cũ ({:?}). Đóng vị thế có kiểm soát ngay lập tức để triệt tiêu Naked Position!",
+                                            symbol,
+                                            helios::telemetry::format_adaptive_price(mark_price),
+                                            old_sl
+                                        );
+                                        return self.controlled_close_position(
+                                            symbol,
+                                            is_long,
+                                            position_amt.abs(),
+                                            "Guard 2 (-2021 MarkPrice breached old SL)",
+                                        ).await;
+                                    }
+                                    return Ok(());
+                                }
+                            }
+                        } else {
+                            warn!("⚠️ [{}] Thử lần {}/3 đặt Trailing SL qua WS thất bại ({}), thử lại sau 20ms...", symbol, attempt, err_str);
+                            tokio::time::sleep(tokio::time::Duration::from_millis(20)).await;
+                        }
                     }
                 }
             }
 
             if !success {
+                // 🛡️ [E-V2-03] Guard 2 Last-Resort: Tuyệt đối không bỏ mặc vị thế hở trần sau khi đã hủy SL cũ!
+                if has_position {
+                    if let Some(fallback_old_sl) = old_sl {
+                        if let Ok(old_dec) = self.format_price_decimal(fallback_old_sl) {
+                            if let Ok(p_restore) = WsNewAlgoOrderParams::builder(
+                                WsNewAlgoOrderAlgoTypeEnum::Conditional,
+                                symbol.to_string(),
+                                sl_side,
+                                WsNewAlgoOrderTypeEnum::StopMarket,
+                            )
+                            .trigger_price(old_dec)
+                            .close_position(Some(WsNewAlgoOrderClosePositionEnum::True))
+                            .working_type(WsNewAlgoOrderWorkingTypeEnum::MarkPrice)
+                            .build() {
+                                if let Ok(resp) = ws.new_algo_order(p_restore).await {
+                                    warn!(
+                                        "🛡️ [GUARD 2 FALLBACK RESTORE] [{}] Đã khôi phục SL cũ {} thành công sau khi cập nhật SL mới thất bại!",
+                                        symbol, old_dec
+                                    );
+                                    self.set_active_sl(symbol, fallback_old_sl).await;
+                                    if let Ok(data) = resp.data() {
+                                        if let Some(restored_id) = data.algo_id {
+                                            self.set_active_algo_id(symbol, restored_id).await;
+                                        }
+                                    }
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    error!(
+                        "🚨 [GUARD 2 CRITICAL] [{}] Không thể đặt SL mới ({}) lẫn khôi phục SL cũ -> Kích hoạt Controlled Close triệt tiêu Naked Position!",
+                        symbol, rounded_sl
+                    );
+                    let _ = self.controlled_close_position(
+                        symbol,
+                        is_long,
+                        position_amt.abs(),
+                        "Guard 2 (Trailing SL failed & restore failed)",
+                    ).await;
+                }
                 error!("❌ [{}] Đã thử 3 lần nhưng không thể đặt Trailing SL mới qua WebSocket tại: {}", symbol, rounded_sl);
                 return Err(BotError::Internal(format!("Failed to place Trailing SL at {}", rounded_sl)));
             }
@@ -493,7 +903,7 @@ impl OrderExecutor {
 
         info!("🚀 [{}] Chuẩn bị gửi lệnh: {:?} Qty: {:.4} @ Market (WebSocket API)", symbol, side, qty);
 
-        let dec_qty = self.format_qty_decimal(qty);
+        let dec_qty = self.format_qty_decimal(qty)?;
 
         let params = WsNewOrderParams::builder(
             symbol.to_string(),
@@ -541,7 +951,7 @@ impl OrderExecutor {
                         WsNewOrderSideEnum::Buy => WsNewAlgoOrderSideEnum::Sell,
                         WsNewOrderSideEnum::Sell => WsNewAlgoOrderSideEnum::Buy,
                     };
-                    let rounded_sl = self.format_price_decimal(sl);
+                    let rounded_sl = self.format_price_decimal(sl)?;
                     let p_sl = WsNewAlgoOrderParams::builder(
                         WsNewAlgoOrderAlgoTypeEnum::Conditional,
                         symbol.to_string(),
@@ -551,7 +961,8 @@ impl OrderExecutor {
                     .trigger_price(rounded_sl)
                     .close_position(Some(WsNewAlgoOrderClosePositionEnum::True))
                     .working_type(WsNewAlgoOrderWorkingTypeEnum::MarkPrice)
-                    .build().unwrap();
+                    .build()
+                    .map_err(|e| BotError::Internal(e.to_string()))?;
                     
                     // [TODO-AUDIT-NEW-10] Thử lại tối đa 7 lần cho Hard SL qua WebSocket API với exponential backoff
                     const SL_RETRY_DELAYS_MS: [u64; 7] = [10, 20, 40, 80, 160, 320, 500];
@@ -953,5 +1364,90 @@ mod tests {
             new_tp_price: Some(2150.0),
         };
         assert_eq!(OrderExecutor::extract_tp_price(&update_tp), Some(2150.0));
+    }
+
+    #[test]
+    fn test_memecoin_ratchet_sl_with_tick_size() {
+        // PEPEUSDT: tick_size = 0.00000001, giá ~0.00001000
+        let tick = 0.00000001;
+        // 1. Dời SL lên +5 ticks (5e-8 << 1e-4 cũ) -> PHẢI được chấp nhận (không bị đóng băng!)
+        let res = OrderExecutor::evaluate_ratchet_sl_with_tick(true, Some(0.00001000), Some(0.00001005), true, tick);
+        assert_eq!(res, Some(0.00001005));
+
+        // 2. Lùi SL xuống -2 ticks -> PHẢI bị chặn
+        let res = OrderExecutor::evaluate_ratchet_sl_with_tick(true, Some(0.00001005), Some(0.00001003), true, tick);
+        assert_eq!(res, None);
+
+        // 3. Thay đổi nhỏ hơn nửa tick -> No-op tiết kiệm API Weight
+        let res = OrderExecutor::evaluate_ratchet_sl_with_tick(true, Some(0.00001005), Some(0.000010052), true, tick);
+        assert_eq!(res, None);
+    }
+
+    #[test]
+    fn test_calculate_order_size_dynamic_min_notional_and_min_qty() {
+        let filter = MarketFilter {
+            tick_size: 0.01,
+            step_size: 0.1,
+            min_qty: 1.0,
+            max_qty: 1000.0,
+            min_notional: 20.0, // Sàn yêu cầu tối thiểu $20 (không phải $5 hardcode)
+            ..Default::default()
+        };
+        let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
+        let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
+        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+
+        // 1. Notional = $10 >= $5 cũ nhưng < min_notional $20 -> PHẢI lỗi MarketFilterError
+        let err_notional = executor.calculate_order_size(10.0, 10.0, 1.0);
+        assert!(matches!(err_notional, Err(BotError::MarketFilterError(_))));
+
+        // 2. Qty = 0.5 < min_qty 1.0 (dù notional = $50 >= $20) -> PHẢI lỗi MarketFilterError
+        let err_qty = executor.calculate_order_size(50.0, 100.0, 1.0);
+        assert!(matches!(err_qty, Err(BotError::MarketFilterError(_))));
+
+        // 3. Hợp lệ: qty = 2.5 >= 1.0, notional = $25 >= $20 -> Ok(2.5)
+        let ok_qty = executor.calculate_order_size(25.0, 10.0, 1.0).unwrap();
+        assert_eq!(ok_qty, 2.5);
+
+        // 4. format_price_decimal / format_qty_decimal Fail-Closed trên NaN / Inf / <= 0 (không panic)
+        assert!(executor.format_price_decimal(f64::NAN).is_err());
+        assert!(executor.format_price_decimal(-10.0).is_err());
+        assert!(executor.format_qty_decimal(f64::INFINITY).is_err());
+        assert!(executor.format_qty_decimal(0.0).is_err());
+    }
+
+    #[test]
+    fn test_guard_2_trailing_sl_recovery_on_2021() {
+        assert!(OrderExecutor::is_immediate_trigger_error("API Error -2021: Order would immediately trigger."));
+        assert!(OrderExecutor::is_immediate_trigger_error("Order would immediately trigger"));
+        assert!(!OrderExecutor::is_immediate_trigger_error("API Error -4061: already exists"));
+
+        // 1. Long: MarkPrice = 100.5 vẫn trên old_sl = 99.0 -> Nới đệm an toàn và đặt lại (không để hở trần)
+        match OrderExecutor::decide_trailing_sl_recovery(true, 100.5, Some(99.0), 0.1) {
+            TrailingSlRecoveryAction::RePlaceAtSafePrice(p) => {
+                assert!(p >= 99.0 && p < 100.5, "SL mới ({}) phải nằm trong [old_sl=99.0, mark=100.5)", p);
+            }
+            other => panic!("Kỳ vọng RePlaceAtSafePrice, nhận {:?}", other),
+        }
+
+        // 2. Long: MarkPrice = 98.5 đã thủng hẳn old_sl = 99.0 -> ControlledClose ngay lập tức!
+        assert_eq!(
+            OrderExecutor::decide_trailing_sl_recovery(true, 98.5, Some(99.0), 0.1),
+            TrailingSlRecoveryAction::ControlledClose
+        );
+
+        // 3. Short: MarkPrice = 99.5 vẫn dưới old_sl = 101.0 -> Nới đệm lên trên MarkPrice
+        match OrderExecutor::decide_trailing_sl_recovery(false, 99.5, Some(101.0), 0.1) {
+            TrailingSlRecoveryAction::RePlaceAtSafePrice(p) => {
+                assert!(p > 99.5 && p <= 101.0, "SL Short mới ({}) phải nằm trong (mark=99.5, old_sl=101.0]", p);
+            }
+            other => panic!("Kỳ vọng RePlaceAtSafePrice, nhận {:?}", other),
+        }
+
+        // 4. Short: MarkPrice = 101.5 đã thủng hẳn old_sl = 101.0 -> ControlledClose ngay lập tức!
+        assert_eq!(
+            OrderExecutor::decide_trailing_sl_recovery(false, 101.5, Some(101.0), 0.1),
+            TrailingSlRecoveryAction::ControlledClose
+        );
     }
 }
