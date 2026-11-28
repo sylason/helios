@@ -768,8 +768,6 @@ mod tests {
 
     #[test]
     fn test_telemetry_4c3_adaptive_price_and_veto_tier_priority() {
-        use std::collections::HashMap;
-        use std::sync::Arc;
         use ferro_trade::backtest::manager::IndicatorManager;
         use ferro_trade::broker::position::Position;
         use ferro_trade::data::{DataView, RawDataCache};
@@ -796,15 +794,14 @@ mod tests {
 
         // 3. Kiểm chứng ưu tiên Veto Tier: RegimeIneligible KHÔNG được nuốt Liquidation / EV / Conflict!
         let len = 5;
-        let raw_cache = RawDataCache {
-            datetime: Arc::new(vec![0i64; len]), // ts == 0 -> phải in "Bar #4", KHÔNG in "1970-01-01"!
-            open: Arc::new(vec![0.000010; len]),
-            high: Arc::new(vec![0.000011; len]),
-            low: Arc::new(vec![0.000009; len]),
-            close: Arc::new(vec![0.000010; len]),
-            volume: Arc::new(vec![1000.0; len]),
-            custom_columns: HashMap::new(),
-        };
+        let raw_cache = RawDataCache::from_vectors(
+            vec![0i64; len], // ts == 0 -> phải in "Bar #4", KHÔNG in "1970-01-01"!
+            vec![0.000010; len],
+            vec![0.000011; len],
+            vec![0.000009; len],
+            vec![0.000010; len],
+            vec![1000.0; len],
+        );
         let dv = DataView::new(raw_cache);
         let im = IndicatorManager::new();
         let trades = Vec::new();

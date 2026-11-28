@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 use ferro_trade::backtest::{BacktestBuilder, EarlyTermination, TerminationReason};
-use ferro_trade::data::load_data;
+use ferro_trade::data::load_csv_raw;
 use ferro_trade::optimizer::prospector::{Prospector, ProspectorConfig};
 use ferro_trade::stats::StatItem;
 use helios::strategy::HeliosStrategyV3;
@@ -35,8 +35,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 2. Load Dữ liệu (Sử dụng đường dẫn từ common)
     println!("Loading data: {}", common::DATA_PATH);
-    let df = load_data(common::DATA_PATH).expect("Failed to load data");
-    println!("Loaded {} rows.", df.height());
+    let raw = load_csv_raw(common::DATA_PATH).expect("Failed to load data");
+    println!("Loaded {} rows.", raw.close.len());
 
     // 3. Load Cấu hình từ JSON (Nguồn chân lý duy nhất)
     let config_path = "examples/helios_optimizer_config.json";
@@ -55,8 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. Backtest Setup (Template cho mọi Worker)
     let backtest = BacktestBuilder::new()
-        .data(df)
-        .timeframes(&prospector_config.available_timeframes)
+        .raw_data(raw)
         .cash(common::INITIAL_CASH)
         .commission(common::COMMISSION)
         .margin(common::MARGIN)
