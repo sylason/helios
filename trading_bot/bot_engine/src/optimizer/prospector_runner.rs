@@ -13,7 +13,6 @@ use ferro_trade::optimizer::params::DnaMappable;
 use ferro_trade::stats::StatItem;
 use ferro_trade::strategy::RuntimeMarketContext;
 use helios::strategy::HeliosStrategyV3;
-use polars::prelude::*;
 
 
 use crate::models::repository::{CandleRepository, StrategyRepository};
@@ -282,15 +281,23 @@ impl ProspectorRunner {
         // =========================================================================
         // 🚪 WFE VALIDATION GATE: TÁCH CỬA SỔ HUẤN LUYỆN (IN-SAMPLE) & KIỂM ĐỊNH (OOS)
         // =========================================================================
-        // Dành N giờ gần nhất làm tập kiểm định Out-Of-Sample độc lập (mặc định 3 ngày = 4320 nến 1m).
-        // Cần tối thiểu warmup + validation + 1440 nến để tách cửa sổ an toàn.
-        let val_span_bars = validation_span_bars.unwrap_or(DEFAULT_VALIDATION_SPAN_BARS);
-        const WARMUP_SAFE_BARS: usize = 5760;     // Warmup indicators
-        let can_split_wfe = candles.len() >= (WARMUP_SAFE_BARS + val_span_bars + 1440);
+        // [P1-8] Tự động suy luận `bars_per_day` theo `base_bar_ms()` của tập dữ liệu (1m -> 1440, 5m -> 288, 15m -> 96...)
+        // thay vì hardcode 1440 / 5760 / 4320.
+        let full_raw_probe = Self::candles_to_raw_cache(&candles);
+        let base_bar_ms = full_raw_probe.base_bar_ms().max(1);
+        let bars_per_day = (86_400_000_i64 / base_bar_ms).max(1) as usize;
+        let bars_per_day_f64 = 86_400_000.0 / (base_bar_ms as f64);
+        drop(full_raw_probe);
+
+        // Dành N ngày gần nhất làm tập kiểm định Out-Of-Sample độc lập (mặc định 3 ngày = 3 * bars_per_day).
+        // Cần tối thiểu warmup (4 ngày) + validation + 1 ngày để tách cửa sổ an toàn.
+        let val_span_bars = validation_span_bars.unwrap_or_else(|| (3 * bars_per_day).max(1));
+        let warmup_safe_bars: usize = (4 * bars_per_day).max(200); // Warmup indicators (4 ngày = 5760 trên 1m)
+        let can_split_wfe = candles.len() >= (warmup_safe_bars + val_span_bars + bars_per_day);
 
         let (train_candles, validation_slice) = if can_split_wfe {
             let split_idx = candles.len() - val_span_bars;
-            let val_start_idx = candles.len().saturating_sub(WARMUP_SAFE_BARS + val_span_bars);
+            let val_start_idx = candles.len().saturating_sub(warmup_safe_bars + val_span_bars);
             (candles[..split_idx].to_vec(), candles[val_start_idx..].to_vec())
         } else {
             (candles.clone(), Vec::new())
@@ -299,8 +306,8 @@ impl ProspectorRunner {
         let num_train_candles = train_candles.len();
         let num_val_candles = if validation_slice.is_empty() { 0 } else { val_span_bars };
         if can_split_wfe {
-            let val_days = val_span_bars as f64 / 1440.0;
-            info!("🧬 [WFE Split] In-Sample Train: {} nến | Out-Of-Sample Validation: {} nến ({:.1} ngày)", num_train_candles, num_val_candles, val_days);
+            let val_days = val_span_bars as f64 / bars_per_day_f64;
+            info!("🧬 [WFE Split] In-Sample Train: {} nến | Out-Of-Sample Validation: {} nến ({:.1} ngày, base_bar={}ms)", num_train_candles, num_val_candles, val_days, base_bar_ms);
         }
 
         // 1. Load Cấu hình Prospector & Cache từ file JSON trước
@@ -320,12 +327,12 @@ impl ProspectorRunner {
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(account_cfg.commission_rate);
 
-        // 2. Tách toàn bộ việc dựng DataFrame, Backtest & chạy GA sang luồng Blocking riêng của Tokio (tránh nghẽn Async Event Loop)
+        // 2. Tách toàn bộ việc dựng RawDataCache, Backtest & chạy GA sang luồng Blocking riêng của Tokio (tránh nghẽn Async Event Loop)
         let prospector_db_path_owned = prospector_db_path.to_string();
-        let train_window_days = (num_train_candles as f64 / 1440.0).max(1.0);
+        let train_window_days = (num_train_candles as f64 / bars_per_day_f64).max(1.0);
 
         let top_candidates = tokio::task::spawn_blocking(move || {
-            let df = Self::candles_to_df(&train_candles).map_err(|e| e.to_string())?;
+            let raw_cache = Self::candles_to_raw_cache(&train_candles);
 
             let mut prospector_config = full_config.prospector;
             prospector_config.db_path = prospector_db_path_owned.clone();
@@ -333,8 +340,7 @@ impl ProspectorRunner {
             let early_term = full_config.early_termination.unwrap_or_default();
             let account = full_config.account.unwrap_or_default();
             let mut builder = BacktestBuilder::new()
-                .data(df)
-                .timeframes(&prospector_config.available_timeframes)
+                .raw_data(raw_cache)
                 .cash(account.initial_cash)
                 .commission(effective_commission)
                 .margin(effective_margin_rate)
@@ -364,13 +370,13 @@ impl ProspectorRunner {
                         min_trades: early_term.min_trades 
                     },
                 ]))
-                .early_termination_penalty(|term_info| {
+                .early_termination_penalty(move |term_info| {
                     match &term_info.reason {
                         TerminationReason::MaxDrawdownExceeded { current_pct, .. } => {
                             -5000.0 - current_pct
                         }
                         TerminationReason::WarmupStagnant { bars_checked, trades_count, .. } => {
-                            let days = *bars_checked as f64 / 1440.0;
+                            let days = (*bars_checked as f64 / bars_per_day_f64).max(1e-6);
                             let trades_per_day = *trades_count as f64 / days;
                             -2000.0 * (1.0 - trades_per_day)
                         }
@@ -656,9 +662,9 @@ impl ProspectorRunner {
         Ok(())
     }
 
-    /// Chuyển đổi DataFrame ủy nhiệm trực tiếp cho HeliosBridge::candles_to_df (Single Source of Truth)
-    pub fn candles_to_df(candles: &[crate::models::models::Candle]) -> PolarsResult<DataFrame> {
-        crate::optimizer::helios_bridge::HeliosBridge::candles_to_df(candles)
+    /// Chuyển đổi RawDataCache ủy nhiệm trực tiếp cho HeliosBridge::candles_to_raw_cache (Single Source of Truth, Zero-Polars)
+    pub fn candles_to_raw_cache(candles: &[crate::models::models::Candle]) -> ferro_trade::data::RawDataCache {
+        crate::optimizer::helios_bridge::HeliosBridge::candles_to_raw_cache(candles)
     }
 
     /// 🛡️ [E-V2-06 / Guard 10]: Chữ ký hành vi `(return_pct, max_drawdown_pct, total_trades)` làm tròn 2 chữ số thập phân
@@ -799,7 +805,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_candles_to_df() {
+    fn test_candles_to_raw_cache() {
         let candles = vec![
             crate::models::models::Candle {
                 symbol: "BTCUSDT".to_string(),
@@ -817,14 +823,15 @@ mod tests {
             }
         ];
         
-        let df = ProspectorRunner::candles_to_df(&candles).unwrap();
-        assert_eq!(df.height(), 1);
-        assert_eq!(df.width(), 9);
-        assert!(df.column("QuoteVolume").is_ok());
-        assert!(df.column("TakerBuyVolume").is_ok());
-        assert!(df.column("TradeCount").is_ok());
-        let qv_val = df.column("QuoteVolume").unwrap().f64().unwrap().get(0).unwrap();
-        assert_eq!(qv_val, 150.0);
+        let raw = ProspectorRunner::candles_to_raw_cache(&candles);
+        assert_eq!(raw.close.len(), 1);
+        assert_eq!(raw.custom_columns.len(), 3);
+        assert!(raw.custom_columns.contains_key("QuoteVolume"));
+        assert!(raw.custom_columns.contains_key("TakerBuyVolume"));
+        assert!(raw.custom_columns.contains_key("TradeCount"));
+        assert_eq!(raw.custom_columns.get("QuoteVolume").unwrap()[0], 150.0);
+        assert_eq!(raw.custom_columns.get("TakerBuyVolume").unwrap()[0], 60.0);
+        assert_eq!(raw.custom_columns.get("TradeCount").unwrap()[0], 25.0);
     }
 
     #[test]

@@ -26,7 +26,6 @@ binance-sdk = { version = "75.0.0", default-features = false, features = [
 
 
 # Data Analysis
-polars = { version = "0.52", features = ["lazy", "temporal", "describe"] }
 ferro_trade = { path = "../../ferro_trade" }
 helios = { path = "../../strategies_backtests/helios" }
 
@@ -45,6 +44,7 @@ tracing-appender = "0.2"
 thiserror = "1.0"
 anyhow = "1.0.103"
 rust_decimal = "1.42.1"
+mimalloc = { version = "0.1", default-features = false }
 
 
 [profile.release]
@@ -88,8 +88,5 @@ opt-level = 0
 opt-level = 3
 
 [profile.release.package.helios]
-opt-level = 3
-
-[profile.release.package.polars]
 opt-level = 3
 

@@ -1,28 +1,13 @@
 use std::sync::Arc;
-use polars::prelude::*;
 use ferro_trade::broker::Broker;
 use ferro_trade::backtest::manager::IndicatorManager;
 use ferro_trade::backtest::context::{InitContext, TickContext};
 use ferro_trade::strategy::Strategy;
 use ferro_trade::broker::actions::Action;
 use ferro_trade::stats::{Stats, StatsInput, compute_stats};
-use ferro_trade::data::Timeframe;
 use smallvec::SmallVec;
 use crate::models::models::Candle;
-use tracing::{debug, error};
-
-/// Danh sách các khung thời gian tiêu chuẩn cho chiến lược Helios V3 (Bao gồm cả nến vi mô 3m)
-pub const HELIOS_REQUIRED_TIMEFRAMES: [Timeframe; 9] = [
-    Timeframe::T3m,
-    Timeframe::T5m,
-    Timeframe::T10m, // 👈 Thêm
-    Timeframe::T15m,
-    Timeframe::T30m, // 👈 Thêm
-    Timeframe::T1h,
-    Timeframe::T2h,  // 👈 Thêm
-    Timeframe::T3h,  // 👈 Thêm
-    Timeframe::T4h,
-];
+use tracing::{debug, warn};
 
 pub struct HeliosBridge;
 
@@ -36,42 +21,19 @@ impl HeliosBridge {
             return (Vec::new(), None);
         }
 
-        // 1. Chuyển đổi dữ liệu sang DataFrame
-        let df = match Self::candles_to_df(candles) {
-            Ok(df) => df,
-            Err(e) => {
-                error!("❌ HeliosBridge: Lỗi chuyển đổi DataFrame: {}", e);
-                return (Vec::new(), None);
-            }
-        };
-
-        // 2. Chuẩn bị môi trường tính toán (Giống ferro_trade::backtest::engine)
+        // 1. Chuyển đổi trực tiếp &[Candle] sang RawDataCache thuần Rust (Zero-Polars, Zero-Copy trung gian)
+        // GlobalCache sẽ tự động Lazy On-Demand (OnceLock) resample đúng các khung MTF chiến lược thực sự dùng.
         let cache = Arc::new(ferro_trade::data::global_cache::GlobalCache::new(ferro_trade::data::global_cache::CacheConfig::default()));
-        let raw_cache = match ferro_trade::data::RawDataCache::new(&df) {
-            Ok(c) => c,
-            Err(e) => {
-                error!("❌ HeliosBridge: Lỗi tạo RawDataCache: {}", e);
-                return (Vec::new(), None);
-            }
-        };
-
-        // 2.5 TIỀN TÍNH TOÁN MTF (Resampling) theo danh sách Timeframe chuẩn từ ferro_trade
-        let tf_list: Vec<String> = HELIOS_REQUIRED_TIMEFRAMES
-            .iter()
-            .map(|tf| tf.as_polars_rule().to_string())
-            .collect();
-        let _ = ferro_trade::utils::resample::precompute_timeframes(&tf_list, &df, &cache, &raw_cache.datetime);
-
+        let raw_cache = Self::candles_to_raw_cache(candles);
         let data_view = ferro_trade::data::DataView::new(raw_cache);
-        drop(df);
         
-        // 3. Khởi tạo Broker (Simulated)
+        // 2. Khởi tạo Broker (Simulated)
         let mut broker = Broker::new(
             data_view.clone(),
             10000.0, // Initial Cash (không quan trọng cho việc lấy signal)
             1.0,     // Leverage
             1.0,     // Margin rate
-            Box::new(|_, _| 0.0), // Zero commission cho simulation
+            0.0,     // Zero commission cho simulation
             0.0,     // Spread
             true,    // trade_on_close: Chuẩn hóa true khớp 1:1 với GA Optimizer & diagnostic_backtest
             false,   // hedging
@@ -79,7 +41,7 @@ impl HeliosBridge {
             None,    // max_position_size
         );
 
-        // 4. Khởi tạo Strategy và Indicators
+        // 3. Khởi tạo Strategy và Indicators
         let mut indicator_manager = IndicatorManager::new();
         let mut init_context = InitContext {
             raw_data: broker.data.raw_cache(),
@@ -90,6 +52,14 @@ impl HeliosBridge {
 
         strategy.init(&mut init_context);
 
+        if indicator_manager.has_infeasible_indicator {
+            warn!(
+                "⚠️ [P1-9] HeliosBridge::analyze({}): Phát hiện chỉ báo Infeasible ({:?}) -> Hủy đánh giá an toàn.",
+                _symbol, indicator_manager.first_infeasible_name
+            );
+            return (Vec::new(), None);
+        }
+
         let warmup = indicator_manager.warmup_period;
         let full_len = broker.data.total_len();
         
@@ -98,7 +68,7 @@ impl HeliosBridge {
             return (Vec::new(), None);
         }
 
-        // 5. Chạy mô phỏng từng cây nến từ warmup đến nến mới nhất
+        // 4. Chạy mô phỏng từng cây nến từ warmup đến nến mới nhất
         let mut last_actions = Vec::new();
         let mut actions_buffer: SmallVec<[Action; 4]> = SmallVec::new();
 
@@ -129,7 +99,7 @@ impl HeliosBridge {
                 if i == full_len - 1 {
                     last_actions = actions_buffer.to_vec();
                 }
-                broker.execute_actions(std::mem::take(&mut actions_buffer));
+                broker.execute_actions(&mut actions_buffer);
             }
         }
 
@@ -168,32 +138,10 @@ impl HeliosBridge {
             return Vec::new();
         }
 
-        let df = match Self::candles_to_df(candles) {
-            Ok(df) => df,
-            Err(e) => {
-                error!("❌ HeliosBridge: Lỗi chuyển đổi DataFrame: {}", e);
-                return Vec::new();
-            }
-        };
-
+        // Chuyển thẳng &[Candle] -> RawDataCache (Zero-Polars); InitContext tự động Lazy OnceLock resample đúng các khung MTF Helios dùng.
         let cache = Arc::new(ferro_trade::data::global_cache::GlobalCache::new(ferro_trade::data::global_cache::CacheConfig::default()));
-        let raw_cache = match ferro_trade::data::RawDataCache::new(&df) {
-            Ok(c) => c,
-            Err(e) => {
-                error!("❌ HeliosBridge: Lỗi tạo RawDataCache trong evaluate_live_tick: {}", e);
-                return Vec::new();
-            }
-        };
-
-        // [CRITICAL FIX MTF] Tiền tính toán MTF tươi mới 100% trên toàn bộ cửa sổ nến hiện tại (khớp 1:1 với diagnostic_backtest)
-        let tf_list: Vec<String> = HELIOS_REQUIRED_TIMEFRAMES
-            .iter()
-            .map(|tf| tf.as_polars_rule().to_string())
-            .collect();
-        let _ = ferro_trade::utils::resample::precompute_timeframes(&tf_list, &df, &cache, &raw_cache.datetime);
-
+        let raw_cache = Self::candles_to_raw_cache(candles);
         let data_view = ferro_trade::data::DataView::new(raw_cache);
-        drop(df);
 
         let full_len = data_view.total_len();
         if full_len < 200 {
@@ -209,6 +157,15 @@ impl HeliosBridge {
         };
 
         strategy.init(&mut init_context);
+
+        // 🛡️ [P1-9] Chặn đứng đánh giá Live tick nếu có chỉ báo 100% NaN / Infeasible
+        if indicator_manager.has_infeasible_indicator {
+            warn!(
+                "⚠️ [P1-9] HeliosBridge::evaluate_live_tick({}): Phát hiện chỉ báo Infeasible ({:?}) -> Trả về rỗng để bảo vệ an toàn!",
+                _symbol, indicator_manager.first_infeasible_name
+            );
+            return Vec::new();
+        }
 
         let warmup = indicator_manager.warmup_period;
         if full_len <= warmup {
@@ -327,8 +284,8 @@ impl HeliosBridge {
         actions_buffer.to_vec()
     }
 
-    /// Chuyển đổi danh sách Candle (shared model) sang DataFrame (ferro_trade format)
-    pub fn candles_to_df(candles: &[Candle]) -> PolarsResult<DataFrame> {
+    /// Chuyển trực tiếp &[Candle] sang RawDataCache thuần Rust (Zero-Polars, Zero-Copy trung gian).
+    pub fn candles_to_raw_cache(candles: &[Candle]) -> ferro_trade::data::RawDataCache {
         let n = candles.len();
         let mut dt_vec = Vec::with_capacity(n);
         let mut open_vec = Vec::with_capacity(n);
@@ -352,28 +309,12 @@ impl HeliosBridge {
             trade_count_vec.push(c.extras.trade_count.map(|cnt| cnt as f64).unwrap_or(f64::NAN));
         }
 
-        let s_dt = Series::new("Datetime".into(), dt_vec)
-            .cast(&DataType::Datetime(TimeUnit::Nanoseconds, None))?;
-        let s_open = Series::new("Open".into(), open_vec);
-        let s_high = Series::new("High".into(), high_vec);
-        let s_low = Series::new("Low".into(), low_vec);
-        let s_close = Series::new("Close".into(), close_vec);
-        let s_vol = Series::new("Volume".into(), vol_vec);
-        let s_quote_vol = Series::new("QuoteVolume".into(), quote_vol_vec);
-        let s_taker_buy_vol = Series::new("TakerBuyVolume".into(), taker_buy_vol_vec);
-        let s_trade_count = Series::new("TradeCount".into(), trade_count_vec);
-
-        DataFrame::new(vec![
-            Column::from(s_dt),
-            Column::from(s_open),
-            Column::from(s_high),
-            Column::from(s_low),
-            Column::from(s_close),
-            Column::from(s_vol),
-            Column::from(s_quote_vol),
-            Column::from(s_taker_buy_vol),
-            Column::from(s_trade_count),
-        ])
+        ferro_trade::data::RawDataCache::from_vectors(
+            dt_vec, open_vec, high_vec, low_vec, close_vec, vol_vec,
+        )
+        .with_custom_column("QuoteVolume", quote_vol_vec)
+        .with_custom_column("TakerBuyVolume", taker_buy_vol_vec)
+        .with_custom_column("TradeCount", trade_count_vec)
     }
 
     /// [DIAGNOSTIC] Chạy lại toàn bộ pipeline Backtest giống hệt như optimizer/v2_run_helios
@@ -425,21 +366,12 @@ impl HeliosBridge {
             return Err("Empty candles".into());
         }
 
-        // Khóa Mutex đồng bộ hóa để tránh đụng độ IO lock file ferro_backlog.db khi nhiều luồng cùng gọi
-        static DIAGNOSTIC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = DIAGNOSTIC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // 1. Chuyển đổi trực tiếp sang RawDataCache thuần Rust (Zero-Polars, không còn mở SQLite ferro_backlog.db)
+        let raw_cache = Self::candles_to_raw_cache(candles);
 
-        // 1. Chuyển đổi DataFrame
-        let df = Self::candles_to_df(candles).map_err(|e| e.to_string())?;
-
-        // 2. Khởi tạo Backtest giống hệt prospector_runner
-        let available_tfs: Vec<String> = HELIOS_REQUIRED_TIMEFRAMES
-            .iter()
-            .map(|tf| tf.as_polars_rule().to_string())
-            .collect();
+        // 2. Khởi tạo Backtest giống hệt prospector_runner (GlobalCache tự động Lazy OnceLock resample MTF)
         let mut builder = ferro_trade::backtest::BacktestBuilder::new()
-            .data(df)
-            .timeframes(&available_tfs)
+            .raw_data(raw_cache)
             .cash(config.initial_cash)
             .commission(config.commission_rate)
             .margin(config.margin_rate)
@@ -464,15 +396,7 @@ impl HeliosBridge {
 
         let backtest = builder.build().map_err(|e| e.to_string())?;
 
-        // 3. Tiền tính toán MTF bằng Prospector
-        let mut prospector_config = ferro_trade::optimizer::prospector::ProspectorConfig::default();
-        prospector_config.available_timeframes = available_tfs;
-        let prospector = ferro_trade::optimizer::prospector::Prospector::new(prospector_config)
-            .map_err(|e| e.to_string())?;
-        
-        prospector.precompute_mtf_data(&backtest);
-
-        // 4. Run với DNA
+        // 3. Run với DNA
         let result = backtest.run_with_dna::<helios::strategy::HeliosStrategyV3>(dna)
             .map_err(|e| e.to_string())?;
 
@@ -515,34 +439,15 @@ mod tests {
             },
         ];
 
-        let df = HeliosBridge::candles_to_df(&candles).expect("Conversion to DataFrame failed");
-        assert_eq!(df.height(), 2);
-        assert_eq!(df.width(), 9);
-
-        // Check columns
-        let quote_vol_col = df.column("QuoteVolume").expect("QuoteVolume column must exist");
-        let qv_ca = quote_vol_col.f64().expect("QuoteVolume must be f64");
-        assert_eq!(qv_ca.get(0).unwrap(), 125125.0);
-        assert_eq!(qv_ca.get(1).unwrap(), 50100.0 * 1.0); // Fallback to close * volume
-
-        let tbv_col = df.column("TakerBuyVolume").expect("TakerBuyVolume column must exist");
-        let tbv_ca = tbv_col.f64().expect("TakerBuyVolume must be f64");
-        assert_eq!(tbv_ca.get(0).unwrap(), 1.75);
-        assert!(tbv_ca.get(1).unwrap().is_nan());
-
-        let tc_col = df.column("TradeCount").expect("TradeCount column must exist");
-        let tc_ca = tc_col.f64().expect("TradeCount must be f64");
-        assert_eq!(tc_ca.get(0).unwrap(), 88.0);
-        assert!(tc_ca.get(1).unwrap().is_nan());
-
-        // Check RawDataCache integration
-        let raw_cache = ferro_trade::data::RawDataCache::new(&df).expect("RawDataCache::new failed");
+        // Check RawDataCache direct mapping (Zero-Polars)
+        let raw_cache = HeliosBridge::candles_to_raw_cache(&candles);
+        assert_eq!(raw_cache.close.len(), 2);
         assert!(raw_cache.custom_columns.contains_key("QuoteVolume"));
         assert!(raw_cache.custom_columns.contains_key("TakerBuyVolume"));
         assert!(raw_cache.custom_columns.contains_key("TradeCount"));
         let custom_qv = raw_cache.custom_columns.get("QuoteVolume").unwrap();
         assert_eq!(custom_qv[0], 125125.0);
-        assert_eq!(custom_qv[1], 50100.0);
+        assert_eq!(custom_qv[1], 50100.0 * 1.0); // Fallback to close * volume
         let custom_tbv = raw_cache.custom_columns.get("TakerBuyVolume").unwrap();
         assert_eq!(custom_tbv[0], 1.75);
         assert!(custom_tbv[1].is_nan());

@@ -12,12 +12,15 @@
 use std::hint::black_box;
 use std::time::Instant;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use chrono::{TimeZone, Utc};
 use tracing::{error, info};
 
 use bot_engine::data_engine::binance_rest::InitialSync;
 use bot_engine::models::repository::{CandleRepository, StrategyRepository};
-use bot_engine::optimizer::helios_bridge::{HeliosBridge, HELIOS_REQUIRED_TIMEFRAMES};
+use bot_engine::optimizer::helios_bridge::HeliosBridge;
 use ferro_trade::backtest::BacktestBuilder;
 use ferro_trade::optimizer::params::{DnaMappable, ParamDefinition};
 use ferro_trade::stats::StatItem;
@@ -158,16 +161,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // ========================================================================
-    // ⏱️ PHA 0: ĐO THỜI GIAN KHỞI TẠO DATAFRAME & PRECOMPUTE 9 KHUNG MTF
+    // ⏱️ PHA 0: ĐO THỜI GIAN KHỞI TẠO RAW DATA CACHE & BUILD (ZERO-POLARS, LAZY MTF)
     // ========================================================================
     let t_setup_start = Instant::now();
-    let df = HeliosBridge::candles_to_df(window_candles)?;
+    let raw_cache = HeliosBridge::candles_to_raw_cache(window_candles);
     let t_df_elapsed = t_setup_start.elapsed();
-
-    let available_tfs: Vec<String> = HELIOS_REQUIRED_TIMEFRAMES
-        .iter()
-        .map(|tf| tf.as_polars_rule().to_string())
-        .collect();
 
     // Đúng 11 StatItem thực tế trong ProspectorRunner
     let benchmark_metrics = [
@@ -186,8 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let t_build_start = Instant::now();
     let backtest = BacktestBuilder::new()
-        .data(df)
-        .timeframes(&available_tfs)
+        .raw_data(raw_cache)
         .cash(INITIAL_CASH)
         .commission(COMMISSION_RATE)
         .margin(1.0 / LEVERAGE)
@@ -265,7 +262,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
          🧬 Nguồn DNA ({} genes): {}\n\
          📈 Kết quả Strategy      : Trades = {:.0} | Return = {:+.2}% | MaxDD = {:.2}%\n\
          --------------------------------------------------------------------------------\n\
-         🛠️  [PHA 0 - KHỞI TẠO]   candles_to_df: {:>8.2} ms | build + MTF (9 TFs): {:>8.2} ms\n\
+         🛠️  [PHA 0 - KHỞI TẠO]   candles_to_raw: {:>7.2} ms | build (Lazy MTF)   : {:>8.2} ms\n\
          ❄️  [PHA 1 - 1 LẦN ĐƠN]  Cold Run #1  : {:>8.3} ms | Warm Run #2        : {:>8.3} ms\n\
          🔥 [PHA 2 - TRUNG BÌNH] Avg Cold ({:>2}x): {:>8.3} ms | Avg Warm ({:>3}x)    : {:>8.3} ms\n\
          🧮 [PHÂN RÃ CHI PHÍ]    Tính Indicator (Cold - Warm): ~{:.3} ms ({:.1}% của Cold Run)\n\
