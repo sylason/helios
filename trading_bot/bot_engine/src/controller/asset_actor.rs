@@ -722,12 +722,14 @@ impl AssetActor {
         self.sync_runtime_market_context(0.0);
         let stop = &self.helios_config.risk_management.stop_management;
         let mr = &self.helios_config.macro_regime;
+        let ind = &self.helios_config.indicators;
+        let tac = &self.helios_config.tactical_sniper;
         info!(
             "✨ [{}] Áp dụng DNA thành công [{}]! (Fitness: {:.2}%, Dim: {})",
             self.symbol, context, fitness, dna_slice.len()
         );
         info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock: {:.0}% | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
+            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock: {:.0}% | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
             stop.trend_be_trigger_r,
             stop.reversion_be_trigger_r,
             stop.trend_lock_r,
@@ -737,7 +739,72 @@ impl AssetActor {
             stop.max_stagnant_hold_mins,
             mr.min_trending_er,
             mr.min_trending_adx,
+            mr.min_natr_friction_mult,
             mr.chaos_veto_threshold
+        );
+        info!(
+            "🧬 [DNA INDICATORS] MacroTF: {} | NATR: {} | ADX: {} | KamaT: {}/{} | KamaR: {}/{} | BB: {}({}/{:.2}) | BBMom: {}({}/{:.2}) | AtrSL: {}({}) | AtrSig: {}({}) | MicroChaos: {} | PZ_T: {} | PZ_R: {} | VolZ: {} | Cooldown: {}",
+            ind.macro_timeframe,
+            ind.natr.period,
+            ind.adx.period,
+            ind.kama_trend.short_period,
+            ind.kama_trend.long_period,
+            ind.kama_reversal.short_period,
+            ind.kama_reversal.long_period,
+            ind.bbands.timeframe,
+            ind.bbands.period,
+            ind.bbands.nbdev,
+            ind.bbands_momentum.timeframe,
+            ind.bbands_momentum.period,
+            ind.bbands_momentum.nbdev,
+            ind.atr_sl.timeframe,
+            ind.atr_sl.period,
+            ind.atr_signal.timeframe,
+            ind.atr_signal.period,
+            ind.micro_chaos.period,
+            ind.price_z_trend.lookback,
+            ind.price_z_reversal.lookback,
+            ind.vol_z_score.lookback,
+            if stop.enable_re_entry_cooldown { "ON" } else { "OFF" }
+        );
+        info!(
+            "🧬 [DNA SCANNERS] TPB(force:{:.3} dist:{:.2} inv:{:.2} maxZ:{:.2} clv:{:.2} sl:{:.2}) | MOM(volZ:{:.2} clv:{:.2} adv:{:.3} sqz:{:.2} ext:{:.2} sl:{:.2}) | RNG(sqz<={:.2} look:{} box:{:.2} dz:{:.2} clv:{:.2} volZ:{:.2} shk:{:.2} adv:{:.3} sl:{:.2}) | REV(Z:{:.2} disp:{:.2} rng:{:.2} volZ:{:.2} clv:{:.2} adv:{:.3} rr:{:.2} sl:{:.2}) | ABS(sqz:{:.2} volZ:{:.2} pctB:{:.3} w:{:.2} clv:{:.2} adv:{:.3} sl:{:.2})",
+            tac.pullback.min_directional_force,
+            tac.pullback.max_pullback_dist_atr,
+            tac.pullback.invalidation_buffer_atr,
+            tac.pullback.max_boundary_z,
+            tac.pullback.min_clv,
+            tac.pullback.struct_sl_buffer_atr,
+            tac.momentum.vol_z_threshold,
+            tac.momentum.min_clv,
+            tac.momentum.max_adverse_force,
+            tac.momentum.squeeze_threshold,
+            tac.momentum.max_breakout_extension_atr,
+            tac.momentum.struct_sl_buffer_atr,
+            tac.range.max_squeeze_intensity,
+            tac.range.box_lookback,
+            tac.range.min_box_atr,
+            tac.range.dead_zone_ratio,
+            tac.range.min_clv,
+            tac.range.breakout_vol_z,
+            tac.range.box_shock_atr_threshold,
+            tac.range.max_adverse_force,
+            tac.range.struct_sl_buffer_atr,
+            tac.reversal.z_score_threshold,
+            tac.reversal.min_reversal_displacement,
+            tac.reversal.min_climax_range_atr,
+            tac.reversal.climax_vol_z_threshold,
+            tac.reversal.min_reversal_clv,
+            tac.reversal.max_adverse_force,
+            tac.reversal.min_rr_ratio,
+            tac.reversal.wick_sl_buffer_atr,
+            tac.absorption.squeeze_threshold,
+            tac.absorption.vol_z_threshold,
+            tac.absorption.max_boundary_pct_b,
+            tac.absorption.squeeze_weight,
+            tac.absorption.min_clv,
+            tac.absorption.max_adverse_force,
+            tac.absorption.struct_sl_buffer_atr
         );
         true
     }

@@ -509,6 +509,7 @@ impl ProspectorRunner {
                     let val_dd = val_res.stats.max_drawdown_pct;
                     let val_trades = val_res.stats.total_trades;
                     let val_win_rate = val_res.stats.win_rate_pct;
+                    let val_breakdown = Self::format_playbook_breakdown(&val_res.trades);
 
                     // 🛡️ TIÊU CHUẨN THẨM ĐỊNH OOS KỶ LUẬT VÀ THÍCH ỨNG (ROBUST & ADAPTIVE WFE GATE):
                     // 1. In-Sample: Bắt buộc phải có lệnh (trades > 0) và có lãi (ret > 0.0%).
@@ -516,16 +517,16 @@ impl ProspectorRunner {
                     //    - Tầng chiến lược Helios (Gatekeeper, Arbiter, Risk, Scanner) và Broker commission
                     //      đã chủ động phòng vệ và khấu trừ ma sát sàn thực tế.
                     //    - Bắt buộc SOLID PASS phải có giao dịch (val_trades >= 1), không lỗ ròng (val_ret >= 0.0%)
-                    //      và Drawdown an toàn (val_dd <= 15.0%).
+                    //      và Drawdown an toàn (|val_dd| <= 15.0% — max_drawdown_pct có thể là số âm).
                     let is_in_sample_invalid = trades == 0 || ret <= 0.0;
-                    let is_oos_failed = val_trades == 0 || val_ret < 0.0 || val_dd > 15.0;
+                    let is_oos_failed = val_trades == 0 || val_ret < 0.0 || val_dd.abs() > 15.0;
 
                     if is_in_sample_invalid || is_oos_failed {
                         warn!(
                             "🚨 [WFE GATE: REJECTED - INVALID OR DORMANT] Symbol: {} | Candidate #{} Rejected! \
-                            In-Sample Return: {:.2}% (Trades: {}) | OOS Val Return: {:+.2}% (Max DD: {:.2}%, Trades: {}, Win Rate: {:.1}%) \
+                            In-Sample Return: {:.2}% (Trades: {}) | OOS Val Return: {:+.2}% (Max DD: {:.2}%, Trades: {}, [{}], Win Rate: {:.1}%) \
                             -> REJECTED! Tiếp tục chấm các ứng viên còn lại trong Top-K...",
-                            symbol, rank, ret, trades, val_ret, val_dd, val_trades, val_win_rate
+                            symbol, rank, ret, trades, val_ret, val_dd, val_trades, val_breakdown, val_win_rate
                         );
                         continue;
                     }
@@ -533,8 +534,8 @@ impl ProspectorRunner {
                     let oos_score = Self::calculate_oos_quality_score(val_ret, val_dd, oos_dd_smoothing);
                     info!(
                         "✨ [WFE GATE: SOLID PASS] Candidate #{} Validated! In-Sample Return: {:.2}% | OOS Val Return: {:+.2}% \
-                        | OOS Max DD: {:.2}% | OOS Trades: {} (Win Rate: {:.1}%) | OOS Quality Score: {:.4}",
-                        rank, ret, val_ret, val_dd, val_trades, val_win_rate, oos_score
+                        | OOS Max DD: {:.2}% | OOS Trades: {} [{}] (Win Rate: {:.1}%) | OOS Quality Score: {:.4}",
+                        rank, ret, val_ret, val_dd, val_trades, val_breakdown, val_win_rate, oos_score
                     );
 
                     let should_replace = match &best_approved {
@@ -703,6 +704,31 @@ impl ProspectorRunner {
             }
         }
         top_candidates
+    }
+
+    /// 📊 Thống kê phân bố lệnh theo từng Scanner trên tập Backtest/Validation (VD: `MOM:12 TPB:2 RNG:1 ABS:0 REV:0`)
+    pub fn format_playbook_breakdown(trades: &[ferro_trade::broker::trade::Trade]) -> String {
+        let mut mom = 0usize;
+        let mut tpb = 0usize;
+        let mut rng = 0usize;
+        let mut abs = 0usize;
+        let mut rev = 0usize;
+        let mut other = 0usize;
+        for t in trades {
+            match t.tag.as_deref() {
+                Some("MOMENTUM_IGN") => mom += 1,
+                Some("TREND_PB") => tpb += 1,
+                Some("RANGE_OSC") => rng += 1,
+                Some("ABSORPTION") => abs += 1,
+                Some("REVERSAL") => rev += 1,
+                _ => other += 1,
+            }
+        }
+        if other > 0 {
+            format!("MOM:{} TPB:{} RNG:{} ABS:{} REV:{} OTH:{}", mom, tpb, rng, abs, rev, other)
+        } else {
+            format!("MOM:{} TPB:{} RNG:{} ABS:{} REV:{}", mom, tpb, rng, abs, rev)
+        }
     }
 
     /// 🛡️ [E-V2-06 / Guard 10]: Điểm chất lượng OOS dùng để xếp hạng toàn bộ ứng viên Top-K vượt chuẩn WFE.
@@ -1316,6 +1342,40 @@ mod tests {
             (fit_trend - fit_same_ret_high_wr).abs() < 1e-12,
             "Cùng Return/DD/N nhưng khác WR (35% vs 75%) phải có cùng điểm Fitness ({:.12} vs {:.12})",
             fit_trend, fit_same_ret_high_wr
+        );
+    }
+
+    #[test]
+    fn test_wfe_gate_rejects_negative_max_drawdown_over_15_pct_and_formats_breakdown() {
+        // Vá bug dấu WFE Gate: MaxDrawdownPct trong Stats là số âm (VD: -19.70%).
+        // Phải dùng val_dd.abs() > 15.0 để từ chối ứng viên sụt giảm vượt 15%.
+        let val_ret = 4.50_f64;
+        let val_dd_neg = -19.70_f64;
+        let val_trades = 5usize;
+        let is_oos_failed = val_trades == 0 || val_ret < 0.0 || val_dd_neg.abs() > 15.0;
+        assert!(
+            is_oos_failed,
+            "WFE Gate bắt buộc phải từ chối OOS MaxDD âm vượt quá 15% ({:.2}%)",
+            val_dd_neg
+        );
+
+        let val_dd_ok = -13.45_f64;
+        let is_oos_ok_failed = val_trades == 0 || val_ret < 0.0 || val_dd_ok.abs() > 15.0;
+        assert!(!is_oos_ok_failed, "OOS MaxDD -13.45% phải được phép pass WFE Gate");
+
+        // Kiểm chứng format_playbook_breakdown
+        let make_trade = |tag: &str| {
+            ferro_trade::broker::trade::Trade::new(1, 1.0, 100.0, 0, None, Some(tag.to_string()))
+        };
+        let trades = vec![
+            make_trade("MOMENTUM_IGN"),
+            make_trade("MOMENTUM_IGN"),
+            make_trade("TREND_PB"),
+            make_trade("ABSORPTION"),
+        ];
+        assert_eq!(
+            ProspectorRunner::format_playbook_breakdown(&trades),
+            "MOM:2 TPB:1 RNG:0 ABS:1 REV:0"
         );
     }
 }

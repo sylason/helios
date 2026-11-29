@@ -779,12 +779,25 @@ impl PaperTrader {
                                 (0.0, 0.0)
                             };
 
-                            let tier_tag = if locked_roe >= 20.0 {
-                                " [MEGA TREND]"
-                            } else if locked_roe >= 3.5 {
-                                " [TIER 2 HALF-BACK]"
-                            } else if locked_roe >= 1.0 {
-                                " [BREAK-EVEN]"
+                            let peak_roe = if self.entry_price > 0.0 {
+                                match self.position_type {
+                                    PositionType::Long if self.highest_price_seen.is_finite() && self.highest_price_seen > 0.0 => {
+                                        (self.highest_price_seen - self.entry_price) / self.entry_price * 100.0 * self.leverage
+                                    }
+                                    PositionType::Short if self.lowest_price_seen.is_finite() && self.lowest_price_seen > 0.0 => {
+                                        (self.entry_price - self.lowest_price_seen) / self.entry_price * 100.0 * self.leverage
+                                    }
+                                    _ => 0.0,
+                                }
+                            } else {
+                                0.0
+                            };
+
+                            let roundtrip_fee_roe = self.commission_rate * 2.0 * 100.0 * self.leverage;
+                            let tier_tag = if locked_roe >= roundtrip_fee_roe + 1.0 {
+                                " [PROFIT LOCK]"
+                            } else if locked_roe >= roundtrip_fee_roe * 0.8 {
+                                " [NET BE]"
                             } else if locked_roe > 0.0 {
                                 " [PROFIT PROTECT]"
                             } else {
@@ -792,12 +805,13 @@ impl PaperTrader {
                             };
 
                             info!(
-                                "🛡️ [TRAILING SL UPDATE] Symbol: {} | SL Ratchet: {} -> {} ({:+.2}% from Entry) | Locked ROE: {:+.1}%{}",
+                                "🛡️ [TRAILING SL UPDATE] Symbol: {} | SL Ratchet: {} -> {} ({:+.2}% from Entry) | Locked ROE: {:+.1}% | Peak ROE: {:+.1}%{}",
                                 self.symbol,
                                 old_sl_str,
                                 helios::telemetry::format_adaptive_price(new_sl),
                                 sl_dist_pct,
                                 locked_roe,
+                                peak_roe,
                                 tier_tag
                             );
                         }
