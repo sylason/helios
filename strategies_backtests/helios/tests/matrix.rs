@@ -24,10 +24,12 @@ fn test_orthogonal_matrix_honest_nan_propagation() {
     sensors.adx = Arc::new(vec![f64::NAN; len]);
     sensors.pdi = Arc::new(vec![f64::NAN; len]);
     sensors.mdi = Arc::new(vec![f64::NAN; len]);
-    sensors.chaos_ratio = Arc::new(vec![f64::NAN; len]);
-    sensors.chaos_er = Arc::new(vec![f64::NAN; len]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![f64::NAN; len]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![f64::NAN; len]);
+    sensors.micro_chaos_er = Arc::new(vec![f64::NAN; len]);
     sensors.efficiency_ratio = Arc::new(vec![f64::NAN; len]);
-    sensors.z_score = Arc::new(vec![f64::NAN; len]);
+    sensors.z_score_trend = Arc::new(vec![f64::NAN; len]);
+    sensors.z_score_reversal = Arc::new(vec![f64::NAN; len]);
     sensors.vol_z_score = Arc::new(vec![f64::NAN; len]);
 
     let config = HeliosConfigV3::default();
@@ -64,17 +66,18 @@ fn test_whipsaw_discrimination_chaos_index_no_ceiling_trap() {
     sensors.pdi = Arc::new(vec![20.0; len]);
     sensors.mdi = Arc::new(vec![20.0; len]);
 
-    // Giả lập bão Whipsaw mạnh (chaos_ratio = 3.5, chaos_er = 0.25 => energy = 2.5 * 0.75 = 1.875 => tanh = 0.954 > 0.85!)
-    // Công thức cũ bị kẹt trần 1 - ER = 0.75 nên không bao giờ chạm được DNA chaos_veto_threshold = 0.80..0.85!
-    let mut chaos_vec = vec![0.8; len];
+    // Giả lập bão Whipsaw mạnh (atr_short = 3.5, atr_long = 1.0 -> raw_chaos = 3.5, micro_chaos_er = 0.25 => energy = 2.5 * 0.75 = 1.875 => tanh = 0.954 > 0.85!)
+    let mut atr_short_vec = vec![0.8; len];
+    let atr_long_vec = vec![1.0; len];
     let mut er_vec = vec![0.8; len];
     for k in (len - 15)..len {
-        chaos_vec[k] = 3.5;
+        atr_short_vec[k] = 3.5;
         er_vec[k] = 0.25;
     }
-    sensors.chaos_ratio = Arc::new(chaos_vec);
-    sensors.chaos_er = Arc::new(er_vec);
-    // Cố tình đặt efficiency_ratio khác để chứng minh chaos_index chỉ dùng chaos_er (không bị ô nhiễm khung)
+    sensors.micro_chaos_atr_short = Arc::new(atr_short_vec);
+    sensors.micro_chaos_atr_long = Arc::new(atr_long_vec);
+    sensors.micro_chaos_er = Arc::new(er_vec);
+    // Cố tình đặt efficiency_ratio khác để chứng minh chaos_index chỉ dùng micro_chaos_er (không bị ô nhiễm khung)
     sensors.efficiency_ratio = Arc::new(vec![1.0; len]);
 
     let config = HeliosConfigV3::default();
@@ -118,12 +121,13 @@ fn test_directional_force_asset_agnostic() {
 
 #[test]
 fn test_super_trend_low_chaos() {
-    // Super Trend: chaos_ratio rất lớn (4.0) nhưng chaos_er -> 1.0 (đi thẳng mượt) => chaos_index ~ 0.0
+    // Super Trend: atr_short / atr_long rất lớn (4.0) nhưng micro_chaos_er -> 1.0 (đi thẳng mượt) => chaos_index ~ 0.0
     let mut sensors = HeliosSensors::default();
     let len = 20;
     sensors.closes = Arc::new(vec![100.0; len]);
-    sensors.chaos_ratio = Arc::new(vec![4.0; len]);
-    sensors.chaos_er = Arc::new(vec![0.995; len]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![4.0; len]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![1.0; len]);
+    sensors.micro_chaos_er = Arc::new(vec![0.995; len]);
 
     let config = HeliosConfigV3::default();
     let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -211,8 +215,9 @@ fn test_matrix_invalid_inputs_return_honest_nan() {
     sensors.bb_atr = Arc::new(vec![2.0, 2.0, 2.0, -1.0]);
     sensors.pdi = Arc::new(vec![f64::NAN, f64::INFINITY, 20.0, 30.0]);
     sensors.mdi = Arc::new(vec![20.0, 10.0, f64::NEG_INFINITY, f64::NAN]);
-    sensors.chaos_ratio = Arc::new(vec![f64::NAN, f64::INFINITY, -0.5, 1.5]);
-    sensors.chaos_er = Arc::new(vec![0.5, 0.5, 0.5, f64::INFINITY]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![f64::NAN, f64::INFINITY, -0.5, 1.5]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![1.0, 1.0, 1.0, 1.0]);
+    sensors.micro_chaos_er = Arc::new(vec![0.5, 0.5, 0.5, f64::INFINITY]);
 
     let matrix = MarketMatrixV3::from_sensors(&HeliosConfigV3::default(), &sensors);
     for i in 0..len {
@@ -276,10 +281,11 @@ fn test_matrix_chaos_index_smooth_no_staircase_artifacts() {
     let mut sensors = HeliosSensors::default();
     sensors.closes = Arc::new(vec![100.0; len]);
 
-    // chaos_ratio tăng đều từ 1.0 -> 2.95, chaos_er cố định 0.20 (noise = 0.80)
+    // atr_short / atr_long tăng đều từ 1.0 -> 2.95, micro_chaos_er cố định 0.20 (noise = 0.80)
     let chaos_r: Vec<f64> = (0..len).map(|i| 1.0 + i as f64 * 0.05).collect();
-    sensors.chaos_ratio = Arc::new(chaos_r);
-    sensors.chaos_er = Arc::new(vec![0.20; len]);
+    sensors.micro_chaos_atr_short = Arc::new(chaos_r);
+    sensors.micro_chaos_atr_long = Arc::new(vec![1.0; len]);
+    sensors.micro_chaos_er = Arc::new(vec![0.20; len]);
 
     let matrix = MarketMatrixV3::from_sensors(&HeliosConfigV3::default(), &sensors);
 
@@ -297,8 +303,9 @@ fn test_chaos_index_zero_when_market_flat() {
     let len = 50;
     let mut sensors = HeliosSensors::default();
     sensors.closes = Arc::new(vec![100.0; len]);
-    sensors.chaos_ratio = Arc::new(vec![0.50; len]);
-    sensors.chaos_er = Arc::new(vec![0.05; len]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![0.50; len]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![1.0; len]);
+    sensors.micro_chaos_er = Arc::new(vec![0.05; len]);
 
     let matrix = MarketMatrixV3::from_sensors(&HeliosConfigV3::default(), &sensors);
     for i in 0..len {
@@ -331,15 +338,13 @@ fn test_directional_force_linear_bounds_and_fallback() {
 #[test]
 fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
     use ferro_trade::backtest::BacktestBuilder;
-    use ferro_trade::data::Timeframe;
-    use ferro_trade::strategy::Strategy;
+    use ferro_trade::data::{RawDataCache, Timeframe};
     use helios::strategy::HeliosStrategyV3;
-    use polars::prelude::*;
 
-    // Tạo 75 nến 15m (= 1125 nến 1m) để vượt qua warmup 55 nến của chaos_ratio(5) + SMA(50).
-    // Đặt NAtrParams.period = 50 (cực trị chậm) để chứng minh Chaos đồng chu kỳ 5:50 hoàn toàn
+    // Tạo 75 nến 15m (= 1125 nến 1m) để vượt qua warmup của MicroChaos (base_tf, period=5, long=50).
+    // Đặt NAtrParams.period = 50 (cực trị chậm) để chứng minh MicroChaos hoàn toàn
     // trực giao với NAtrParams.period và phân tách rõ Sóng nổ 1 chiều vs Bão Whipsaw 2 chiều!
-    let build_df = |whipsaw_tail: bool| -> DataFrame {
+    let build_raw = |whipsaw_tail: bool| -> RawDataCache {
         let mut ts = Vec::new();
         let mut opens = Vec::new();
         let mut highs = Vec::new();
@@ -347,64 +352,63 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
         let mut closes = Vec::new();
         let mut vols = Vec::new();
 
-        let base_ts: i64 = 1_700_000_000_000;
+        let base_ts_ns: i64 = 1_700_000_000_000_000_000;
         let mut price: f64 = 1000.0;
 
         for bar_15m in 0..75usize {
             let (open_15, high_15, low_15, close_15) = if bar_15m < 68 {
-                // Nền đi ngang biên độ nhỏ (±1.0 USD)
                 let delta = if bar_15m % 2 == 0 { 1.0 } else { -1.0 };
                 let c = price + delta;
                 (price, price.max(c) + 0.5, price.min(c) - 0.5, c)
             } else if whipsaw_tail {
-                // Bão Whipsaw 2 chiều cực mạnh (biên độ 4x nền, đảo liên tục lên/xuống triệt tiêu nhau)
                 let delta = if bar_15m % 2 == 0 { 8.0 } else { -8.0 };
                 let c = price + delta;
                 (price, price.max(c) + 4.0, price.min(c) - 4.0, c)
             } else {
-                // Sóng nổ 1 chiều sạch (Impulsive Breakout biên độ 4x nền, chạy thẳng cùng 1 hướng)
                 let c = price + 8.0;
                 (price, c + 1.0, price - 0.5, c)
             };
 
-            // Trải đều ra 15 nến 1m sao cho OHLC sau khi resample 15m khớp chính xác
             for m in 0..15usize {
                 let idx = bar_15m * 15 + m;
-                ts.push(base_ts + (idx as i64) * 60_000);
-                let frac0 = m as f64 / 15.0;
-                let frac1 = (m + 1) as f64 / 15.0;
-                let o = open_15 + (close_15 - open_15) * frac0;
-                let c = open_15 + (close_15 - open_15) * frac1;
-                let h = if m == 7 { high_15 } else { o.max(c) };
-                let l = if m == 8 { low_15 } else { o.min(c) };
-                opens.push(o);
-                highs.push(h);
-                lows.push(l);
-                closes.push(c);
-                vols.push(100.0);
+                ts.push(base_ts_ns + (idx as i64) * 60_000_000_000);
+                if bar_15m >= 74 && whipsaw_tail {
+                    // Bão whipsaw vi mô 2 chiều đột ngột trong 15 phút cuối (atr_short(5) vọt lên so với nền atr_long(50))
+                    let step = if m % 2 == 0 { 8.0 } else { -8.0 };
+                    let o = price;
+                    let c = price + step;
+                    opens.push(o);
+                    highs.push(o.max(c) + 4.0);
+                    lows.push(o.min(c) - 4.0);
+                    closes.push(c);
+                    vols.push(100.0);
+                    price = c;
+                } else {
+                    let frac0 = m as f64 / 15.0;
+                    let frac1 = (m + 1) as f64 / 15.0;
+                    let o = open_15 + (close_15 - open_15) * frac0;
+                    let c = open_15 + (close_15 - open_15) * frac1;
+                    let h = if m == 7 { high_15 } else { o.max(c) };
+                    let l = if m == 8 { low_15 } else { o.min(c) };
+                    opens.push(o);
+                    highs.push(h);
+                    lows.push(l);
+                    closes.push(c);
+                    vols.push(100.0);
+                }
             }
-            price = close_15;
+            if !(bar_15m >= 74 && whipsaw_tail) {
+                price = close_15;
+            }
         }
 
-        let dt = Series::new("Datetime".into(), &ts)
-            .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
-            .unwrap();
-        DataFrame::new(vec![
-            Column::from(dt),
-            Column::from(Series::new("Open".into(), &opens)),
-            Column::from(Series::new("High".into(), &highs)),
-            Column::from(Series::new("Low".into(), &lows)),
-            Column::from(Series::new("Close".into(), &closes)),
-            Column::from(Series::new("Volume".into(), &vols)),
-        ])
-        .unwrap()
+        RawDataCache::from_vectors(ts, opens, highs, lows, closes, vols)
     };
 
     let run_chaos_calm_and_last = |whipsaw_tail: bool| -> (f64, f64) {
-        let df = build_df(whipsaw_tail);
+        let raw = build_raw(whipsaw_tail);
         let bt = BacktestBuilder::new()
-            .data(df)
-            .timeframes(&["15m", "1h", "5m"])
+            .raw_data(raw)
             .cash(1000.0)
             .commission(0.0004)
             .margin(0.05)
@@ -415,14 +419,11 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
             .unwrap();
 
         let mut strat = HeliosStrategyV3::default();
-        strat.config.indicators.natr.timeframe = Timeframe::T15m;
+        strat.config.indicators.macro_timeframe = Timeframe::T15m;
         strat.config.indicators.natr.period = 50; // Cực trị chậm để chứng minh trực giao 100%
-        strat.config.indicators.adx.timeframe = Timeframe::T15m;
-        strat.config.indicators.kama.timeframe = Timeframe::T15m;
-        strat.config.indicators.bbands.timeframe = Timeframe::T15m;
+        strat.config.indicators.bbands.timeframe = Timeframe::T5m;
 
         let _ = bt.run(&mut strat).unwrap();
-        // bar_15m = 66 (cuối vùng nền đi ngang, đã qua warmup 55 nến) -> index 1m = 67 * 15 - 1 = 1004
         let chaos_calm = strat.matrix.chaos_index[67 * 15 - 1];
         let chaos_last = *strat.matrix.chaos_index.last().unwrap();
         (chaos_calm, chaos_last)
@@ -451,15 +452,11 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
 #[test]
 fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
     use ferro_trade::backtest::BacktestBuilder;
-    use ferro_trade::data::Timeframe;
+    use ferro_trade::data::{RawDataCache, Timeframe};
     use helios::strategy::HeliosStrategyV3;
     use helios::types::MarketRegime;
-    use polars::prelude::*;
 
-    // 157 nến 15m đi ngang dao động hẹp (vượt qua warmup 55 nến & trần warmup 40% của BacktestEngine)
-    // -> 3 nến 15m cuối (45 phút) rơi thẳng -4.5% (-1.5%/nến).
-    // Chứng minh trên khung 15m (sau khi 5B-2 cắt điểm mù 4h), công thức 4B-1 tinh khiết chuyển sang
-    // MarketRegime::Trending kịp thời trong 45 phút mà không bị kẹt RangeBound!
+    // 157 nến 15m đi ngang dao động hẹp -> 3 nến 15m cuối (45 phút) rơi thẳng -4.5% (-1.5%/nến).
     let mut ts = Vec::new();
     let mut opens = Vec::new();
     let mut highs = Vec::new();
@@ -467,25 +464,22 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
     let mut closes = Vec::new();
     let mut vols = Vec::new();
 
-    let base_ts: i64 = 1_700_000_000_000;
+    let base_ts_ns: i64 = 1_700_000_000_000_000_000;
     let mut price: f64 = 1000.0;
 
     for bar_15m in 0..160usize {
         let (open_15, high_15, low_15, close_15, micro_wick) = if bar_15m < 157 {
-            // Nền đi ngang có dao động nội bộ thực tế (biên 5m ~ 3.5 USD) để ở trạng thái RangeBound
-            // mà không tạo nền 1m phẳng nhân tạo kích hoạt nhầm FlashCrashBreaker (3.5x ATR 5m)
             let delta = if bar_15m % 2 == 0 { 3.5 } else { -3.5 };
             let c = price + delta;
             (price, price.max(c) + 3.0, price.min(c) - 3.0, c, 2.5)
         } else {
-            // Sóng rơi Impulsive Trend mượt -1.5% mỗi nến 15m (tổng ~-4.5% trong 45 phút, ~1.4x ATR 5m)
             let c = price * 0.985;
             (price, price + 0.5, c - 0.5, c, 0.5)
         };
 
         for m in 0..15usize {
             let idx = bar_15m * 15 + m;
-            ts.push(base_ts + (idx as i64) * 60_000);
+            ts.push(base_ts_ns + (idx as i64) * 60_000_000_000);
             let frac0 = m as f64 / 15.0;
             let frac1 = (m + 1) as f64 / 15.0;
             let o = open_15 + (close_15 - open_15) * frac0;
@@ -513,22 +507,10 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
         price = close_15;
     }
 
-    let dt = Series::new("Datetime".into(), &ts)
-        .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
-        .unwrap();
-    let df = DataFrame::new(vec![
-        Column::from(dt),
-        Column::from(Series::new("Open".into(), &opens)),
-        Column::from(Series::new("High".into(), &highs)),
-        Column::from(Series::new("Low".into(), &lows)),
-        Column::from(Series::new("Close".into(), &closes)),
-        Column::from(Series::new("Volume".into(), &vols)),
-    ])
-    .unwrap();
+    let raw = RawDataCache::from_vectors(ts, opens, highs, lows, closes, vols);
 
     let bt = BacktestBuilder::new()
-        .data(df)
-        .timeframes(&["15m", "1h", "5m"])
+        .raw_data(raw)
         .cash(1000.0)
         .commission(0.0004)
         .margin(0.05)
@@ -539,11 +521,9 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
         .unwrap();
 
     let mut strat = HeliosStrategyV3::default();
-    strat.config.indicators.adx.timeframe = Timeframe::T15m;
+    strat.config.indicators.macro_timeframe = Timeframe::T15m;
     strat.config.indicators.adx.period = 14;
-    strat.config.indicators.natr.timeframe = Timeframe::T15m;
-    strat.config.indicators.kama.timeframe = Timeframe::T15m;
-    strat.config.indicators.bbands.timeframe = Timeframe::T15m;
+    strat.config.indicators.bbands.timeframe = Timeframe::T5m;
 
     struct RegimeProbe {
         inner: HeliosStrategyV3,
@@ -601,14 +581,14 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
         "Cuối sóng rơi -4.5% trong 45 phút trên khung 15m phải chuyển sang MarketRegime::Trending!"
     );
 
-    // 3. Xác nhận phân luồng thẩm quyền ở Trending: khóa ClimaxReversal, mở TrendPullback
+    // 3. Xác nhận phân luồng thẩm quyền ở Trending ([H-V3-09]): mở cả ClimaxReversal & TrendPullback
     assert!(
-        !helios::arbiter::eligibility::is_scanner_eligible_for_regime(
+        helios::arbiter::eligibility::is_scanner_eligible_for_regime(
             helios::types::ScannerId::ClimaxReversal,
             MarketRegime::Trending
         )
         .0,
-        "Trending phải khóa ClimaxReversal chống bắt dao rơi!"
+        "Trending mở khóa ClimaxReversal cho vùng cao trào đảo chiều xa KAMA!"
     );
     assert!(
         helios::arbiter::eligibility::is_scanner_eligible_for_regime(

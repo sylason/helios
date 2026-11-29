@@ -46,6 +46,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -74,6 +75,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -98,6 +100,7 @@ mod tests {
             close: std::sync::Arc::new(vec![2005.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -123,6 +126,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
 
         let matrix = MarketMatrixV3::default();
 
@@ -144,6 +148,7 @@ mod tests {
             close: std::sync::Arc::new(vec![2025.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -172,6 +177,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![10.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![35.0; len]); // Ngược trend mạnh
@@ -199,6 +205,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -228,6 +235,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]); // Thuận trend
@@ -265,6 +273,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -294,6 +303,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
 
         let mut matrix = MarketMatrixV3::default();
@@ -329,6 +339,7 @@ mod tests {
             close: std::sync::Arc::new(closes_short), // < bb_lower 1980.0
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_short = DataView::new(raw_cache_short);
         let mut actions_short = SmallVec::new();
@@ -367,6 +378,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -395,6 +407,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -418,6 +431,7 @@ mod tests {
             close: std::sync::Arc::new(closes_spam),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_spam = DataView::new(raw_cache_spam);
         let tick_spam = ferro_trade::strategy::TickContext {
@@ -448,6 +462,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -475,6 +490,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -508,6 +524,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -534,7 +551,8 @@ mod tests {
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 => trần 25.0
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 => trần 25.0
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -562,6 +580,7 @@ mod tests {
             close: std::sync::Arc::new(closes.clone()),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_pure = DataView::new(raw_cache_pure);
         let indicator_manager = IndicatorManager::new();
@@ -589,6 +608,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -608,6 +628,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_wick = DataView::new(raw_cache_wick);
         let tick_wick = ferro_trade::strategy::TickContext {
@@ -654,6 +675,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -681,7 +703,8 @@ mod tests {
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 => trần 15.0
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]); // ATR = 10.0 => trần 15.0
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -711,6 +734,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -739,6 +763,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![20.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -769,6 +794,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -797,6 +823,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -822,6 +849,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -850,6 +878,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -879,6 +908,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -896,7 +926,7 @@ mod tests {
         };
 
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = ferro_trade::data::Timeframe::T1m;
+        config.indicators.atr_signal.timeframe = ferro_trade::data::Timeframe::T1m;
         config.tactical_sniper.momentum.max_breakout_extension_atr = 2.80; // Cho phép vọt xà tới 2.8 ATR
         config.tactical_sniper.momentum.squeeze_threshold = 0.40;
 
@@ -909,6 +939,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -939,6 +970,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -965,7 +997,8 @@ mod tests {
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
-        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // RegCLV = 0.5 / 4.472 = 0.112 < min_clv 0.20
+        sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]); // RegCLV = 0.5 / 4.472 = 0.112 < min_clv 0.20
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]); // Volume cao
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -995,6 +1028,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1022,6 +1056,7 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![-0.5; len]);
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1051,6 +1086,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1078,6 +1114,7 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]); // Volume cao vượt trội
         sensors.pdi = std::sync::Arc::new(vec![21.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1113,6 +1150,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1134,6 +1172,7 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2050.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1950.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![15.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![30.0; len]); // Force = -0.10
@@ -1179,6 +1218,7 @@ mod tests {
             close: std::sync::Arc::new(vec![104.0; 2]),
             volume: std::sync::Arc::new(vec![500.0; 2]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv = DataView::new(raw_cache);
         let im = IndicatorManager::new();
@@ -1209,6 +1249,7 @@ mod tests {
                 close: std::sync::Arc::new(closes.clone()),
                 volume: std::sync::Arc::new(vec![1000.0; len]),
                 custom_columns: custom,
+            base_bar_ns: 60_000_000_000,
             };
             (DataView::new(raw_cache), IndicatorManager::new(), Vec::new())
         };
@@ -1226,6 +1267,7 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]); // Cố tình kẹp sát bb_upper để kiểm chứng không bị bẫy R:R cũ chặn
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1280,6 +1322,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(), // Forex không có cột TakerBuyVolume
+            base_bar_ns: 60_000_000_000,
         };
         let dv = DataView::new(raw_cache);
         let im = IndicatorManager::new();
@@ -1300,6 +1343,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
         sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1327,6 +1371,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1500.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv = DataView::new(raw_cache);
         let im = IndicatorManager::new();
@@ -1344,6 +1389,7 @@ mod tests {
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![-0.2; len]); // Giả lập vol_z 5m chưa kịp đóng nến
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);    // Nhưng vol 1m thực tế (1500) đã vượt vol_sma (1000)!
         sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
@@ -1387,6 +1433,7 @@ mod tests {
                 close: std::sync::Arc::new(closes.clone()),
                 volume: std::sync::Arc::new(vec![vol; len]),
                 custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
             };
             (DataView::new(raw_cache), IndicatorManager::new(), Vec::new())
         };
@@ -1402,6 +1449,7 @@ mod tests {
             s.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
             s.bb_mom_nbdev = 2.0;
             s.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        s.atr_signal = std::sync::Arc::new(vec![10.0; len]);
             s.pdi = std::sync::Arc::new(vec![25.0; len]);
             s.mdi = std::sync::Arc::new(vec![20.0; len]);
             s
@@ -1482,6 +1530,7 @@ mod tests {
             close: std::sync::Arc::new(closes_l),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_l = DataView::new(raw_l);
         let im_l = IndicatorManager::new();
@@ -1499,6 +1548,7 @@ mod tests {
         s_l.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
         s_l.bb_mom_atr = std::sync::Arc::new(vec![10.0; len]);
         s_l.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        s_l.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         s_l.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         s_l.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         s_l.pdi = std::sync::Arc::new(vec![25.0; len]);
@@ -1520,6 +1570,7 @@ mod tests {
             close: std::sync::Arc::new(closes_s),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_s = DataView::new(raw_s);
         let im_s = IndicatorManager::new();
@@ -1537,6 +1588,7 @@ mod tests {
         s_s.bb_mom_lower = std::sync::Arc::new(bb_l_s);
         s_s.bb_mom_atr = std::sync::Arc::new(vec![10.0; len]);
         s_s.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        s_s.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         s_s.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         s_s.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         s_s.pdi = std::sync::Arc::new(vec![20.0; len]);
@@ -1552,7 +1604,7 @@ mod tests {
         let len = 50;
         let i = 49;
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = ferro_trade::data::Timeframe::T1m; // base_equiv_atr == atr_sl = 10.0
+        config.indicators.atr_signal.timeframe = ferro_trade::data::Timeframe::T1m; // base_equiv_atr == atr_sl = 10.0
         config.tactical_sniper.momentum.max_breakout_extension_atr = 2.80;   // trần true_range = 28.0
         config.tactical_sniper.momentum.min_clv = 0.20;
 
@@ -1561,6 +1613,7 @@ mod tests {
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![25.0; len]);
@@ -1578,6 +1631,7 @@ mod tests {
             close: std::sync::Arc::new(closes_tiny),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_tiny = DataView::new(raw_tiny);
         let im = IndicatorManager::new();
@@ -1604,6 +1658,7 @@ mod tests {
             close: std::sync::Arc::new(closes_gap),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_gap = DataView::new(raw_gap);
         let tick_gap = TickContext {
@@ -1627,6 +1682,7 @@ mod tests {
             close: std::sync::Arc::new(closes_ok),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_ok = DataView::new(raw_ok);
         let tick_ok = TickContext {
@@ -1637,8 +1693,9 @@ mod tests {
             .scan(&tick_ok, &sensors, &matrix, &config)
             .expect("T1m lành mạnh phải duyệt");
 
-        config.indicators.atr.timeframe = ferro_trade::data::Timeframe::T5m;
+        config.indicators.atr_signal.timeframe = ferro_trade::data::Timeframe::T5m;
         sensors.atr_sl = std::sync::Arc::new(vec![10.0 * 5.0_f64.sqrt(); len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0 * 5.0_f64.sqrt(); len]);
         let p_5m = MomentumIgnitionScanner
             .scan(&tick_ok, &sensors, &matrix, &config)
             .expect("T5m quy đổi cùng base_equiv_atr phải duyệt giống hệt T1m!");
@@ -1661,6 +1718,7 @@ mod tests {
                 close: std::sync::Arc::new(closes.clone()),
                 volume: std::sync::Arc::new(vec![vol; len]),
                 custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
             };
             (DataView::new(raw_cache), IndicatorManager::new(), Vec::new())
         };
@@ -1670,6 +1728,7 @@ mod tests {
         sensors.bb_mom_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.bb_mom_atr = std::sync::Arc::new(vec![5.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
         sensors.pdi = std::sync::Arc::new(vec![25.0; len]);

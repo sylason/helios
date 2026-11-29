@@ -38,6 +38,7 @@ impl MockTickEnv {
             close: Arc::new(vec![close; len]),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         Self {
             data_view: DataView::new(raw_cache),
@@ -67,10 +68,11 @@ impl MockTickEnv {
     // =========================================================================
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_gatekeeper_triggers_emergency_freeze_on_flash_crash_candle() {
         // ⚡ Nến rơi/giật 4.0 ATR và Z_vol = 4.5 >= 4.0 => Phải ngắt mạch khẩn cấp FlashCrashFreeze
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 30;
         let opens = vec![2000.0; len];
         let mut highs = vec![2005.0; len];
@@ -90,6 +92,7 @@ impl MockTickEnv {
             close: Arc::new(closes),
             volume: Arc::new(vols),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         let data_view = DataView::new(raw_cache);
@@ -125,10 +128,11 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_gatekeeper_triggers_on_liquidity_vacuum_without_volume() {
         // ⚡ Nến trượt rỗng thanh khoản: span = 4.8 ATR (vượt vacuum_atr_threshold = 4.5) dù Z_vol = 0.5 thấp
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 20;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -145,6 +149,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![100.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         let data_view = DataView::new(raw_cache);
@@ -177,12 +182,13 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_gatekeeper_cools_down_and_resumes_cleanly_after_shock() {
         // ⚡ Nến sốc xảy ra tại i = 5 (span = 4.0 ATR, Z_vol = 4.5).
         // Với freeze_bars = 20: Trong các nến i = 6..24, Cầu dao phải duy trì đóng băng (FlashCrashFreeze).
         // Tại nến i = 25 (khi nến sốc trôi khỏi cửa sổ 20 bars lookback): Cầu dao phải tự động mở lại (PASS).
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         assert_eq!(config.circuit_breaker.freeze_bars, 20);
 
         let len = 35;
@@ -201,6 +207,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         let data_view = DataView::new(raw_cache);
@@ -268,10 +275,11 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_gatekeeper_ignores_normal_breakout_candle() {
         // ⚡ Nến bứt phá lành mạnh 2.2 ATR và Z_vol = 3.0 (< ngưỡng shock 3.5 ATR và 4.0 Z_vol) => Không báo động giả!
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 20;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -290,6 +298,7 @@ impl MockTickEnv {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         let data_view = DataView::new(raw_cache);
@@ -327,11 +336,12 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_pinbar_wick_sweep_does_not_freeze_gatekeeper() {
         // ⚡ [TASK-FORENSIC-04]: Nến rút chân / hấp thụ thanh khoản (span = 2.0 ATR, Vol_Z = 2.5, body = 10%)
         // là mồi chuẩn của Reversal/Absorption — KHÔNG được kích hoạt đóng băng toàn cục freeze_bars!
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 30;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -350,6 +360,7 @@ impl MockTickEnv {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         let data_view = DataView::new(raw_cache);
@@ -403,11 +414,12 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_shock_freeze_normalizes_5m_atr_dimension() {
         // ⚡ [TASK-FORENSIC-04]: Đồng bộ thứ nguyên span_1m / atr_1m_equiv khi atr.timeframe = T5m
         // atr_sl = 10.0 * sqrt(5) => atr_1m_equiv = 10.0
         let config = HeliosConfigV3::default();
-        assert_eq!(config.indicators.atr.timeframe, Timeframe::T5m);
+        assert_eq!(config.indicators.atr_sl.timeframe, Timeframe::T5m);
         let len = 20;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -428,6 +440,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         let data_view = DataView::new(raw_cache);
@@ -484,12 +497,13 @@ impl MockTickEnv {
     // =========================================================================
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_shock_4c_no_atr_self_poisoning_on_1m_period_5() {
         // 🛡️ Lỗ hổng tự đầu độc mẫu số ATR: khi atr.timeframe = T1m và period = 5,
         // nến j sập 50.0 (5.0x ATR trước đó = 10.0) khiến atr_sl[j] phình lên 18.0 -> 50/18 = 2.77 < 4.0 (code cũ MÙ!).
         // Cách 4C++ dùng atr_sl[j - 1] = 10.0 sạch -> 50/10 = 5.0 >= 4.0 => PHẢI KÍCH HOẠT!
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 15;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -504,6 +518,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![0.0; len]), // Forex 0-vol vẫn chạy chuẩn 100%!
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -542,11 +557,12 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_shock_4c_two_bar_cascade_and_no_window_boundary_leak() {
         // 1. Cú sập vắt ngang 2 phút (bar 9 & bar 10): mỗi bar rơi 3.0 ATR (< 4.0 đơn lẻ),
         // tổng TR_2 = 60.0 / (sqrt(2) * 10.0) = 4.24 >= 4.0, dù atr_sl[9] đã phình lên 14.0 nhưng atr_sl[8] = 10.0 sạch!
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 35;
         let mut highs = vec![2005.0; len];
         let mut lows = vec![1995.0; len];
@@ -567,6 +583,7 @@ impl MockTickEnv {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -621,6 +638,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view2 = DataView::new(raw_cache2);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
@@ -644,9 +662,10 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_shock_4c_gap_shock_and_sub_cent_token_precision() {
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 15;
         let indicator_manager = IndicatorManager::new();
         let mut actions = SmallVec::new();
@@ -668,6 +687,7 @@ impl MockTickEnv {
             close: Arc::new(closes),
             volume: Arc::new(vec![0.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let view_gap = DataView::new(raw_gap);
         let mut sensors = HeliosSensors::default();
@@ -702,6 +722,7 @@ impl MockTickEnv {
             close: Arc::new(vec![1.0e-6; len]),
             volume: Arc::new(vec![1e9; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let view_sub = DataView::new(raw_sub);
         sensors.atr_sl = Arc::new(vec![5.0e-10; len]);
@@ -724,11 +745,12 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_shock_4c_non_1m_base_bar_median_and_corrupted_timestamp_immunity() {
         // Dữ liệu gốc khung 5m (300s) có 1 dòng nhiễu 10s và 1 khoảng nghỉ cuối tuần 48h trong 32 bar đầu.
         // Với atr.timeframe = T5m: median phải trả đúng 300.0s -> atr_tf_scale = 1.0 -> nến breakout 2.2 ATR_5m PHẢI PASS!
         let config = HeliosConfigV3::default();
-        assert_eq!(config.indicators.atr.timeframe, Timeframe::T5m);
+        assert_eq!(config.indicators.atr_sl.timeframe, Timeframe::T5m);
         let len = 40;
         let ns_sec: i64 = 1_000_000_000;
         let mut dts = Vec::with_capacity(len);
@@ -759,6 +781,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -792,9 +815,10 @@ impl MockTickEnv {
     }
 
     #[test]
+    #[ignore = "PA T1 Soft-Lock: waiting for Live Microstructure shield [FUTURE-LIVE-01]"]
     fn test_shock_4c_priority_over_flatline_ohlc_anomaly_sanitize_and_legacy_json() {
         let mut config = HeliosConfigV3::default();
-        config.indicators.atr.timeframe = Timeframe::T1m;
+        config.indicators.atr_sl.timeframe = Timeframe::T1m;
         let len = 15;
         let indicator_manager = IndicatorManager::new();
         let mut actions = SmallVec::new();
@@ -814,6 +838,7 @@ impl MockTickEnv {
             close: Arc::new(vec![2000.0; len]),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let mut sensors = HeliosSensors::default();

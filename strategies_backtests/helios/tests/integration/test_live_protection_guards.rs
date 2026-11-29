@@ -39,6 +39,7 @@ fn test_mod_clean_exclusive_order_without_prev_open_trade() {
         close: std::sync::Arc::new(vec![100.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -103,6 +104,7 @@ fn test_veto_card_formatting_and_suppression_logic() {
         close: std::sync::Arc::new(vec![2005.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -160,53 +162,33 @@ fn test_veto_card_formatting_and_suppression_logic() {
 
 
 #[test]
-fn test_tsl_hierarchy_enforcement_prevents_inversion() {
-    use helios::config::RiskStopParams;
+fn test_pa_k3_open_position_chaos_tracker_and_defense_ledger_sync() {
+    use helios::gatekeeper::ChaosTracker;
+    use helios::telemetry::DefenseLedger;
 
-    // 1. Kiểm tra trực tiếp trên struct RiskStopParams khi có giá trị nghịch lý
-    let mut stop_params = RiskStopParams {
-        tsl_atr_tight: 4.8,
-        tsl_atr_normal: 2.5,
-        tsl_atr_loose: 0.8,
-        ..Default::default()
-    };
-    stop_params.enforce_tsl_hierarchy();
-    assert!((stop_params.tsl_atr_tight - 0.8).abs() < 1e-12, "tsl_atr_tight phải là giá trị nhỏ nhất (0.8)");
-    assert!((stop_params.tsl_atr_normal - 2.5).abs() < 1e-12, "tsl_atr_normal phải là giá trị trung gian (2.5)");
-    assert!((stop_params.tsl_atr_loose - 4.8).abs() < 1e-12, "tsl_atr_loose phải là giá trị lớn nhất (4.8)");
+    // 1. ChaosTracker O(1): giữ nguyên trạng thái khi gặp 1 nến NaN giữa bão và chỉ thoát khi < t_exit
+    let mut tracker = ChaosTracker::new();
+    assert!(!tracker.is_in_chaos());
+    let (v1, _) = tracker.update(0.70, 0.65, 0.10);
+    assert!(v1.is_some() && tracker.is_in_chaos());
+    let (v_nan, _) = tracker.update(f64::NAN, 0.65, 0.10);
+    assert!(v_nan.is_some() && tracker.is_in_chaos(), "Gặp 1 nến NaN giữa bão không được reset trạng thái bão!");
+    let (v_mid, _) = tracker.update(0.60, 0.65, 0.10);
+    assert!(v_mid.is_some() && tracker.is_in_chaos(), "Trong vùng trễ [0.55, 0.65) vẫn phải giữ bão!");
+    let (v_exit, _) = tracker.update(0.50, 0.65, 0.10);
+    assert!(v_exit.is_none() && !tracker.is_in_chaos(), "Dưới t_exit = 0.55 phải thoát bão!");
 
-    // 2. Kiểm tra trường hợp GA bốc 3 số bằng nhau (cho phép chấp nhận)
-    let mut equal_params = RiskStopParams {
-        tsl_atr_tight: 2.0,
-        tsl_atr_normal: 2.0,
-        tsl_atr_loose: 2.0,
-        ..Default::default()
-    };
-    equal_params.enforce_tsl_hierarchy();
-    assert!((equal_params.tsl_atr_tight - 2.0).abs() < 1e-12);
-    assert!((equal_params.tsl_atr_normal - 2.0).abs() < 1e-12);
-    assert!((equal_params.tsl_atr_loose - 2.0).abs() < 1e-12);
+    // 2. DefenseLedger::on_open_position_tick ghi nhận vùng bão & Heartbeat khi đang giữ vị thế (không cần chạy Gatekeeper)
+    let mut ledger = DefenseLedger::new();
+    let t0: i64 = 1_700_000_000_000;
+    let m_enter = ledger.on_open_position_tick(10, t0, 100.0, 0.72, 0.65, true, 0.1, 0.2);
+    assert!(m_enter.as_deref().map(|s| s.contains("ChaosWhipsaw")).unwrap_or(false));
+    assert_eq!(ledger.chaos_whipsaw_bars, 1);
 
-    // 3. Kiểm tra thông qua HeliosStrategyV3::update_from_dna
-    let mut strategy = HeliosStrategyV3::default();
-    let mut dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
-    
-    let defs = HeliosConfigV3::parameter_defs();
-    let tight_idx = defs.iter().position(|(name, _)| name.contains("tsl_atr_tight")).unwrap();
-    let normal_idx = defs.iter().position(|(name, _)| name.contains("tsl_atr_normal")).unwrap();
-    let loose_idx = defs.iter().position(|(name, _)| name.contains("tsl_atr_loose")).unwrap();
-
-    // Nạp giá trị nghịch lý thô nằm gọn trong dải mới [0.50..4.00/5.00/6.00]: tight=3.5, normal=2.5, loose=1.0
-    dna[tight_idx] = 3.5;
-    dna[normal_idx] = 2.5;
-    dna[loose_idx] = 1.0;
-
-    strategy.update_from_dna(&dna);
-    let stop_cfg = &strategy.config.risk_management.stop_management;
-    assert!(stop_cfg.tsl_atr_tight <= stop_cfg.tsl_atr_normal, "Tight ({}) phải <= Normal ({})", stop_cfg.tsl_atr_tight, stop_cfg.tsl_atr_normal);
-    assert!(stop_cfg.tsl_atr_normal <= stop_cfg.tsl_atr_loose, "Normal ({}) phải <= Loose ({})", stop_cfg.tsl_atr_normal, stop_cfg.tsl_atr_loose);
-    assert!((stop_cfg.tsl_atr_tight - 1.0).abs() < 0.25, "Tight phải là 1.0 sau khi sắp xếp, nhận {}", stop_cfg.tsl_atr_tight);
-    assert!((stop_cfg.tsl_atr_loose - 3.5).abs() < 0.25, "Loose phải là 3.5 sau khi sắp xếp, nhận {}", stop_cfg.tsl_atr_loose);
+    let m_exit = ledger.on_open_position_tick(15, t0 + 5 * 60_000, 101.0, 0.40, 0.65, false, 0.1, 0.2);
+    assert!(m_exit.as_deref().map(|s| s.contains("[GATEKEEPER DISENGAGED]")).unwrap_or(false));
+    assert_eq!(ledger.zones.len(), 1);
+    assert_eq!(ledger.zones[0].reason, "CHAOS_WHIPSAW");
 }
 
 
@@ -247,6 +229,7 @@ fn test_structural_sl_per_playbook_integrity() {
         close: std::sync::Arc::new(closes.clone()),
         volume: std::sync::Arc::new(volumes),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -291,22 +274,29 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.lows = std::sync::Arc::new(vec![1990.0; len]);
     sensors.volumes = std::sync::Arc::new(vec![1000.0; len]);
     sensors.natr = std::sync::Arc::new(vec![1.5; len]);
-    sensors.z_score = std::sync::Arc::new(vec![0.0; len]);
+    sensors.z_score_trend = std::sync::Arc::new(vec![0.0; len]);
+    sensors.z_score_reversal = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![1.0; len]);
-    sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_atr_short = std::sync::Arc::new(vec![1.5; len]);
+    sensors.micro_chaos_atr_long = std::sync::Arc::new(vec![3.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![30.0; len]);
     sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
     sensors.mdi = std::sync::Arc::new(vec![15.0; len]); // Force = +0.15 -> Long
-    sensors.kama_mid = std::sync::Arc::new(vec![1995.0; len]);
+    sensors.kama_trend = std::sync::Arc::new(vec![1995.0; len]);
+    sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
+    sensors.kama_reversal = std::sync::Arc::new(vec![1995.0; len]);
+    sensors.kama_reversal_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
     sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
+    sensors.bb_mom_atr = std::sync::Arc::new(vec![15.0; len]);
     sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
-    sensors.chaos_er = std::sync::Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
 
     let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
     let pb_prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
@@ -332,6 +322,7 @@ fn test_structural_sl_per_playbook_integrity() {
         close: std::sync::Arc::new(closes_mom),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view_mom = DataView::new(raw_cache_mom);
     let mut actions_mom = SmallVec::new();
@@ -354,6 +345,8 @@ fn test_structural_sl_per_playbook_integrity() {
     assert!(mom_sl < 2025.0, "Momentum Long SL {} phải < Close 2025.0", mom_sl);
 
     // 3. Kiểm tra RangeOscScanner
+    config.indicators.atr_signal.timeframe = ferro_trade::data::Timeframe::T1m;
+    config.tactical_sniper.range.box_shock_atr_threshold = 10.0;
     sensors.closes = std::sync::Arc::new(vec![1981.0; len]); // Gần BB Lower (1980)
     let mut matrix_range = MarketMatrixV3::from_sensors(&config, &sensors);
     matrix_range.directional_force = std::sync::Arc::new(vec![0.0; len]);
@@ -375,6 +368,7 @@ fn test_structural_sl_per_playbook_integrity() {
         close: std::sync::Arc::new(closes_range),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view_range = DataView::new(raw_cache_range);
     let mut actions_range = SmallVec::new();
@@ -411,6 +405,7 @@ fn test_structural_sl_per_playbook_integrity() {
         close: std::sync::Arc::new(vec![1991.0; len]), // close 1991: %B = (1991-1980)/40 = 0.275; CLV = (2*1991-1994-1982)/12 = 0.50
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view_abs = DataView::new(raw_cache_abs);
     let mut actions_abs = SmallVec::new();
@@ -465,6 +460,7 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
         close: std::sync::Arc::new(closes),
         volume: std::sync::Arc::new(volumes),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -484,31 +480,37 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.lows = std::sync::Arc::new(vec![1995.0; len]);
     sensors.volumes = std::sync::Arc::new(vec![1000.0; len]);
     sensors.natr = std::sync::Arc::new(vec![1.5; len]);
-    sensors.z_score = std::sync::Arc::new(vec![0.0; len]);
+    sensors.z_score_trend = std::sync::Arc::new(vec![0.0; len]);
+    sensors.z_score_reversal = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![25.0; len]);
     sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
     sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
-    sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.kama_trend = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
+    sensors.kama_reversal = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.kama_reversal_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
     sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
-    sensors.chaos_er = std::sync::Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
 
     // ==========================================
-    // NẾN 1: BÃO DỮ DỘI (chaos_ratio = 3.5, efficiency_ratio = 0.0 -> chaos_index = (tanh(2.5) * 1.0) ~ 0.98 > t_enter ~ 0.70)
+    // NẾN 1: BÃO DỮ DỘI (atr_short = 10.5, atr_long = 3.0 -> raw_chaos = 3.5, micro_chaos_er = 0.0 -> chaos_index ~ 0.98 > t_enter)
     // ==========================================
-    let mut chaos_vec_storm = vec![0.5; len];
-    chaos_vec_storm[len - 1] = 3.5;
-    sensors.chaos_ratio = std::sync::Arc::new(chaos_vec_storm);
+    let mut chaos_vec_storm = vec![1.5; len];
+    chaos_vec_storm[len - 1] = 10.5;
+    sensors.micro_chaos_atr_short = std::sync::Arc::new(chaos_vec_storm);
+    sensors.micro_chaos_atr_long = std::sync::Arc::new(vec![3.0; len]);
 
     let mut er_vec_storm = vec![0.5; len];
     er_vec_storm[len - 1] = 0.0; // Thị trường hoàn toàn nhiễu loạn giật cục
     sensors.efficiency_ratio = std::sync::Arc::new(er_vec_storm.clone());
-    sensors.chaos_er = std::sync::Arc::new(er_vec_storm);
+    sensors.micro_chaos_er = std::sync::Arc::new(er_vec_storm);
 
     strategy.sensors = sensors.clone();
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
@@ -538,11 +540,11 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     assert_eq!(ledger.chaos_whipsaw_bars, 1, "Ledger phải tăng đếm chaos_whipsaw_bars lên 1!");
 
     // ==========================================
-    // NẾN 2: TAN BÃO (chaos_ratio = 0.20 < ngưỡng 0.70)
+    // NẾN 2: TAN BÃO (atr_short = 0.6, atr_long = 3.0 -> raw_chaos = 0.20 -> chaos_index = 0.0 < t_exit)
     // ==========================================
-    let mut chaos_vec_calm = vec![0.5; len];
-    chaos_vec_calm[len - 1] = 0.20;
-    sensors.chaos_ratio = std::sync::Arc::new(chaos_vec_calm);
+    let mut chaos_vec_calm = vec![1.5; len];
+    chaos_vec_calm[len - 1] = 0.6;
+    sensors.micro_chaos_atr_short = std::sync::Arc::new(chaos_vec_calm);
     strategy.sensors = sensors;
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
 
@@ -604,25 +606,32 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
         close: Arc::new(vec![2000.0; len]),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
 
     let mut sensors = HeliosSensors::default();
     sensors.closes = Arc::new(vec![2000.0; len]);
     sensors.natr = Arc::new(vec![1.5; len]);
-    sensors.z_score = Arc::new(vec![0.0; len]);
+    sensors.z_score_trend = Arc::new(vec![0.0; len]);
+    sensors.z_score_reversal = Arc::new(vec![0.0; len]);
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
     sensors.adx = Arc::new(vec![32.0; len]);
     sensors.pdi = Arc::new(vec![28.0; len]);
     sensors.mdi = Arc::new(vec![18.0; len]);
-    sensors.kama_mid = Arc::new(vec![2000.0; len]);
+    sensors.kama_trend = Arc::new(vec![2000.0; len]);
+    sensors.kama_trend_atr = Arc::new(vec![10.0; len]);
+    sensors.kama_reversal = Arc::new(vec![2000.0; len]);
+    sensors.kama_reversal_atr = Arc::new(vec![10.0; len]);
     sensors.bb_upper = Arc::new(vec![2010.0; len]);
     sensors.bb_middle = Arc::new(vec![2000.0; len]);
     sensors.bb_lower = Arc::new(vec![1990.0; len]);
     sensors.bb_atr = Arc::new(vec![10.0; len]);
-    sensors.chaos_ratio = Arc::new(vec![0.4; len]);
-    sensors.chaos_er = Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![1.2; len]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![3.0; len]);
+    sensors.micro_chaos_er = Arc::new(vec![0.5; len]);
     sensors.atr_sl = Arc::new(vec![10.0; len]);
+    sensors.atr_signal = Arc::new(vec![10.0; len]);
     sensors.vol_sma = Arc::new(vec![1000.0; len]);
 
     let indicator_manager = IndicatorManager::new();
@@ -756,12 +765,13 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
     // 3. Gatekeeper DISENGAGED trùng nến với ConflictEliminated -> nối đủ cả 2 tin (không ghi đè)
     strategy.last_veto_signature = None;
     let mut storm_sensors = sensors.clone();
-    let mut storm_chaos = vec![0.4; len];
-    storm_chaos[i] = 3.5;
+    let mut storm_chaos = vec![1.2; len];
+    storm_chaos[i] = 10.5;
     let mut storm_er = vec![0.5; len];
     storm_er[i] = 0.0;
-    storm_sensors.chaos_ratio = Arc::new(storm_chaos);
-    storm_sensors.chaos_er = Arc::new(storm_er);
+    storm_sensors.micro_chaos_atr_short = Arc::new(storm_chaos);
+    storm_sensors.micro_chaos_atr_long = Arc::new(vec![3.0; len]);
+    storm_sensors.micro_chaos_er = Arc::new(storm_er);
     strategy.sensors = storm_sensors;
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
 
@@ -826,6 +836,7 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
         close: Arc::new(vec![2000.0; len]),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -840,18 +851,23 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
     let mut sensors = HeliosSensors::default();
     sensors.closes = Arc::new(vec![2000.0; len]);
     sensors.natr = Arc::new(vec![1.5; len]);
-    sensors.z_score = Arc::new(vec![2.20; len]); // Vượt xa max_boundary_z = 1.50
+    sensors.z_score_trend = Arc::new(vec![2.20; len]); // Vượt xa max_boundary_z = 1.50
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
     sensors.pdi = Arc::new(vec![35.0; len]);
     sensors.mdi = Arc::new(vec![15.0; len]); // dir_force = +0.20 > 0.05
-    sensors.kama_mid = Arc::new(vec![2000.0; len]);
+    sensors.kama_trend = Arc::new(vec![2000.0; len]);
+    sensors.kama_trend_atr = Arc::new(vec![10.0; len]);
+    sensors.kama_reversal = Arc::new(vec![2000.0; len]);
+    sensors.kama_reversal_atr = Arc::new(vec![10.0; len]);
     sensors.bb_upper = Arc::new(vec![2010.0; len]);
     sensors.bb_middle = Arc::new(vec![2000.0; len]);
     sensors.bb_lower = Arc::new(vec![1990.0; len]);
     sensors.bb_atr = Arc::new(vec![10.0; len]);
-    sensors.chaos_ratio = Arc::new(vec![0.4; len]);
-    sensors.chaos_er = Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![1.2; len]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![3.0; len]);
+    sensors.micro_chaos_er = Arc::new(vec![0.5; len]);
     sensors.atr_sl = Arc::new(vec![10.0; len]);
+    sensors.atr_signal = Arc::new(vec![10.0; len]);
     sensors.vol_sma = Arc::new(vec![1000.0; len]);
 
     // 2A. RangeBound (ADX = 12, ER = 0.10): KHÔNG được tăng trend_pb_boundary_long_vetos!
@@ -917,18 +933,18 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
 
     // 1. Chặn DNA chứa NaN/±Inf trong update_from_dna
     let mut strategy = HeliosStrategyV3::new(&HashMap::new());
-    let orig_chaos = strategy.config.arbiter.chaos_veto_threshold;
+    let orig_chaos = strategy.config.macro_regime.chaos_veto_threshold;
     let mut bad_dna = vec![0.5; HeliosConfigV3::DNA_WIDTH];
     bad_dna[0] = f64::NAN;
     strategy.update_from_dna(&bad_dna);
     assert!(
-        (strategy.config.arbiter.chaos_veto_threshold - orig_chaos).abs() < 1e-12,
+        (strategy.config.macro_regime.chaos_veto_threshold - orig_chaos).abs() < 1e-12,
         "DNA chứa NaN phải bị bỏ qua hoàn toàn!"
     );
     bad_dna[0] = f64::INFINITY;
     strategy.update_from_dna(&bad_dna);
     assert!(
-        (strategy.config.arbiter.chaos_veto_threshold - orig_chaos).abs() < 1e-12,
+        (strategy.config.macro_regime.chaos_veto_threshold - orig_chaos).abs() < 1e-12,
         "DNA chứa +Inf phải bị bỏ qua hoàn toàn!"
     );
 
@@ -964,6 +980,7 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
         close: Arc::new(vec![2000.0; len]),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -981,9 +998,11 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
     sensors.bb_middle = Arc::new(vec![2000.0; len]);
     sensors.bb_lower = Arc::new(vec![1990.0; len]);
     sensors.bb_atr = Arc::new(vec![10.0; len]);
-    sensors.chaos_ratio = Arc::new(vec![0.4; len]);
-    sensors.chaos_er = Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_atr_short = Arc::new(vec![1.2; len]);
+    sensors.micro_chaos_atr_long = Arc::new(vec![3.0; len]);
+    sensors.micro_chaos_er = Arc::new(vec![0.5; len]);
     sensors.atr_sl = Arc::new(vec![10.0; len]);
+    sensors.atr_signal = Arc::new(vec![10.0; len]);
     strategy.sensors = sensors;
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
 

@@ -68,9 +68,11 @@ impl TacticalScanner for TrendPBScanner {
         let prev_low = tick.lows().get(prev_i).copied().unwrap_or(f64::NAN);
         let tr_span = high - low;
 
-        let kama_mid = sensors.kama_mid.get(i).copied().unwrap_or(f64::NAN);
-        let z_score = sensors.z_score.get(i).copied().unwrap_or(f64::NAN);
-        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+        let kama_mid = sensors.kama_trend.get(i).copied().unwrap_or(f64::NAN);
+        let kama_atr = sensors.kama_trend_atr.get(i).copied().unwrap_or(f64::NAN);
+        let z_score = sensors.z_score_trend.get(i).copied().unwrap_or(f64::NAN);
+        let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
+        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         if !open.is_finite()
             || !high.is_finite()
@@ -87,26 +89,25 @@ impl TacticalScanner for TrendPBScanner {
             || tr_span <= 1e-12
             || !kama_mid.is_finite()
             || kama_mid <= 1e-12
+            || !kama_atr.is_finite()
+            || kama_atr <= 0.0
             || !z_score.is_finite()
-            || !current_atr.is_finite()
-            || current_atr <= 0.0
+            || !atr_signal.is_finite()
+            || atr_signal <= 0.0
+            || !atr_sl.is_finite()
+            || atr_sl <= 0.0
         {
             return None;
         }
 
-        // Quy đổi ATR vi mô đối xứng qua căn bậc hai thời gian (Scale-Invariant MTF ATR — DRY với ClimaxReversal 5C-1):
-        // - Lên khung KAMA (`kama_equiv_atr`): triệt tiêu lệch pha khi KAMA ở 15m/1h còn ATR ở 1m/3m/5m.
-        // - Xuống khung cơ sở (`base_equiv_atr`): chính quy hóa mẫu số CLV chống khuếch đại nhiễu 1-tick ($0.000010 vẫn bất biến).
-        let kama_tf_mins = config.indicators.kama.timeframe.to_minutes().max(1) as f64;
-        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
-        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
-        let kama_equiv_atr = current_atr * (kama_tf_mins / atr_tf_mins).max(1.0).sqrt();
-        let base_equiv_atr = current_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
-        if !kama_equiv_atr.is_finite()
-            || kama_equiv_atr <= 0.0
-            || !base_equiv_atr.is_finite()
-            || base_equiv_atr <= 0.0
-        {
+        // [H-V3-17, H-V3-25]:
+        // - Dùng trực tiếp `kama_trend_atr` đồng khung `macro_timeframe` (0 gen, không nội suy sai từ `atr_sl`).
+        // - Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` để chính quy hóa `RegCLV` (tách biệt hoàn toàn `atr_sl`).
+        let kama_equiv_atr = kama_atr;
+        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
+        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
+        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
+        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
             return None;
         }
 
@@ -206,11 +207,11 @@ impl TacticalScanner for TrendPBScanner {
             return None;
         }
 
-        // Neo SL cấu trúc dưới đáy / trên đỉnh cụm 2 nến (i-1, i) + đệm ATR
+        // Neo SL cấu trúc dưới đáy / trên đỉnh cụm 2 nến (i-1, i) + đệm ATR Risk (`atr_sl`)
         if !pb_cfg.struct_sl_buffer_atr.is_finite() {
             return None;
         }
-        let buffer = current_atr * pb_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
+        let buffer = atr_sl * pb_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
         let (signal_type, raw_sl) = if is_long {
             (SignalType::Long, low.min(prev_low) - buffer)
         } else {

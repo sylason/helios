@@ -35,6 +35,7 @@ impl MockContext {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
 
         Self {
@@ -89,6 +90,7 @@ pub fn setup_mock_tick(
         close: Arc::new(closes),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     (DataView::new(cache), IndicatorManager::new(), SmallVec::new(), Vec::new())
 }

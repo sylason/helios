@@ -78,7 +78,8 @@ impl TacticalScanner for AbsorptionScanner {
         let close = tick.closes().get(i).copied().unwrap_or(f64::NAN);
         let candle_range = high - low;
 
-        let raw_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+        let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
+        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
         let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(f64::NAN);
         let bb_middle = sensors.bb_middle.get(i).copied().unwrap_or(f64::NAN);
         let bb_lower = sensors.bb_lower.get(i).copied().unwrap_or(f64::NAN);
@@ -93,8 +94,10 @@ impl TacticalScanner for AbsorptionScanner {
             || close <= 1e-12
             || !candle_range.is_finite()
             || candle_range <= 1e-12
-            || !raw_atr.is_finite()
-            || raw_atr <= 0.0
+            || !atr_signal.is_finite()
+            || atr_signal <= 0.0
+            || !atr_sl.is_finite()
+            || atr_sl <= 0.0
             || !squeeze.is_finite()
             || !bb_middle.is_finite()
             || !bb_lower.is_finite()
@@ -109,19 +112,19 @@ impl TacticalScanner for AbsorptionScanner {
             return None;
         }
 
-        // Quy đổi ATR xuống khung cơ sở theo căn bậc hai thời gian (DRY 100% với 5C-1/5C-2/5C-3)
-        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
-        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
-        let base_equiv_atr = raw_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        // Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` (tách biệt hoàn toàn `atr_sl` Tầng Risk)
+        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
+        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
+        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
         if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
             return None;
         }
 
-        // Chốt sàn kinh tế (DRY Tiểu chặng 4B-3): Biên độ dải BB tối thiểu phải trang trải nổi 1 ATR + ma sát hiệu dụng (gồm live_spread_pct)
+        // Chốt sàn kinh tế: Biên độ dải BB tối thiểu phải trang trải nổi 1 `atr_signal` + ma sát hiệu dụng (gồm live_spread_pct)
         let bb_width = bb_upper - bb_lower;
         let risk_base = &config.risk_management.risk_base;
         let roundtrip_friction = RiskManager::effective_friction(risk_base);
-        let min_required_width = raw_atr + 2.0 * roundtrip_friction * close;
+        let min_required_width = atr_signal + 2.0 * roundtrip_friction * close;
         if !bb_width.is_finite() || bb_width <= 0.0 || bb_width < min_required_width {
             return None;
         }
@@ -254,8 +257,8 @@ impl TacticalScanner for AbsorptionScanner {
             return None;
         }
 
-        // Neo Stop Loss cấu trúc ngay dưới đáy râu quét (Long) hoặc trên đỉnh râu quét (Short)
-        let buffer = raw_atr * abs_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
+        // Neo Stop Loss cấu trúc ngay dưới đáy râu quét (Long) hoặc trên đỉnh râu quét (Short) bằng `atr_sl` Tầng Risk
+        let buffer = atr_sl * abs_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
         let raw_sl = match signal_type {
             SignalType::Long => low - buffer,
             SignalType::Short => high + buffer,

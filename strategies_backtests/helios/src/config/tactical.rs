@@ -3,25 +3,28 @@ use serde::Deserialize;
 use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 
 /// ============================================================================
-/// PHẦN 4: BỘ 6 CHIẾN ĐỘI TÁC CHIẾN BẮN TỈA (TACTICAL SNIPER CONFIG)
+/// PHẦN 4: BỘ 5 CHIẾN ĐỘI TÁC CHIẾN BẮN TỈA (TACTICAL SNIPER CONFIG)
 /// ============================================================================
 /// Cấu hình các cảm biến kích hoạt mềm và ngưỡng kích hoạt (min_activation_score)
-/// cho đúng 6 Tactical Scanners độc lập theo chuẩn Phổ Quát (Universal 1% -> 99%, Step 3%).
+/// cho đúng 5 Tactical Scanners chủ lực độc lập.
+/// [H-V3-28]: Đã dọn dead config `TacticalAnomalyParams` (không gắn `deny_unknown_fields` để JSON cũ deserialize sạch).
 #[derive(Debug, Clone, Deserialize, Default, DnaMappableMacro)]
 pub struct TacticalSniperConfig {
     #[dna(nest)]
+    #[serde(default)]
     pub pullback: TacticalPullbackParams,
     #[dna(nest)]
+    #[serde(default)]
     pub momentum: TacticalMomentumParams,
-    // [TODO-AUDIT-NEW-198] Bật lại 8 gen trực giao của Range Oscillator (Hộp cấu trúc VAH/VAL/POC)
+    // [TODO-AUDIT-NEW-198 & H-V3-19] 9 gen trực giao của Range Oscillator (Hộp cấu trúc VAH/VAL/POC + box_shock_atr_threshold)
     #[dna(nest)]
+    #[serde(default)]
     pub range: TacticalRangeParams,
     #[dna(nest)]
+    #[serde(default)]
     pub reversal: TacticalReversalParams,
-    // [V3.3 TINH GIẢN DNA] Tắt gen của Anomaly Fade (giảm 5 gen)
-    // #[dna(nest)]
-    pub anomaly: TacticalAnomalyParams,
     #[dna(nest)]
+    #[serde(default)]
     pub absorption: TacticalAbsorptionParams,
 }
 
@@ -101,8 +104,8 @@ impl TacticalPullbackParams {
     }
 }
 
-/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (Tiểu chặng 5C-3: 5C3-Coherent+ & Chặng 5D-3 — 7 gen DNA trực giao)
-/// Xóa `w_breakout` & `min_ignition_range_atr` (thay bằng Residual Boost công bằng Crypto = Forex & RegCLV);
+/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (Tiểu chặng 5C-3: 5C3-Coherent+ & Chặng 5 Vòng 3 Cách Z1 — 6 gen DNA trực giao)
+/// Xóa `w_breakout`, `min_ignition_range_atr`, `stagnation_exit_bars`, `stagnation_min_r` (gộp về Zombie phút thực của Risk);
 /// không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalMomentumParams {
@@ -129,15 +132,6 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_max_adverse_force", alias = "max_adverse_slope")]
     pub max_adverse_force: f64,
 
-    /// ⏳ [TODO-AUDIT-NEW-47 & Chặng 5D-3] Thời gian sống tối đa của xung lực Momentum Ignition trước khi kích hoạt Stagnation Exit (4 -> 20 nến, Step 2 -> 8 bước, Mặc định: 6 nến)
-    #[dna(min = 4.0, max = 20.0, step = 2.0)]
-    #[serde(default = "default_momentum_stagnation_bars", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub stagnation_exit_bars: usize,
-
-    /// 🎯 Ngưỡng lãi R tối thiểu để giữ lệnh Momentum sau `stagnation_exit_bars` nến đứng im (Mặc định: 0.25R, phi thứ nguyên)
-    #[serde(default = "default_momentum_stagnation_min_r")]
-    pub stagnation_min_r: f64,
-
     /// 🌪️ [TODO-AUDIT-NEW-43] Ngưỡng nén biến động vi mô đồng trục `bb_mom` trước đó tối thiểu để cho phép bứt phá (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_momentum_squeeze_threshold")]
@@ -157,8 +151,6 @@ impl Default for TacticalMomentumParams {
             struct_sl_buffer_atr: default_momentum_sl_buffer_atr(),
             min_clv: default_momentum_min_clv(),
             max_adverse_force: default_momentum_max_adverse_force(),
-            stagnation_exit_bars: default_momentum_stagnation_bars(),
-            stagnation_min_r: default_momentum_stagnation_min_r(),
             squeeze_threshold: default_momentum_squeeze_threshold(),
             max_breakout_extension_atr: default_momentum_max_breakout_extension_atr(),
         }
@@ -211,6 +203,12 @@ pub struct TacticalRangeParams {
     #[serde(default = "default_range_breakout_vol_z")]
     pub breakout_vol_z: f64,
 
+    /// 10. [H-V3-19] Ngưỡng cắt hộp sạch sau cú sốc True Range / atr_signal[idx - 1] (3.50 -> 10.00 ATR, Step 0.25 -> 26 bước)
+    /// Tách sạch khỏi `FlashCrashBreaker` để `RangeOscillator` trực giao 100%.
+    #[dna(min = 3.50, max = 10.00, step = 0.25)]
+    #[serde(default = "default_range_box_shock_atr_threshold")]
+    pub box_shock_atr_threshold: f64,
+
     /// 🛡️ Chốt chặn bất biến 1: Ngưỡng kích hoạt mềm kỹ thuật (Mặc định: 0.05)
     #[serde(default = "default_min_activation_score")]
     pub min_activation_score: f64,
@@ -231,40 +229,44 @@ impl Default for TacticalRangeParams {
             dead_zone_ratio: default_range_dead_zone_ratio(),
             min_clv: default_range_min_clv(),
             breakout_vol_z: default_range_breakout_vol_z(),
+            box_shock_atr_threshold: default_range_box_shock_atr_threshold(),
             min_activation_score: default_min_activation_score(),
             min_rr_ratio: default_range_min_rr_ratio(),
         }
     }
 }
 
-/// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt Đỉnh/Đáy Kiệt Sức Cực Hạn — Tiểu chặng 5C-1: 5C1-Clean • 8 DNA trực giao)
+/// 🔄 4. CHIẾN ĐỘI CLIMAX REVERSAL (Bắt Đỉnh/Đáy Kiệt Sức Cực Hạn — 8 DNA trực giao)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalReversalParams {
     /// 1. Độ lệch chuẩn giá cực hạn Z-Score tách hẳn vùng thường RangeOscillator (1.80 -> 4.50 sigma, Step 0.15 -> 18 bước)
     #[dna(min = 1.80, max = 4.50, step = 0.15)]
+    #[serde(default = "default_reversal_z_score_threshold")]
     pub z_score_threshold: f64,
 
-    /// 2. Khoảng cách tối thiểu về trục KAMA theo bội số `kama_equiv_atr` (0.50 -> 5.00 ATR, Step 0.25 -> 18 bước)
+    /// 2. Khoảng cách tối thiểu về trục KAMA theo bội số `kama_reversal_atr` (0.50 -> 5.00 ATR, Step 0.25 -> 18 bước)
     #[dna(min = 0.50, max = 5.00, step = 0.25)]
+    #[serde(default = "default_reversal_min_displacement")]
     pub min_reversal_displacement: f64,
 
-    /// 3. Biên độ cao trào tối thiểu cụm 2 nến `(i-1, i)` theo `base_equiv_atr` (1.00 -> 3.40 ATR, Step 0.15 -> 16 bước)
-    /// Universal 100% cho cả Crypto/Stocks lẫn Forex (0-vol), bất biến `atr.timeframe` & `base_tf`, chặn `Slow Bleed`.
+    /// 3. Biên độ cao trào tối thiểu cụm 2 nến `(i-1, i)` theo `base_equiv_atr_signal` (1.00 -> 3.40 ATR, Step 0.15 -> 16 bước)
+    /// Universal 100% cho cả Crypto/Stocks lẫn Forex (0-vol), bất biến `atr_signal.timeframe` & `base_tf`, chặn `Slow Bleed`.
     #[dna(min = 1.00, max = 3.40, step = 0.15)]
     #[serde(default = "default_reversal_min_climax_range_atr")]
     pub min_climax_range_atr: f64,
 
-    /// 4. Ngưỡng tỷ số khối lượng bùng nổ cao trào cụm 2 nến khung cơ sở (1.25 -> 4.25 x SMA, Step 0.25 -> 12 bước)
-    /// 100% thuần Volume: bắt buộc khi sàn có thanh khoản (`vol_sma > 0`), miễn trừ sạch trên Forex (`vol_sma <= 0/NaN`).
-    #[dna(min = 1.25, max = 4.25, step = 0.25)]
-    #[serde(default = "default_reversal_climax_vol_threshold")]
-    pub climax_vol_threshold: f64,
+    /// 4. [H-V3-24] Ngưỡng đột biến khối lượng cao trào cụm 2 nến theo `vol_z_score` (0.50 -> 4.50 sigma, Step 0.25 -> 16 bước)
+    /// Thay thế tỷ số `V / vol_sma(20)` cứng; miễn trừ sạch sẽ trên Forex (`0-vol`) & broker dummy const-vol.
+    #[dna(min = 0.50, max = 4.50, step = 0.25)]
+    #[serde(default = "default_reversal_climax_vol_z_threshold", alias = "climax_vol_threshold")]
+    pub climax_vol_z_threshold: f64,
 
     /// 5. Đệm ATR bảo vệ ngoài cực trị cụm 2 nến (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
     #[dna(min = 0.10, max = 2.50, step = 0.20)]
+    #[serde(default = "default_reversal_wick_sl_buffer_atr")]
     pub wick_sl_buffer_atr: f64,
 
-    /// 6. Ngưỡng lực nến rút chân/đè đầu CLV tối thiểu (0.10 -> 0.90, Step 0.05 -> 16 bước)
+    /// 6. Ngưỡng lực nến rút chân/đè đầu RegCLV tối thiểu (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_reversal_min_clv")]
     pub min_reversal_clv: f64,
@@ -287,11 +289,11 @@ pub struct TacticalReversalParams {
 impl Default for TacticalReversalParams {
     fn default() -> Self {
         Self {
-            z_score_threshold: 2.00,
-            min_reversal_displacement: 1.50,
+            z_score_threshold: default_reversal_z_score_threshold(),
+            min_reversal_displacement: default_reversal_min_displacement(),
             min_climax_range_atr: default_reversal_min_climax_range_atr(),
-            climax_vol_threshold: default_reversal_climax_vol_threshold(),
-            wick_sl_buffer_atr: 0.50,
+            climax_vol_z_threshold: default_reversal_climax_vol_z_threshold(),
+            wick_sl_buffer_atr: default_reversal_wick_sl_buffer_atr(),
             min_reversal_clv: default_reversal_min_clv(),
             max_adverse_force: default_reversal_max_adverse_force(),
             min_rr_ratio: default_reversal_min_rr_ratio(),
@@ -300,38 +302,7 @@ impl Default for TacticalReversalParams {
     }
 }
 
-/// 💥 5. CHIẾN ĐỘI ANOMALY FADE (Săn các râu nến quét thanh khoản dị thường)
-#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct TacticalAnomalyParams {
-    /// Độ dài râu nến quét thanh khoản (0.5 -> 6.0 ATR, Step 0.2 -> 28 nấc)
-    #[dna(min = 0.5, max = 6.0, step = 0.2)]
-    pub wick_atr_threshold: f64,
-
-    /// Z-Score độ lệch giá dị thường (0.5 -> 5.0 sigma, Step 0.2 -> 23 nấc)
-    #[dna(min = 0.5, max = 5.0, step = 0.2)]
-    pub z_score_threshold: f64,
-
-    /// Đệm ATR qua râu nến (0.2 -> 6.0 ATR, Step 0.2 -> 30 nấc)
-    #[dna(min = 0.20, max = 6.00, step = 0.20)]
-    pub wick_sl_buffer_atr: f64,
-
-    /// Ngưỡng kích hoạt mềm Anomaly Fade (Universal 1% -> 99%, Step 3% -> 33 nấc)
-    #[dna(min = 0.01, max = 0.99, step = 0.03)]
-    pub min_activation_score: f64,
-}
-
-impl Default for TacticalAnomalyParams {
-    fn default() -> Self {
-        Self {
-            wick_atr_threshold: 2.0,
-            z_score_threshold: 2.5,
-            wick_sl_buffer_atr: 1.0,
-            min_activation_score: 0.05,
-        }
-    }
-}
-
-/// 🧲 6. CHIẾN ĐỘI ABSORPTION SCOUT (Quét hấp thụ thanh khoản & rút râu trong vùng nén Squeeze)
+/// 🧲 5. CHIẾN ĐỘI ABSORPTION SCOUT (Quét hấp thụ thanh khoản & rút râu trong vùng nén Squeeze)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalAbsorptionParams {
     /// Độ nén tối thiểu dải Bollinger/Keltner bắt buộc để kích hoạt (10% -> 90%, Step 5% -> 16 nấc)
@@ -409,14 +380,6 @@ fn default_momentum_max_adverse_force() -> f64 {
     0.15
 }
 
-fn default_momentum_stagnation_bars() -> usize {
-    6
-}
-
-fn default_momentum_stagnation_min_r() -> f64 {
-    0.25
-}
-
 fn default_momentum_squeeze_threshold() -> f64 {
     0.40
 }
@@ -477,6 +440,10 @@ fn default_range_breakout_vol_z() -> f64 {
     2.0
 }
 
+fn default_range_box_shock_atr_threshold() -> f64 {
+    4.0
+}
+
 fn default_range_min_rr_ratio() -> f64 {
     1.50
 }
@@ -501,12 +468,24 @@ fn default_pullback_min_clv() -> f64 {
     0.20
 }
 
+fn default_reversal_z_score_threshold() -> f64 {
+    2.00
+}
+
+fn default_reversal_min_displacement() -> f64 {
+    1.50
+}
+
 fn default_reversal_min_climax_range_atr() -> f64 {
     1.60
 }
 
-fn default_reversal_climax_vol_threshold() -> f64 {
+fn default_reversal_climax_vol_z_threshold() -> f64 {
     1.50
+}
+
+fn default_reversal_wick_sl_buffer_atr() -> f64 {
+    0.50
 }
 
 fn default_reversal_min_clv() -> f64 {

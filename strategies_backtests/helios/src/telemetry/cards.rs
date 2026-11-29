@@ -75,7 +75,7 @@ impl DecisionCardFormatter {
         trailing_metric: &str,
     ) {
         let i = tick.i;
-        let price_z = sensors.z_score.get(i).copied().unwrap_or(0.0);
+        let price_z = sensors.z_score_trend.get(i).copied().unwrap_or(0.0);
         let vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(0.0);
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
         let flow_str = if flow_imb.is_finite() {

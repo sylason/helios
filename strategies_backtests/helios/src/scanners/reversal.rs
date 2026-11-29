@@ -71,9 +71,11 @@ impl TacticalScanner for ReversalScanner {
         let prev_high = highs[prev_idx];
         let candle_range = high - low;
 
-        let z_score = sensors.z_score.get(i).copied().unwrap_or(f64::NAN);
-        let kama_mid = sensors.kama_mid.get(i).copied().unwrap_or(f64::NAN);
-        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+        let z_score = sensors.z_score_reversal.get(i).copied().unwrap_or(f64::NAN);
+        let kama_mid = sensors.kama_reversal.get(i).copied().unwrap_or(f64::NAN);
+        let kama_atr = sensors.kama_reversal_atr.get(i).copied().unwrap_or(f64::NAN);
+        let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
+        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         // Chốt <= 1e-12 thay cho .max(1e-5) / 1e-6 để bảo toàn độ chính xác cho token giá siêu nhỏ ($0.000010)
         if !open.is_finite()
@@ -90,35 +92,36 @@ impl TacticalScanner for ReversalScanner {
             || candle_range <= 1e-12
             || !z_score.is_finite()
             || !kama_mid.is_finite()
-            || !current_atr.is_finite()
-            || current_atr <= 0.0
+            || !kama_atr.is_finite()
+            || kama_atr <= 0.0
+            || !atr_signal.is_finite()
+            || atr_signal <= 0.0
+            || !atr_sl.is_finite()
+            || atr_sl <= 0.0
         {
             return None;
         }
 
-        // Quy đổi ATR vi mô đối xứng qua căn bậc hai thời gian (Scale-Invariant MTF ATR — DRY với TrendPB):
-        // - Lên khung KAMA (`kama_equiv_atr`): triệt tiêu độ phóng đại 15.5x khi KAMA(4h) ghép với ATR(1m).
-        // - Xuống khung cơ sở (`base_equiv_atr`): đo biên độ cao trào cụm 2 nến bất biến atr.timeframe & base_tf.
-        let kama_tf_mins = config.indicators.kama.timeframe.to_minutes().max(1) as f64;
-        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
-        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
-        let kama_equiv_atr = current_atr * (kama_tf_mins / atr_tf_mins).max(1.0).sqrt();
-        let base_equiv_atr = current_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
-        if !kama_equiv_atr.is_finite()
-            || kama_equiv_atr <= 0.0
-            || !base_equiv_atr.is_finite()
-            || base_equiv_atr <= 0.0
-        {
+        // [H-V3-20, H-V3-25]:
+        // - Dùng trực tiếp `kama_reversal_atr` đồng khung `macro_timeframe` (0 gen, không nội suy sai từ `atr_sl`).
+        // - Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` cho `peak_range_atr` & `RegCLV`.
+        let kama_equiv_atr = kama_atr;
+        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
+        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
+        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
+        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
             return None;
         }
 
-        // Thanh khoản đa thị trường: chạy mượt trên Forex (volume = 0, vol_sma = 0), chỉ chặn nến chết 0-vol trên sàn hoạt động
+        // Thanh khoản đa thị trường đồng bộ 5/5 scanner: chạy mượt trên Forex (0-vol) & broker dummy const-vol;
+        // chỉ chặn nến chết 0-vol trên sàn đang có thanh khoản hoạt động.
         let current_vol = vols[i];
-        let prev_vol = vols[prev_idx];
         let vol_sma = sensors.vol_sma.get(i).copied().unwrap_or(f64::NAN);
-        if !current_vol.is_finite()
-            || (current_vol <= 0.0 && vol_sma.is_finite() && vol_sma > 0.0)
-        {
+        let cur_vz = sensors.vol_z_score.get(i).copied().unwrap_or(f64::NAN);
+        let prev_vz = sensors.vol_z_score.get(prev_idx).copied().unwrap_or(f64::NAN);
+        let has_volume =
+            (vol_sma.is_finite() && vol_sma > 0.0) || cur_vz.is_finite() || prev_vz.is_finite();
+        if has_volume && (!current_vol.is_finite() || current_vol <= 0.0) {
             return None;
         }
 
@@ -152,28 +155,34 @@ impl TacticalScanner for ReversalScanner {
             return None;
         }
 
-        // Trục Cao trào 2 — Khối lượng cụm 2 nến (i-1, i) 100% thuần Volume:
-        // Hồi sinh gen climax_vol_threshold trên sàn có thanh khoản (vol_sma > 0); miễn trừ sạch sẽ trên Forex (vol_sma <= 0/NaN).
-        let vol_thresh = rev_cfg.climax_vol_threshold.clamp(1.25, 4.25);
-        let safe_prev_vol = if prev_vol.is_finite() && prev_vol >= 0.0 {
-            prev_vol
-        } else {
-            0.0
+        // Trục Cao trào 2 — Khối lượng cụm 2 nến (i-1, i) theo `vol_z_score` ([H-V3-24]):
+        // Chuyển từ tỷ số `V / vol_sma(20)` cứng sang `vol_z_score` (`cur_vz.max(prev_vz) >= climax_vol_z_threshold`,
+        // dải 0.50..4.50, step 0.25); miễn trừ sạch sẽ trên Forex (0-vol) & broker dummy const-vol.
+        let vol_z_thresh = rev_cfg.climax_vol_z_threshold.clamp(0.50, 4.50);
+        let peak_vol_z = match (cur_vz.is_finite(), prev_vz.is_finite()) {
+            (true, true) => Some(cur_vz.max(prev_vz)),
+            (true, false) => Some(cur_vz),
+            (false, true) => Some(prev_vz),
+            (false, false) => None,
         };
-        let climax_vol_ratio = if vol_sma.is_finite() && vol_sma > 0.0 {
-            let ratio = current_vol.max(safe_prev_vol) / vol_sma;
-            if !ratio.is_finite() || ratio < vol_thresh {
-                return None;
+        let climax_vol_z = if has_volume {
+            if let Some(pvz) = peak_vol_z {
+                if pvz < vol_z_thresh {
+                    return None;
+                }
+                Some(pvz)
+            } else {
+                None
             }
-            Some(ratio)
         } else {
             None
         };
 
         // =========================================================================
-        // BƯỚC 3: HÃM PHANH SẮC NÉT (CLV) & CHỐNG CẢN TÀU (DIRECTIONAL FORCE)
+        // BƯỚC 3: HÃM PHANH SẮC NÉT (`RegCLV` — [H-V3-21]) & CHỐNG CẢN TÀU (DIRECTIONAL FORCE)
         // =========================================================================
-        let clv = ((2.0 * close - high - low) / candle_range).clamp(-1.0, 1.0);
+        // [H-V3-21]: Nâng từ raw CLV lên `RegCLV` có sàn `base_equiv_atr` (từ `atr_signal`, đồng bộ 5/5 scanners, diệt nhiễu 1-tick)
+        let clv = ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
         let clv_dir = if is_long { clv } else { -clv };
         let min_clv = rev_cfg.min_reversal_clv.clamp(0.10, 0.90);
         if clv_dir < min_clv {
@@ -196,17 +205,17 @@ impl TacticalScanner for ReversalScanner {
         // =========================================================================
         // BƯỚC 4: CHẤM ĐIỂM 2 TRỤ TRỰC GIAO (0 TRIỆT TIÊU VOLUME) + ORDERFLOW + SL 2 NẾN & R:R DNA
         // =========================================================================
-        // Trụ 1 (50%): Cường độ Kéo căng & Cao trào đồng đều (xóa hoàn toàn bug `(1 - f_conv) = 0` nuốt Volume khi CLV = 1.0)
+        // Trụ 1 (50%): Cường độ Kéo căng & Cao trào đồng đều
         let f_z = sat_unbounded(z_score.abs(), z_thresh);
         let f_disp = sat_unbounded(disp_atr, min_disp);
         let f_rng = sat_unbounded(peak_range_atr, min_climax_range);
-        let f_climax = if let Some(v_ratio) = climax_vol_ratio {
-            (f_z + f_disp + f_rng + sat_unbounded(v_ratio, vol_thresh)) * 0.25
+        let f_climax = if let Some(pvz) = climax_vol_z {
+            (f_z + f_disp + f_rng + sat_unbounded(pvz, vol_z_thresh)) * 0.25
         } else {
             (f_z + f_disp + f_rng) / 3.0
         };
 
-        // Trụ 2 (50%): Lực quay đầu CLV + Orderflow O(1) từ init() (thuần mềm, không chặn oan Limit Absorption)
+        // Trụ 2 (50%): Lực quay đầu RegCLV + Orderflow O(1) từ init() (thuần mềm, không chặn oan Limit Absorption)
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
         let (f_conv, flow_penalty) = if flow_imb.is_finite() {
             let flow_dir = if is_long { flow_imb } else { -flow_imb };
@@ -221,13 +230,20 @@ impl TacticalScanner for ReversalScanner {
             (clv_dir, 1.0)
         };
 
-        let raw_score = ((0.5 * f_climax + 0.5 * f_conv) * flow_penalty).clamp(0.0, 1.0);
+        // Phạt mềm `vol_pen` khi có `vol_sma > 0` (chỉ giữ `vol_sma` thuần cho nhận diện 0-vol & phạt mềm)
+        let vol_pen = if has_volume && vol_sma.is_finite() && vol_sma > 0.0 {
+            (current_vol / vol_sma).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+
+        let raw_score = ((0.5 * f_climax + 0.5 * f_conv) * flow_penalty * vol_pen).clamp(0.0, 1.0);
         if raw_score < rev_cfg.min_activation_score {
             return None;
         }
 
-        // Neo SL ngoài cực trị của cả cụm 2 nến (i và i - 1) để không bị quét khi đảo chiều 2 nến
-        let wick_buffer = current_atr * rev_cfg.wick_sl_buffer_atr.clamp(0.10, 2.50);
+        // Neo SL ngoài cực trị của cả cụm 2 nến (i và i - 1) bằng `atr_sl` độc quyền Tầng Risk
+        let wick_buffer = atr_sl * rev_cfg.wick_sl_buffer_atr.clamp(0.10, 2.50);
         let (signal_type, raw_sl) = if is_long {
             (SignalType::Long, low.min(prev_low) - wick_buffer)
         } else {

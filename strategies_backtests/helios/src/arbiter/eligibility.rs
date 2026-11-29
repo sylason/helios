@@ -1,20 +1,19 @@
 use crate::types::{ScannerId, MarketRegime};
 
-/// 🧭 [PHÂN LUỒNG THẨM QUYỀN CHỌN LỌC PLAYBOOK THEO 2 PHA NỀN THỊ TRƯỜNG - CHẶNG 1]
-/// (TODO-AUDIT-NEW-115 / TASK-FORENSIC-06 / TASK-FORENSIC-12)
+/// 🧭 [PHÂN LUỒNG THẨM QUYỀN CHỌN LỌC PLAYBOOK THEO 2 PHA NỀN THỊ TRƯỜNG — H-V3-09]
 /// Trả về `(is_eligible, ineligibility_reason)`.
 #[inline]
 pub fn is_scanner_eligible_for_regime(id: ScannerId, regime: MarketRegime) -> (bool, &'static str) {
     match regime {
         MarketRegime::Trending => match id {
-            ScannerId::TrendPullback | ScannerId::MomentumIgnition => (true, ""),
+            // [H-V3-09]: Mở khóa `ClimaxReversal` trong `Trending` (cao trào đảo chiều thực tế xảy ra ở cuối sóng xu hướng,
+            // vùng giá phóng cực xa KAMA — đối lập hoàn toàn với `TrendPullback` đánh hồi gần KAMA, 0 chồng chéo).
+            ScannerId::TrendPullback
+            | ScannerId::MomentumIgnition
+            | ScannerId::ClimaxReversal => (true, ""),
             ScannerId::RangeOscillator => (
                 false,
                 "Ineligible in Trending regime: RangeOscillator is disabled during macro trends",
-            ),
-            ScannerId::ClimaxReversal => (
-                false,
-                "Ineligible in Trending regime: ClimaxReversal prohibited from counter-trend knife-catching",
             ),
             ScannerId::AbsorptionScout => (
                 false,

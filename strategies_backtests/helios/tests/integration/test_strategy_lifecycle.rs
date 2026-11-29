@@ -41,27 +41,33 @@ fn test_volume_zscore_differentiation_from_price() {
     sensors.volumes = std::sync::Arc::new(vec![1000.0; len]);
     sensors.natr = std::sync::Arc::new(vec![1.5; len]);
 
-    sensors.z_score = std::sync::Arc::new(vec![0.0; len]); // Giá không hề biến động
+    sensors.z_score_trend = std::sync::Arc::new(vec![0.0; len]); // Giá không hề biến động
+    sensors.z_score_reversal = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![3.5; len]); // Volume nổ 3.5 sigma!
-    sensors.chaos_ratio = std::sync::Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_atr_short = std::sync::Arc::new(vec![0.5; len]);
+    sensors.micro_chaos_atr_long = std::sync::Arc::new(vec![1.0; len]);
+    sensors.micro_chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.adx = std::sync::Arc::new(vec![25.0; len]);
     sensors.pdi = std::sync::Arc::new(vec![22.5; len]);
     sensors.mdi = std::sync::Arc::new(vec![17.5; len]);
-    sensors.kama_mid = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.kama_trend = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
+    sensors.kama_reversal = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.kama_reversal_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
     sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
-    sensors.chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+    sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
 
     let config = HeliosConfigV3::default();
     let _matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
     // 🎯 KIỂM CHỨNG FLAW-3.2:
     // Price Z-Score phải bằng 0.0 (giá phẳng)
-    assert_eq!(sensors.z_score[len - 1], 0.0, "Price Z-Score phải phản ánh giá phẳng = 0.0");
+    assert_eq!(sensors.z_score_trend[len - 1], 0.0, "Price Z-Score phải phản ánh giá phẳng = 0.0");
     // Volume Z-Score phải phản ứng độc lập với Vol Z-Score = 3.5 -> phát hiện bùng nổ thanh khoản
     assert!(sensors.vol_z_score[len - 1] > 3.0, "Vol Z-Score phải độc lập phản ánh bùng nổ thanh khoản!");
 }
@@ -75,11 +81,12 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 67, "Chặng 5 Vòng 2 (Cách B): DNA_WIDTH phải giữ nguyên 67 (đổi tp_be_ratio -> range_be_trigger_r)!");
+    assert_eq!(width, 68, "Chặng 5 Vòng 3 (Plan 1 + Plan 2 + Plan 3): DNA_WIDTH phải là 68!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
-    let expected_4a_genes: [(&str, f64, f64, f64); 5] = [
-        ("indicators.kama.short_period", 6.0, 18.0, 2.0),
+    let expected_4a_genes: [(&str, f64, f64, f64); 6] = [
+        ("indicators.kama_trend.short_period", 6.0, 18.0, 2.0),
+        ("indicators.kama_reversal.short_period", 6.0, 18.0, 2.0),
         ("indicators.adx.period", 8.0, 36.0, 2.0),
         ("indicators.bbands.period", 10.0, 60.0, 2.0),
         ("indicators.bbands.nbdev", 1.5, 3.0, 0.25),
@@ -102,9 +109,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_pb_min_clv, "defs phải chứa tactical_sniper.pullback.min_clv theo TODO-PB-02!");
     let has_base_sl = defs.iter().any(|(name, _)| name.contains("base_sl_atr"));
     assert!(!has_base_sl, "defs KHÔNG được chứa base_sl_atr (đã đánh dấu #[dna(skip)] theo TODO-RSK-02)!");
-    let has_price_z = defs.iter().any(|(name, _)| name.contains("indicators.price_z_score.lookback"));
+    let has_price_z_trend = defs.iter().any(|(name, _)| name.contains("indicators.price_z_trend.lookback"));
+    let has_price_z_rev = defs.iter().any(|(name, _)| name.contains("indicators.price_z_reversal.lookback"));
     let has_vol_z = defs.iter().any(|(name, _)| name.contains("indicators.vol_z_score.lookback"));
-    assert!(has_price_z, "defs phải chứa indicators.price_z_score.lookback!");
+    assert!(has_price_z_trend, "defs phải chứa indicators.price_z_trend.lookback!");
+    assert!(has_price_z_rev, "defs phải chứa indicators.price_z_reversal.lookback!");
     assert!(has_vol_z, "defs phải chứa indicators.vol_z_score.lookback!");
     let has_kc_tf = defs.iter().any(|(name, _)| name.contains("keltner.timeframe"));
     assert!(!has_kc_tf, "defs KHÔNG được chứa indicators.keltner.timeframe (đã khóa cứng theo bbands ở TASK-MAT-05)!");
@@ -123,10 +132,10 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong ArbiterConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong ArbiterConfig!");
-    // 🛡️ Tiểu chặng 4B-3 + 5B-Final: Xác minh dải Universal chia hết step cho chaos_veto_threshold [0.30..0.95] & min_natr_friction_mult
+    // 🛡️ [H-V3-23]: 3 trường Gatekeeper đã dời từ ArbiterConfig về MacroRegimeConfig
     let expected_4b3_genes: [(&str, f64, f64, f64); 2] = [
-        ("arbiter.chaos_veto_threshold", 0.30, 0.95, 0.05),
-        ("arbiter.min_natr_friction_mult", 1.00, 10.00, 0.25),
+        ("macro_regime.chaos_veto_threshold", 0.30, 0.95, 0.05),
+        ("macro_regime.min_natr_friction_mult", 1.00, 10.00, 0.25),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_4b3_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
@@ -141,16 +150,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
     }
-    // 🛡️ Chặng 3B + 5D: Xác minh trọn bộ 8 gen DNA trực giao của RiskStopParams (chia hết step đều đặn)
-    let expected_risk_stop_genes: [(&str, f64, f64, f64); 8] = [
-        ("risk_management.stop_management.be_trigger_r", 0.60, 1.80, 0.10),
-        ("risk_management.stop_management.range_be_trigger_r", 0.40, 1.20, 0.05),
-        ("risk_management.stop_management.mega_trend_r", 2.50, 6.50, 0.25),
-        ("risk_management.stop_management.mega_trend_lock_ratio", 0.30, 0.75, 0.05),
-        ("risk_management.stop_management.tsl_atr_tight", 0.50, 4.00, 0.25),
-        ("risk_management.stop_management.tsl_atr_normal", 0.50, 5.00, 0.25),
-        ("risk_management.stop_management.tsl_atr_loose", 0.50, 6.00, 0.25),
-        ("risk_management.stop_management.max_stagnant_hold_bars", 30.0, 360.0, 30.0),
+    // 🛡️ Chặng 5 Vòng 3 (H-V3-12 & H-V3-13): Xác minh trọn bộ 7 gen DNA phi thứ nguyên của RiskStopParams (chia hết step đều đặn)
+    let expected_risk_stop_genes: [(&str, f64, f64, f64); 7] = [
+        ("risk_management.stop_management.trend_be_trigger_r", 0.25, 2.50, 0.05),
+        ("risk_management.stop_management.reversion_be_trigger_r", 0.20, 1.80, 0.05),
+        ("risk_management.stop_management.trend_lock_r", 1.50, 10.00, 0.25),
+        ("risk_management.stop_management.reversion_lock_r", 0.40, 3.00, 0.10),
+        ("risk_management.stop_management.max_profit_lock_ratio", 0.25, 0.85, 0.05),
+        ("risk_management.stop_management.chaos_tighten_strength", 0.00, 0.80, 0.05),
+        ("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, 15.0),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_risk_stop_genes {
         let def = defs
@@ -202,7 +210,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_rev_w_disp = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.w_displacement"));
     let has_rev_adx = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_adx"));
     let has_rev_rr = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_rr_ratio"));
-    let has_rev_climax_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.climax_vol_threshold"));
+    let has_rev_climax_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.climax_vol_z_threshold"));
     let has_rev_exhaust_vol = defs.iter().any(|(name, _)| name.contains("exhaustion_vol_drop"));
     let has_range = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range"));
     let has_range_max_squeeze = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.max_squeeze_intensity"));
@@ -251,7 +259,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_rev_w_disp, "defs KHÔNG được chứa tactical_sniper.reversal.w_displacement sau Chặng 2D!");
     assert!(!has_rev_adx, "defs KHÔNG được chứa tactical_sniper.reversal.max_adverse_adx sau Chặng 2D!");
     assert!(has_rev_rr, "defs phải chứa gen thích nghi tactical_sniper.reversal.min_rr_ratio sau Chặng 2D!");
-    assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_threshold!");
+    assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_z_threshold!");
     assert!(!has_rev_exhaust_vol, "defs KHÔNG được chứa exhaustion_vol_drop theo TODO-AUDIT-H-01!");
     assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
@@ -267,34 +275,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_pb_max_dist, "defs phải chứa tactical_sniper.pullback.max_pullback_dist_atr!");
     assert!(has_pb_inval, "defs phải chứa tactical_sniper.pullback.invalidation_buffer_atr!");
 
-    // ⚡ Tiểu chặng 4B-2 (Cách 4C++): Rút Cầu Dao Khẩn Cấp về đúng 2 gen trực giao, xóa bỏ 3 tên gen cũ
-    assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.atr_shock_threshold")), "defs KHÔNG được còn atr_shock_threshold!");
-    assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.vol_z_shock_threshold")), "defs KHÔNG được còn vol_z_shock_threshold!");
-    assert!(!defs.iter().any(|(name, _)| name.contains("circuit_breaker.vacuum_atr_threshold")), "defs KHÔNG được còn vacuum_atr_threshold!");
-    let expected_4b2_genes: [(&str, f64, f64, f64); 2] = [
-        ("circuit_breaker.shock_atr_threshold", 3.50, 10.00, 0.25),
-        ("circuit_breaker.freeze_bars", 10.0, 40.0, 2.0),
-    ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_4b2_genes {
-        let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
-        match &def.1 {
-            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
-                let s = step.expect("must have step");
-                assert!((s - exp_step).abs() < 1e-12);
-                let n_steps = (*max - *min) / s;
-                assert!((n_steps - n_steps.round()).abs() < 1e-9);
-            }
-            other => panic!("{} must be Range, got {:?}", suffix, other),
-        }
-    }
+    // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
+    assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    // Chặng 2D + 3A + 5C-1 (5C1-Clean): Xác minh bảng dải & step 12-20 bước của 8 gen TacticalReversalParams
+    // [H-V3-24]: Xác minh 8 gen TacticalReversalParams (đổi climax_vol_threshold -> climax_vol_z_threshold 0.50..4.50)
     let expected_rev_genes: [(&str, f64, f64, f64); 8] = [
         ("tactical_sniper.reversal.z_score_threshold", 1.80, 4.50, 0.15),
         ("tactical_sniper.reversal.min_reversal_displacement", 0.50, 5.00, 0.25),
         ("tactical_sniper.reversal.min_climax_range_atr", 1.00, 3.40, 0.15),
-        ("tactical_sniper.reversal.climax_vol_threshold", 1.25, 4.25, 0.25),
+        ("tactical_sniper.reversal.climax_vol_z_threshold", 0.50, 4.50, 0.25),
         ("tactical_sniper.reversal.wick_sl_buffer_atr", 0.10, 2.50, 0.20),
         ("tactical_sniper.reversal.min_reversal_clv", 0.10, 0.90, 0.05),
         ("tactical_sniper.reversal.max_adverse_force", 0.00, 0.50, 0.025),
@@ -321,7 +310,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
 
-    assert_eq!(width, 67, "DNA_WIDTH phải là 67 chiều sau Chặng 5C-3 + 5C-4 + 5D!");
+    assert_eq!(width, 68, "DNA_WIDTH phải là 68 chiều sau Chặng 5 Vòng 3 (Plan 1 + Plan 2 + Plan 3)!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -335,13 +324,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
         "min_confidence_compression": 0.20,
         "min_confidence_chaos": 0.35
     });
-    let parsed_arbiter: helios::config::ArbiterConfig =
+    let _parsed_arbiter: helios::config::ArbiterConfig =
         serde_json::from_value(legacy_arbiter_json).expect("Legacy ArbiterConfig JSON 8 trường cũ phải deserialize sạch!");
-    assert!((parsed_arbiter.chaos_veto_threshold - 0.75).abs() < 1e-12);
-    assert!((parsed_arbiter.min_natr_friction_mult - 2.25).abs() < 1e-12);
     let expected_4b1_genes: [(&str, f64, f64, f64); 2] = [
         ("macro_regime.min_trending_er", 0.15, 0.50, 0.05),
-        ("macro_regime.min_trending_adx", 15.0, 45.0, 2.5),
+        ("macro_regime.min_trending_adx", 15.0, 35.0, 2.5),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_4b1_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
@@ -559,11 +546,13 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.struct_sl_buffer_atr", 0.10, 2.50, 0.15);
     check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, 0.05);
     check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, 0.025);
-    check_range("tactical_sniper.momentum.stagnation_exit_bars", 4.0, 20.0, 2.0);
-    check_range("risk_management.stop_management.range_be_trigger_r", 0.40, 1.20, 0.05);
+    check_range("risk_management.stop_management.reversion_be_trigger_r", 0.20, 1.80, 0.05);
+    check_range("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, 15.0);
     check_range("indicators.vol_z_score.lookback", 15.0, 300.0, 15.0);
     check_range("indicators.bbands_momentum.nbdev", 1.5, 3.0, 0.25);
-    check_range("indicators.atr.period", 8.0, 60.0, 2.0);
+    check_range("indicators.atr_sl.period", 8.0, 60.0, 2.0);
+    check_range("indicators.atr_signal.period", 8.0, 60.0, 2.0);
+    check_range("indicators.micro_chaos.period", 3.0, 12.0, 1.0);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];
@@ -573,11 +562,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let ind = &cfg.indicators;
     assert!(ind.natr.period > 0, "natr.period must be > 0");
     assert!(ind.vol_ma.period > 0, "vol_ma.period must be > 0");
-    assert!(ind.kama.short_period > 0, "kama.short_period must be > 0");
-    assert!(ind.kama.long_period > 0, "kama.long_period must be > 0");
+    assert!(ind.kama_trend.short_period > 0, "kama_trend.short_period must be > 0");
+    assert!(ind.kama_trend.long_period > 0, "kama_trend.long_period must be > 0");
+    assert!(ind.kama_reversal.short_period > 0, "kama_reversal.short_period must be > 0");
+    assert!(ind.kama_reversal.long_period > 0, "kama_reversal.long_period must be > 0");
     assert!(ind.adx.period > 0, "adx.period must be > 0");
     assert!(ind.bbands.period > 0, "bbands.period must be > 0");
-    assert!(ind.atr.period > 0, "atr.period must be > 0");
+    assert!(ind.atr_sl.period > 0, "atr_sl.period must be > 0");
+    assert!(ind.atr_signal.period > 0, "atr_signal.period must be > 0");
+    assert!(ind.micro_chaos.period > 0, "micro_chaos.period must be > 0");
 }
 
 #[test]
@@ -658,6 +651,7 @@ fn test_mod_init_panics_on_zero_indicator_period() {
         close: std::sync::Arc::new(vec![100.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache.clone());
     let mut indicator_manager = IndicatorManager::new();
@@ -713,27 +707,11 @@ fn test_directional_force_invariant_across_asset_price_scales() {
             close: Arc::new(close),
             volume: Arc::new(volume),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache.clone());
         let mut indicator_manager = IndicatorManager::new();
         let cache = ferro_trade::data::global_cache::GlobalCache::new(Default::default());
-        for tf in [Timeframe::T5m, Timeframe::T15m, Timeframe::T1h, Timeframe::T4h] {
-            let resampled = Arc::new(ferro_trade::utils::resample::fast_resample_ohlcv(
-                &raw_cache.datetime,
-                &raw_cache.open,
-                &raw_cache.high,
-                &raw_cache.low,
-                &raw_cache.close,
-                &raw_cache.volume,
-                tf,
-            ));
-            let table = Arc::new(ferro_trade::utils::resample::create_lookup_table(
-                &raw_cache.datetime,
-                &resampled.datetime,
-            ));
-            cache.put_resampled_ohlcv(tf, resampled);
-            cache.put_lookup(tf, table);
-        }
         let mut init_ctx = InitContext {
             raw_data: &raw_cache,
             data_view: &data_view,
@@ -792,7 +770,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 67, "Tổng DNA_WIDTH sau 5C-3 + 5C-4 + 5D phải là 67 gen!");
+    assert_eq!(width, 68, "Tổng DNA_WIDTH sau Chặng 5 Vòng 3 (Plan 1 + Plan 2 + Plan 3) phải là 68 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 
@@ -816,10 +794,9 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
         }
     }
 
-    // Dữ liệu tổng hợp 1m (10_000 nến ~ 166 giờ) đủ warmup cho mọi khung 3m/5m/10m/15m/1h ở cả cực trị max DNA
-    use polars::prelude::{Column, DataFrame, DataType, NamedFrom, Series, TimeUnit};
+    // Dữ liệu tổng hợp 1m (10_000 nến ~ 166 giờ) đủ warmup cho mọi khung 3m/5m/10m/15m/1h/4h ở cả cực trị max DNA
     let len = 10_000usize;
-    let start_ms: i64 = 1_767_225_600_000;
+    let start_ns: i64 = 1_767_225_600_000_000_000;
     let mut ts = Vec::with_capacity(len);
     let mut open = Vec::with_capacity(len);
     let mut high = Vec::with_capacity(len);
@@ -828,7 +805,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     let mut volume = Vec::with_capacity(len);
     let mut price = 1000.0_f64;
     for idx in 0..len {
-        ts.push(start_ms + (idx as i64) * 60_000);
+        ts.push(start_ns + (idx as i64) * 60_000_000_000);
         let wave = ((idx as f64) * 0.04).sin() * 2.5 + ((idx as f64) * 0.011).cos() * 1.5;
         let o = price;
         let c = (o + wave).max(10.0);
@@ -841,22 +818,10 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
         close.push(c);
         volume.push(1000.0 + ((idx % 30) as f64) * 40.0);
     }
-    let dt = Series::new("Datetime".into(), &ts)
-        .cast(&DataType::Datetime(TimeUnit::Milliseconds, None))
-        .unwrap();
-    let df = DataFrame::new(vec![
-        Column::from(dt),
-        Column::from(Series::new("Open".into(), &open)),
-        Column::from(Series::new("High".into(), &high)),
-        Column::from(Series::new("Low".into(), &low)),
-        Column::from(Series::new("Close".into(), &close)),
-        Column::from(Series::new("Volume".into(), &volume)),
-    ])
-    .unwrap();
+    let raw = RawDataCache::from_vectors(ts, open, high, low, close, volume);
 
     let backtest = BacktestBuilder::new()
-        .data(df)
-        .timeframes(&["3m", "5m", "10m", "15m", "1h"])
+        .raw_data(raw)
         .cash(1_000.0)
         .commission(0.0004)
         .margin(1.0)
@@ -884,73 +849,96 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     for (label, dna) in cases {
         let mut cfg = HeliosConfigV3::default();
         cfg.update_from_dna(&dna);
+        cfg.enforce_invariants();
 
-        // Khẳng định mọi bất biến an toàn & toán học trên 65 gen DNA
+        // Khẳng định mọi bất biến an toàn & toán học trên 70 gen DNA
         assert!(
-            cfg.indicators.kama.short_period > 0
-                && cfg.indicators.kama.short_period < cfg.indicators.kama.long_period,
-            "[{}] KAMA short_period ({}) phải < long_period ({})",
+            cfg.indicators.kama_trend.short_period > 0
+                && cfg.indicators.kama_trend.short_period < cfg.indicators.kama_trend.long_period,
+            "[{}] KAMA Trend short_period ({}) phải < long_period ({})",
             label,
-            cfg.indicators.kama.short_period,
-            cfg.indicators.kama.long_period
+            cfg.indicators.kama_trend.short_period,
+            cfg.indicators.kama_trend.long_period
         );
         assert!(
-            cfg.indicators.atr.period >= 8,
-            "[{}] atr.period ({}) phải >= 8",
+            cfg.indicators.kama_reversal.short_period > 0
+                && cfg.indicators.kama_reversal.short_period < cfg.indicators.kama_reversal.long_period,
+            "[{}] KAMA Reversal short_period ({}) phải < long_period ({})",
             label,
-            cfg.indicators.atr.period
+            cfg.indicators.kama_reversal.short_period,
+            cfg.indicators.kama_reversal.long_period
         );
-        assert_ne!(
+        assert!(
+            cfg.indicators.atr_sl.period >= 8 && cfg.indicators.atr_signal.period >= 8,
+            "[{}] atr_sl.period ({}) và atr_signal.period ({}) phải >= 8",
+            label,
+            cfg.indicators.atr_sl.period,
+            cfg.indicators.atr_signal.period
+        );
+        assert!(
+            cfg.indicators.bbands.timeframe < cfg.indicators.macro_timeframe,
+            "[{}] Vi mô bbands ({:?}) phải < Vĩ mô ({:?})!",
+            label,
             cfg.indicators.bbands.timeframe,
-            Timeframe::T4h,
-            "[{}] bbands.timeframe không được chứa 4h!",
-            label
+            cfg.indicators.macro_timeframe
         );
-        assert_ne!(cfg.indicators.kama.timeframe, Timeframe::T4h);
-        assert_ne!(cfg.indicators.adx.timeframe, Timeframe::T4h);
-        assert_ne!(cfg.indicators.natr.timeframe, Timeframe::T4h);
-        assert!(cfg.indicators.price_z_score.lookback >= 15);
+        assert!(cfg.indicators.price_z_trend.lookback >= 15);
+        assert!(cfg.indicators.price_z_reversal.lookback >= 15);
         assert!(cfg.indicators.vol_z_score.lookback >= 15);
         assert!(
-            cfg.arbiter.min_natr_friction_mult.is_finite()
-                && cfg.arbiter.min_natr_friction_mult >= 1.0,
+            cfg.macro_regime.min_natr_friction_mult.is_finite()
+                && cfg.macro_regime.min_natr_friction_mult >= 1.0,
             "[{}] min_natr_friction_mult phải >= 1.0",
             label
         );
         assert!(
-            cfg.arbiter.chaos_veto_threshold.is_finite()
-                && (0.30..=0.95).contains(&cfg.arbiter.chaos_veto_threshold),
+            cfg.macro_regime.chaos_veto_threshold.is_finite()
+                && (0.30..=0.95).contains(&cfg.macro_regime.chaos_veto_threshold),
             "[{}] chaos_veto_threshold phải nằm trong [0.30, 0.95]",
             label
         );
         let sm = &cfg.risk_management.stop_management;
         assert!(
-            sm.be_trigger_r < sm.mega_trend_r,
-            "[{}] be_trigger_r ({}) phải < mega_trend_r ({})",
+            sm.trend_be_trigger_r.is_finite() && (0.25..=2.50).contains(&sm.trend_be_trigger_r),
+            "[{}] trend_be_trigger_r ({}) phải nằm trong [0.25, 2.50]",
             label,
-            sm.be_trigger_r,
-            sm.mega_trend_r
+            sm.trend_be_trigger_r
         );
         assert!(
-            sm.tsl_atr_tight <= sm.tsl_atr_normal && sm.tsl_atr_normal <= sm.tsl_atr_loose,
-            "[{}] TSL ATR phải đơn điệu tight ({}) <= normal ({}) <= loose ({})",
+            sm.reversion_be_trigger_r.is_finite() && (0.20..=1.80).contains(&sm.reversion_be_trigger_r),
+            "[{}] reversion_be_trigger_r ({}) phải nằm trong [0.20, 1.80]",
             label,
-            sm.tsl_atr_tight,
-            sm.tsl_atr_normal,
-            sm.tsl_atr_loose
-        );
-        assert!(sm.max_stagnant_hold_bars >= 30);
-        assert!(
-            sm.range_be_trigger_r.is_finite() && (0.40..=1.20).contains(&sm.range_be_trigger_r),
-            "[{}] range_be_trigger_r ({}) phải nằm trong [0.40, 1.20]",
-            label,
-            sm.range_be_trigger_r
+            sm.reversion_be_trigger_r
         );
         assert!(
-            (4..=20).contains(&cfg.tactical_sniper.momentum.stagnation_exit_bars),
-            "[{}] momentum.stagnation_exit_bars ({}) phải nằm trong [4, 20]",
+            sm.trend_lock_r.is_finite() && (1.50..=10.00).contains(&sm.trend_lock_r),
+            "[{}] trend_lock_r ({}) phải nằm trong [1.50, 10.00]",
             label,
-            cfg.tactical_sniper.momentum.stagnation_exit_bars
+            sm.trend_lock_r
+        );
+        assert!(
+            sm.reversion_lock_r.is_finite() && (0.40..=3.00).contains(&sm.reversion_lock_r),
+            "[{}] reversion_lock_r ({}) phải nằm trong [0.40, 3.00]",
+            label,
+            sm.reversion_lock_r
+        );
+        assert!(
+            sm.max_profit_lock_ratio.is_finite() && (0.25..=0.85).contains(&sm.max_profit_lock_ratio),
+            "[{}] max_profit_lock_ratio ({}) phải nằm trong [0.25, 0.85]",
+            label,
+            sm.max_profit_lock_ratio
+        );
+        assert!(
+            sm.chaos_tighten_strength.is_finite() && (0.00..=0.80).contains(&sm.chaos_tighten_strength),
+            "[{}] chaos_tighten_strength ({}) phải nằm trong [0.00, 0.80]",
+            label,
+            sm.chaos_tighten_strength
+        );
+        assert!(
+            sm.max_stagnant_hold_mins.is_finite() && (15.0..=720.0).contains(&sm.max_stagnant_hold_mins),
+            "[{}] max_stagnant_hold_mins ({}) phải nằm trong [15.0, 720.0]",
+            label,
+            sm.max_stagnant_hold_mins
         );
 
         // Chạy BacktestBuilder thực tế -> 0 panic, 0 NaN/Inf

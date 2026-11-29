@@ -5,14 +5,14 @@ pub mod regime;
 
 use std::sync::Arc;
 use crate::sensors::HeliosSensors;
-use crate::config::HeliosConfigV3;
+use crate::config::{HeliosConfigV3, RiskBaseParams};
 
 pub use config::MatrixConfig;
 
-/// [LEVEL 2: MARKET MATRIX V3.3]
+/// [LEVEL 2: MARKET MATRIX V3.4]
 /// Chứa 3 trục đo vật lý trực giao đã chuẩn hóa (phi thứ nguyên, Honest `NaN` Policy):
-/// - `directional_force`: `[-1.0, +1.0]` từ `(DI+ - DI-) / 100.0` (đồng trục `AdxParams`).
-/// - `chaos_index`: `[0.0, 1.0]` từ `chaos_ratio` & `chaos_er` (đồng trục `NAtrParams`).
+/// - `directional_force`: `[-1.0, +1.0]` từ `(DI+ - DI-) / 100.0` (đồng khung `macro_timeframe`).
+/// - `chaos_index`: `[0.0, 1.0]` từ `micro_chaos_atr_short`, `micro_chaos_atr_long`, `micro_chaos_er` + sàn `effective_friction * close` (tầng Vi mô `Base`).
 /// - `squeeze_intensity`: `[0.0, 1.0]` từ `bb_w / bb_nbdev` & `bb_atr` (đồng trục `BbandsParams`).
 #[derive(Clone, Debug, Default)]
 pub struct MarketMatrixV3 {
@@ -25,13 +25,26 @@ pub struct MarketMatrixV3 {
 pub type MarketMatrix = MarketMatrixV3;
 
 impl MarketMatrixV3 {
-    /// Khởi tạo MarketMatrixV3 từ HeliosConfigV3 và HeliosSensors (Backward-compatible).
+    /// Khởi tạo MarketMatrixV3 từ HeliosConfigV3 và HeliosSensors (có sẵn `risk_base` để tính sàn `effective_friction * close`).
     pub fn from_sensors(config: &HeliosConfigV3, sensors: &HeliosSensors) -> Self {
-        Self::from_config(&config.matrix, sensors)
+        let effective_friction =
+            crate::risk::RiskManager::effective_friction(&config.risk_management.risk_base);
+        Self::from_config_with_friction(&config.matrix, sensors, effective_friction)
     }
 
-    /// Khởi tạo MarketMatrixV3 trực tiếp từ MatrixConfig và HeliosSensors (Decoupled & Testable).
-    pub fn from_config(_config: &MatrixConfig, sensors: &HeliosSensors) -> Self {
+    /// Khởi tạo MarketMatrixV3 trực tiếp từ MatrixConfig và HeliosSensors (dùng `effective_friction` mặc định).
+    pub fn from_config(config: &MatrixConfig, sensors: &HeliosSensors) -> Self {
+        let default_friction =
+            crate::risk::RiskManager::effective_friction(&RiskBaseParams::default());
+        Self::from_config_with_friction(config, sensors, default_friction)
+    }
+
+    /// Khởi tạo MarketMatrixV3 với `effective_friction` tường minh (Decoupled & Testable).
+    pub fn from_config_with_friction(
+        _config: &MatrixConfig,
+        sensors: &HeliosSensors,
+        effective_friction: f64,
+    ) -> Self {
         let len = sensors.closes.len();
         if len == 0 {
             return Self::default();
@@ -39,7 +52,7 @@ impl MarketMatrixV3 {
 
         let squeeze_intensity = regime::compute_squeeze_intensity(sensors);
         let directional_force = regime::compute_directional_force(sensors);
-        let chaos_index = regime::compute_chaos_index(sensors);
+        let chaos_index = regime::compute_chaos_index(sensors, effective_friction);
 
         Self {
             directional_force: Arc::new(directional_force),

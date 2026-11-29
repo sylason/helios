@@ -79,6 +79,7 @@ mod tests {
                 close: std::sync::Arc::new(closes.clone()),
                 volume: std::sync::Arc::new(vols),
                 custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
             };
             (DataView::new(raw_cache), IndicatorManager::new(), SmallVec::new(), Vec::new())
         };
@@ -96,6 +97,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.80; len]);
         matrix.directional_force = std::sync::Arc::new(vec![0.0; len]);
 
@@ -184,6 +186,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -212,6 +215,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]); // ATR = 10, candle_range = 8 -> norm_spread = 0.8
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.60; len]);
         let mut slope = vec![-0.05; len];
         slope[i] = -0.02; // kama_deceleration = -0.02 - (-0.05) = +0.03 > 0.0
@@ -251,6 +255,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -282,6 +287,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1998.5; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2001.5; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![1.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![1.0; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.80; len]);
         let mut slope_frict = vec![-0.05; len];
         slope_frict[i] = -0.02; // kama_deceleration = +0.03 > 0.0
@@ -310,6 +316,7 @@ mod tests {
             close: std::sync::Arc::new(closes_ok),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_ok = DataView::new(raw_cache_ok);
         let tick_ok = TickContext {
@@ -340,6 +347,7 @@ mod tests {
             close: std::sync::Arc::new(closes_meme),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_meme = DataView::new(raw_cache_meme);
         let tick_meme = TickContext {
@@ -356,6 +364,7 @@ mod tests {
         sensors.bb_upper = std::sync::Arc::new(vec![0.000010; len]);
         sensors.bb_middle = std::sync::Arc::new(vec![0.000010; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![0.0000001; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![0.0000001; len]);
         let proposal_meme = scanner.scan(&tick_meme, &sensors, &matrix, &config);
         assert!(proposal_meme.is_none(), "Khi dải BB phẳng lì width = 0.0 trên coin mệnh giá siêu nhỏ, scanner phải từ chối an toàn!");
     }
@@ -385,6 +394,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -410,6 +420,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![5.0; len]);
 
 
         let mut matrix = MarketMatrixV3::default();
@@ -450,6 +461,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -475,6 +487,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![5.0; len]);
 
 
         let mut matrix = MarketMatrixV3::default();
@@ -517,6 +530,7 @@ mod tests {
             close: std::sync::Arc::new(closes),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -542,6 +556,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1990.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2010.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![5.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![5.0; len]);
 
 
         let mut matrix = MarketMatrixV3::default();
@@ -579,6 +594,7 @@ mod tests {
             close: std::sync::Arc::new(vec![1990.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -609,6 +625,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -630,6 +647,7 @@ mod tests {
             close: std::sync::Arc::new(vec![2010.0; len]), // close 2010: %B = (2010-1980)/40 = 0.75; CLV = (2*2010-2018-2006)/12 = -0.33 <= -0.20
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_short = DataView::new(raw_cache_short);
         let tick_short = ferro_trade::strategy::TickContext {
@@ -655,6 +673,7 @@ mod tests {
             close: std::sync::Arc::new(vec![1986.0; len]), // close 1986 sát đáy: CLV = (2*1986-1996-1985)/11 = -9/11 = -0.81 < 0.20
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view_knife = DataView::new(raw_cache_knife);
         let tick_knife = ferro_trade::strategy::TickContext {
@@ -693,6 +712,7 @@ mod tests {
             close: std::sync::Arc::new(vec![1990.0; len]), // %B = (1990-1980)/40 = 0.25; CLV = (2*1990-1994-1982)/12 = +0.33 >= 0.20
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -723,6 +743,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -762,6 +783,7 @@ mod tests {
             close: std::sync::Arc::new(vec![1995.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -794,6 +816,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -830,6 +853,7 @@ mod tests {
             close: std::sync::Arc::new(vec![2005.0; len]), // Đu đỉnh nến vượt quá BB middle
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -857,6 +881,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -890,6 +915,7 @@ mod tests {
             close: std::sync::Arc::new(vec![1982.0; len]), // CLV = -1.0, không có rút chân!
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -918,6 +944,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -953,6 +980,7 @@ mod tests {
             close: std::sync::Arc::new(vec![2003.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -984,6 +1012,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -1024,6 +1053,7 @@ mod tests {
             close: std::sync::Arc::new(vec![1965.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1055,6 +1085,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -1092,6 +1123,7 @@ mod tests {
             close: std::sync::Arc::new(vec![2035.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1123,6 +1155,7 @@ mod tests {
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
+        sensors.atr_signal = std::sync::Arc::new(vec![10.0; len]);
         sensors.vol_z_score = std::sync::Arc::new(vec![1.5; len]);
 
         let mut matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -1160,6 +1193,7 @@ mod tests {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1184,6 +1218,7 @@ mod tests {
         sensors.bb_lower = Arc::new(vec![1980.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
@@ -1225,6 +1260,7 @@ mod tests {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1251,6 +1287,7 @@ mod tests {
         sensors.bb_lower = Arc::new(vec![1980.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
@@ -1287,6 +1324,7 @@ mod tests {
         sensors.bb_lower = Arc::new(vec![1980.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
@@ -1304,6 +1342,7 @@ mod tests {
             close: Arc::new(closes.clone()),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: cols_buy,
+            base_bar_ns: 60_000_000_000,
         };
         let dv_buy = DataView::new(cache_buy);
         let im_buy = IndicatorManager::new();
@@ -1335,6 +1374,7 @@ mod tests {
             close: Arc::new(closes),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: cols_sell,
+            base_bar_ns: 60_000_000_000,
         };
         let dv_sell = DataView::new(cache_sell);
         let im_sell = IndicatorManager::new();
@@ -1389,6 +1429,7 @@ mod tests {
             close: Arc::new(closes.clone()),
             volume: Arc::new(vec![1200.0; len]), // vol_1m = 1200 > vol_sma_1m = 500
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_fx = DataView::new(cache_fx);
         let im_fx = IndicatorManager::new();
@@ -1412,6 +1453,7 @@ mod tests {
         sensors.bb_lower = Arc::new(vec![1980.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         // Guard 6 [H-V2-07]: Nếu vol_z hữu hạn mà âm (-0.4 < 2.0) -> PHẢI bị chặn cứng
         sensors.vol_z_score = Arc::new(vec![-0.4; len]);
         sensors.vol_sma = Arc::new(vec![500.0; len]);
@@ -1441,6 +1483,7 @@ mod tests {
             close: Arc::new(closes.clone()),
             volume: Arc::new(vec![400.0; len]), // 400 / 500 = 0.80
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_dry = DataView::new(cache_dry);
         let im_dry = IndicatorManager::new();
@@ -1475,6 +1518,7 @@ mod tests {
             close: Arc::new(closes),
             volume: Arc::new(vec![0.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_zero = DataView::new(cache_zero);
         let im_zero = IndicatorManager::new();
@@ -1524,6 +1568,7 @@ mod tests {
             close: Arc::new(closes),
             volume: Arc::new(vec![1_000_000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -1546,6 +1591,7 @@ mod tests {
         sensors.bb_middle = Arc::new(vec![0.00001000; len]);
         sensors.bb_upper = Arc::new(vec![0.00001010; len]); // width = 2e-7
         sensors.atr_sl = Arc::new(vec![1e-7; len]); // min_required = 1e-7 + 2*0.001*1e-5 = 1.2e-7 <= 2e-7
+        sensors.atr_signal = Arc::new(vec![1e-7; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
@@ -1585,6 +1631,7 @@ mod tests {
                 close: Arc::new(closes.clone()),
                 volume: Arc::new(vec![vol; len]),
                 custom_columns: cols,
+            base_bar_ns: 60_000_000_000,
             };
             (DataView::new(cache), IndicatorManager::new(), SmallVec::new(), Vec::new())
         };
@@ -1596,6 +1643,7 @@ mod tests {
         sensors_fx.bb_middle = Arc::new(vec![2000.0; len]);
         sensors_fx.bb_upper = Arc::new(vec![2020.0; len]);
         sensors_fx.atr_sl = Arc::new(vec![10.0; len]);
+        sensors_fx.atr_signal = Arc::new(vec![10.0; len]);
         sensors_fx.vol_sma = Arc::new(vec![0.0; len]);
         sensors_fx.vol_z_score = Arc::new(vec![f64::NAN; len]);
         let (dv_fx, im_fx, mut act_fx, tr_fx) = make_env(0.0, HashMap::new());
@@ -1693,6 +1741,7 @@ mod tests {
             close: Arc::new(closes),
             volume: Arc::new(vec![50.0; len]), // 50 / 1000 = 0.05x SMA (thanh khoản chết)
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv = DataView::new(raw_cache);
         let im = IndicatorManager::new();
@@ -1718,6 +1767,7 @@ mod tests {
         sensors.bb_middle = Arc::new(vec![2000.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
@@ -1756,6 +1806,7 @@ mod tests {
         sensors.bb_middle = Arc::new(vec![2000.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]); // base_equiv_atr = 10 / sqrt(5) ≈ 4.472
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
@@ -1778,6 +1829,7 @@ mod tests {
             close: Arc::new(closes_1t),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_1t = DataView::new(cache_1t);
         let im_1t = IndicatorManager::new();
@@ -1813,6 +1865,7 @@ mod tests {
             close: Arc::new(closes_ok),
             volume: Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let dv_ok = DataView::new(cache_ok);
         let im_ok = IndicatorManager::new();
@@ -1877,6 +1930,7 @@ mod tests {
                 close: Arc::new(closes.clone()),
                 volume: Arc::new(vec![vol; len]),
                 custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
             };
             (DataView::new(cache), IndicatorManager::new(), SmallVec::new(), Vec::new())
         };
@@ -1890,6 +1944,7 @@ mod tests {
         sensors.bb_middle = Arc::new(vec![2000.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
 
         let mut matrix = MarketMatrixV3::default();

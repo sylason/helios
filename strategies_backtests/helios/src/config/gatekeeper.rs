@@ -2,10 +2,12 @@ use serde::Deserialize;
 use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 
 /// ============================================================================
-/// PHẦN 2.5: BỘ PHÂN LOẠI CHẾ ĐỘ THỊ TRƯỜNG VĨ MÔ (MACRO REGIME CONFIG)
+/// PHẦN 2.5: CẤU HÌNH CỔNG GÁC CHẾ ĐỘ THỊ TRƯỜNG & PHÒNG THỦ (GATEKEEPER / MACRO REGIME CONFIG)
 /// ============================================================================
-/// Cấu hình 2 ngưỡng chuyển pha chế độ thị trường nền (Trending vs RangeBound)
-/// theo điều kiện đồng thuận kép (ER && max(ADX, |DI+ - DI-|)) — Tiểu chặng 4B-1 (Cách 4B+).
+/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23]):
+/// - 2 ngưỡng phân loại chế độ thị trường nền (`Trending` vs `RangeBound`): `min_trending_er`, `min_trending_adx`.
+/// - 2 gen DNA phòng thủ Gatekeeper: `chaos_veto_threshold`, `min_natr_friction_mult`.
+/// - 1 bất biến an toàn Hysteresis: `chaos_hysteresis_delta`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
     /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng (0.15 -> 0.50, step 0.05 -> 8 nấc)
@@ -13,29 +15,57 @@ pub struct MacroRegimeConfig {
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
-    /// Ngưỡng cường độ xu hướng / xung lực định hướng tối thiểu (15.0 -> 45.0, step 2.5 -> 13 nấc)
-    #[dna(min = 15.0, max = 45.0, step = 2.5)]
+    /// Ngưỡng cường độ xu hướng / xung lực định hướng tối thiểu (15.0 -> 35.0, step 2.5 -> 9 nấc)
+    /// [H-V3-09]: Hạ trần từ 45.0 xuống 35.0 để tránh GA biến ADX thành công tắc tắt chết TrendPullback.
+    #[dna(min = 15.0, max = 35.0, step = 2.5)]
     #[serde(default = "default_min_trending_adx")]
     pub min_trending_adx: f64,
+
+    /// 🌪️ NGƯỠNG CẮT CẦU DAO BÃO HỖN LOẠN VI MÔ (0.30 -> 0.95, Step 0.05 -> 14 nấc)
+    /// [H-V3-23]: Dời ownership từ `ArbiterConfig` về đúng Gatekeeper.
+    #[dna(min = 0.30, max = 0.95, step = 0.05)]
+    #[serde(default = "default_chaos_veto_threshold")]
+    pub chaos_veto_threshold: f64,
+
+    /// 📉 BỘI SỐ SÀN KINH TẾ VĨ MÔ TRÊN CHI PHÍ MA SÁT HIỆU DỤNG (1.00 -> 10.00, Step 0.25 -> 37 nấc)
+    /// Required_Min_NATR = effective_friction * min_natr_friction_mult * 100.0 (so với NATR chuẩn hóa 15m).
+    /// [H-V3-23]: Dời ownership từ `ArbiterConfig` về đúng Gatekeeper.
+    #[dna(min = 1.00, max = 10.00, step = 0.25)]
+    #[serde(default = "default_min_natr_friction_mult")]
+    pub min_natr_friction_mult: f64,
+
+    /// 🛡️ BIÊN ĐỘ HỒI PHỤC AN TOÀN HYSTERESIS (Bất biến mặc định 0.10, Non-DNA)
+    #[serde(default = "default_chaos_hysteresis_delta")]
+    pub chaos_hysteresis_delta: f64,
 }
+
+/// Alias ngữ nghĩa cho tầng Gatekeeper
+pub type GatekeeperConfig = MacroRegimeConfig;
 
 impl Default for MacroRegimeConfig {
     fn default() -> Self {
         Self {
             min_trending_er: default_min_trending_er(),
             min_trending_adx: default_min_trending_adx(),
+            chaos_veto_threshold: default_chaos_veto_threshold(),
+            min_natr_friction_mult: default_min_natr_friction_mult(),
+            chaos_hysteresis_delta: default_chaos_hysteresis_delta(),
         }
     }
 }
 
 fn default_min_trending_er() -> f64 { 0.35 }
 fn default_min_trending_adx() -> f64 { 25.0 }
+fn default_chaos_veto_threshold() -> f64 { 0.65 }
+fn default_min_natr_friction_mult() -> f64 { 2.25 }
+fn default_chaos_hysteresis_delta() -> f64 { 0.10 }
 
 /// ============================================================================
 /// PHẦN 2.6: CẦU DAO KHẨN CẤP FLASH CRASH & LIQUIDITY VACUUM (CIRCUIT BREAKER CONFIG)
 /// ============================================================================
-/// Cấu hình 2 gen trực giao thuần vật lý giá (Tiểu chặng 4B-2 — Cách 4C++):
-/// ngưỡng sốc động học `TR / ATR` và thời lượng đóng băng, Universal cho mọi sàn (kể cả Forex 0-vol).
+/// [PA T1 — Soft-Lock, H-V3-07]: Tạm ngắt khỏi không gian DNA (`#[dna(skip)]` tại `HeliosConfigV3`)
+/// vì OHLCV thuần không thể phân biệt sạch Flash Crash với Breakout / Climax / Gap Chứng khoán.
+/// Giữ lại struct vỏ để tương thích ngược DB/JSON cũ & đón khiên Live Microstructure `[FUTURE-LIVE-01]`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct FlashCrashBreakerConfig {
     /// ⚡ Ngưỡng sốc động học giá theo bội số ATR sạch trước sự kiện (3.50 -> 10.00, step 0.25 -> 27 nấc)

@@ -2,29 +2,109 @@ use serde::Deserialize;
 use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 use ferro_trade::data::Timeframe;
 
-#[derive(Debug, Clone, Deserialize, Default, DnaMappableMacro)]
+/// Cấu hình toàn bộ tầng Cảm Biến (Level 1 Sensors) theo chuẩn PA A1.5 & Trực Giao DNA:
+/// - 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h, 4h`) cho cả 3 trục Vĩ mô (`adx`, `kama_trend`, `kama_reversal`, `natr`).
+/// - Tách đôi độc lập `atr_sl` (Tầng Risk) vs `atr_signal` (Tầng Tín Hiệu).
+/// - Tách đôi độc lập `kama_trend` vs `kama_reversal`, và `price_z_trend` vs `price_z_reversal`.
+/// - Tách `micro_chaos` sang tầng Vi mô (khung `Base`, 1 gen `period [3..12]`).
+/// - Không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
+#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct IndicatorsConfig {
+    /// 🧭 PA A1.5: 1 gen `macro_timeframe` chung cho toàn bộ cảm biến Vĩ mô (`adx`, `kama_trend`, `kama_reversal`, `natr`).
+    /// Diệt 100% Macro Split-Brain (125 -> 5 tổ hợp) & kẽ hở GA lách `MacroFlatline`.
+    #[dna(subset = "15m, 30m, 1h, 2h, 4h")]
+    #[serde(default = "default_macro_timeframe")]
+    pub macro_timeframe: Timeframe,
+
+    /// Đường cân bằng động KAMA cho TrendPullback (chạy trên `macro_timeframe`)
     #[dna(nest)]
-    pub kama: KamaParams,
+    #[serde(default, alias = "kama")]
+    pub kama_trend: KamaParams,
+
+    /// Đường cân bằng động KAMA cho ClimaxReversal (chạy trên `macro_timeframe`)
     #[dna(nest)]
+    #[serde(default)]
+    pub kama_reversal: KamaParams,
+
+    /// Bộ lọc xu hướng & lực định hướng vĩ mô ADX/DI/ER (chạy trên `macro_timeframe`)
+    #[dna(nest)]
+    #[serde(default)]
     pub adx: AdxParams,
 
+    /// Dải Bollinger phòng nén chiến thuật cho AbsorptionScout & RangeOscillator
     #[dna(nest)]
+    #[serde(default)]
     pub bbands: BbandsParams,
+
+    /// Dải Bollinger vi mô độc lập cho MomentumIgnition
     #[dna(nest)]
+    #[serde(default)]
     pub bbands_momentum: BbandsMomentumParams,
 
+    /// 🛡️ Thước ATR độc quyền 100% cho Tầng Risk (Initial SL buffer, fallback SL, Trailing SL, Anti-Spam)
     #[dna(nest)]
-    pub atr: AtrParams,
+    #[serde(default, alias = "atr")]
+    pub atr_sl: AtrSlParams,
+
+    /// 🎯 Thước ATR độc quyền 100% cho Tầng Tín Hiệu (`RegCLV`, `climax_range`, `max_breakout_extension`, hộp `RangeOsc`, phòng nén `Absorption`)
     #[dna(nest)]
+    #[serde(default)]
+    pub atr_signal: AtrSignalParams,
+
+    /// Sàn kinh tế vĩ mô NATR (chạy trên `macro_timeframe`, quy đổi chuẩn 15m trong Gatekeeper)
+    #[dna(nest)]
+    #[serde(default)]
     pub natr: NAtrParams,
+
+    /// 🌪️ Cảm biến bão hỗn loạn vi mô (chạy trực tiếp trên khung `Base`, 1 gen `period [3..12]`, nền dài `10 * period`)
     #[dna(nest)]
+    #[serde(default)]
+    pub micro_chaos: MicroChaosParams,
+
+    /// Volume SMA nền nhận diện thanh khoản 0-vol & phạt mềm `vol_pen` (Non-DNA, chạy trên khung `Base`)
+    #[dna(nest)]
+    #[serde(default)]
     pub vol_ma: VolMaParams,
 
+    /// Độ lệch chuẩn giá vi mô cho phanh đu đỉnh/đu đáy TrendPullback (chạy trên khung `Base`)
     #[dna(nest)]
-    pub price_z_score: PriceZScoreParams,
+    #[serde(default, alias = "price_z_score")]
+    pub price_z_trend: PriceZScoreParams,
+
+    /// Độ lệch chuẩn giá vi mô cho cò súng cao trào ClimaxReversal (chạy trên khung `Base`)
     #[dna(nest)]
+    #[serde(default)]
+    pub price_z_reversal: PriceZScoreParams,
+
+    /// Độ lệch chuẩn đột biến khối lượng vi mô dùng chung cho Momentum, Absorption, RangeOsc & ClimaxReversal (chạy trên khung `Base`)
+    #[dna(nest)]
+    #[serde(default)]
     pub vol_z_score: VolZScoreParams,
+}
+
+fn default_macro_timeframe() -> Timeframe {
+    Timeframe::T15m
+}
+
+impl Default for IndicatorsConfig {
+    fn default() -> Self {
+        Self {
+            macro_timeframe: default_macro_timeframe(),
+            kama_trend: KamaParams::default(),
+            kama_reversal: KamaParams::default(),
+            adx: AdxParams::default(),
+            bbands: BbandsParams::default(),
+            bbands_momentum: BbandsMomentumParams::default(),
+            atr_sl: AtrSlParams::default(),
+            atr_signal: AtrSignalParams::default(),
+            natr: NAtrParams::default(),
+            micro_chaos: MicroChaosParams::default(),
+            vol_ma: VolMaParams::default(),
+            price_z_trend: PriceZScoreParams::default(),
+            price_z_reversal: PriceZScoreParams::default(),
+            vol_z_score: VolZScoreParams::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
@@ -32,44 +112,41 @@ pub struct KamaParams {
     /// Chu kỳ ER nội bộ của KAMA (cận dưới 6 để triệt tiêu dị tật ER(2) = 1.00 trên random walk,
     /// trần 18 luôn nhỏ hơn long_period.min = 20 để bảo toàn bất biến short_period < long_period)
     #[dna(min = 6.0, max = 18.0, step = 2.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_kama_short_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub short_period: usize,
     #[dna(min = 20.0, max = 80.0, step = 4.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_kama_long_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub long_period: usize,
-    /// 🧭 NEO KHUNG VĨ MÔ (Tiểu chặng 5C-2): Đồng bộ 15m, 1h với AdxParams & NAtrParams (cắt điểm mù 239 phút của 4h)
-    #[dna(subset = "15m, 1h")]
-    pub timeframe: Timeframe,
 }
+
+fn default_kama_short_period() -> usize { 10 }
+fn default_kama_long_period() -> usize { 30 }
 
 impl Default for KamaParams {
     fn default() -> Self {
         Self {
-            short_period: 10,
-            long_period: 30,
-            timeframe: Timeframe::T15m,
+            short_period: default_kama_short_period(),
+            long_period: default_kama_long_period(),
         }
     }
 }
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct AdxParams {
-    /// Chu kỳ Wilder ADX & ER đồng trục cho MacroRegime + Directional Force:
+    /// Chu kỳ Wilder ADX & ER đồng trục cho MacroRegime + Directional Force (chạy trên `macro_timeframe`):
     /// - Cận dưới 8 khớp E[ER_RW(8)] ≈ 0.35 với ngưỡng min_trending_er = 0.35
-    /// - Trần 36 cắt bỏ vùng chết ADX < 25 & warmup mù 26.5 ngày trên 4h
+    /// - Trần 36 cắt bỏ vùng chết ADX < 25 & warmup quá dài
     #[dna(min = 8.0, max = 36.0, step = 2.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_adx_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    /// 🧭 NEO KHUNG VĨ MÔ (Tiểu chặng 5B-Final): Giữ chuẩn >= 15m và cắt điểm mù 239 phút của 4h (chỉ chọn 15m, 1h)
-    #[dna(subset = "15m, 1h")]
-    pub timeframe: Timeframe,
 }
+
+fn default_adx_period() -> usize { 14 }
 
 impl Default for AdxParams {
     fn default() -> Self {
         Self {
-            period: 14,
-            timeframe: Timeframe::T15m,
+            period: default_adx_period(),
         }
     }
 }
@@ -78,22 +155,28 @@ impl Default for AdxParams {
 pub struct BbandsParams {
     /// Chu kỳ Bollinger Bands (đồng trục với bb_atr tính squeeze_intensity trực giao & biên AbsorptionScout)
     #[dna(min = 10.0, max = 60.0, step = 2.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_bbands_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
     /// Độ rộng độ lệch chuẩn phục vụ độc quyền AbsorptionScout (squeeze_intensity đã khử triệt tiêu nbdev)
     #[dna(min = 1.5, max = 3.0, step = 0.25)]
+    #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
-    /// 🧭 Tiểu chặng 5C-4: Cắt điểm mù 239 phút của 4h, đồng bộ dải khung chiến thuật (5m, 15m, 1h)
+    /// Khung thời gian phòng nén chiến thuật (luôn bị `enforce_invariants` kẹp `>= Base` & `< macro_timeframe`)
     #[dna(subset = "5m, 15m, 1h")]
+    #[serde(default = "default_bbands_timeframe")]
     pub timeframe: Timeframe,
 }
+
+fn default_bbands_period() -> usize { 20 }
+fn default_bbands_nbdev() -> f64 { 2.0 }
+fn default_bbands_timeframe() -> Timeframe { Timeframe::T5m }
 
 impl Default for BbandsParams {
     fn default() -> Self {
         Self {
-            period: 20,
-            nbdev: 2.0,
-            timeframe: Timeframe::T15m,
+            period: default_bbands_period(),
+            nbdev: default_bbands_nbdev(),
+            timeframe: default_bbands_timeframe(),
         }
     }
 }
@@ -102,59 +185,107 @@ impl Default for BbandsParams {
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct BbandsMomentumParams {
     #[dna(min = 10.0, max = 50.0, step = 2.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_bbands_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
     #[dna(min = 1.5, max = 3.0, step = 0.25)]
+    #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
     #[dna(subset = "1m, 3m, 5m, 10m")]
+    #[serde(default = "default_bbands_timeframe")]
     pub timeframe: Timeframe,
 }
 
 impl Default for BbandsMomentumParams {
     fn default() -> Self {
         Self {
-            period: 20,
-            nbdev: 2.0,
-            timeframe: Timeframe::T5m,
+            period: default_bbands_period(),
+            nbdev: default_bbands_nbdev(),
+            timeframe: default_bbands_timeframe(),
         }
     }
 }
 
+/// 🛡️ Thước đo ATR Vi Mô Độc Quyền cho Tầng Risk (`atr_sl`)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct AtrParams {
-    /// Tiểu chặng 5C-4: Chu kỳ thước ATR vi mô (8..60, step 2 -> 26 bước, đồng bộ NAtrParams)
+pub struct AtrSlParams {
+    /// Chu kỳ thước ATR vi mô cho Stop Loss / Trailing Stop (8..60, step 2 -> 26 bước)
     #[dna(min = 8.0, max = 60.0, step = 2.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_atr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(subset = "1m, 3m, 5m")]
+    #[dna(subset = "1m, 3m, 5m, 10m")]
+    #[serde(default = "default_atr_timeframe")]
     pub timeframe: Timeframe,
 }
 
-impl Default for AtrParams {
+/// 🎯 Thước đo ATR Vi Mô Độc Quyền cho Tầng Tín Hiệu (`atr_signal`)
+#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
+pub struct AtrSignalParams {
+    /// Chu kỳ thước ATR vi mô cho tín hiệu Scanners (8..60, step 2 -> 26 bước)
+    #[dna(min = 8.0, max = 60.0, step = 2.0)]
+    #[serde(default = "default_atr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    pub period: usize,
+    #[dna(subset = "1m, 3m, 5m, 10m")]
+    #[serde(default = "default_atr_timeframe")]
+    pub timeframe: Timeframe,
+}
+
+/// Type alias tương thích ngược cho `AtrSlParams`
+pub type AtrParams = AtrSlParams;
+
+fn default_atr_period() -> usize { 14 }
+fn default_atr_timeframe() -> Timeframe { Timeframe::T5m }
+
+impl Default for AtrSlParams {
     fn default() -> Self {
         Self {
-            period: 14,
-            timeframe: Timeframe::T5m,
+            period: default_atr_period(),
+            timeframe: default_atr_timeframe(),
+        }
+    }
+}
+
+impl Default for AtrSignalParams {
+    fn default() -> Self {
+        Self {
+            period: default_atr_period(),
+            timeframe: default_atr_timeframe(),
         }
     }
 }
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct NAtrParams {
-    /// Chu kỳ NATR sàn kinh tế vĩ mô MacroFlatline (8..60, step 2; hoàn toàn trực giao với Chaos 5:50 từ Tiểu chặng 5B-Final)
+    /// Chu kỳ NATR sàn kinh tế vĩ mô MacroFlatline (8..60, step 2; chạy trên `macro_timeframe`)
     #[dna(min = 8.0, max = 60.0, step = 2.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_natr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    /// 🧭 NEO KHUNG VĨ MÔ (Tiểu chặng 5B-Final): Giữ chuẩn >= 15m và cắt điểm mù 239 phút của 4h (chỉ chọn 15m, 1h)
-    #[dna(subset = "15m, 1h")]
-    pub timeframe: Timeframe,
 }
+
+fn default_natr_period() -> usize { 14 }
 
 impl Default for NAtrParams {
     fn default() -> Self {
         Self {
-            period: 14,
-            timeframe: Timeframe::T15m,
+            period: default_natr_period(),
+        }
+    }
+}
+
+/// 🌪️ Cảm biến Bão Hỗn Loạn Vi Mô (`MicroChaos`, chạy trực tiếp trên khung `Base`, 0 độ trễ MTF)
+/// KISS 1 gen DNA duy nhất `period [3..12]` (step 1); chu kỳ nền dài luôn bằng `10 * period`.
+#[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
+pub struct MicroChaosParams {
+    #[dna(min = 3.0, max = 12.0, step = 1.0)]
+    #[serde(default = "default_micro_chaos_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    pub period: usize,
+}
+
+fn default_micro_chaos_period() -> usize { 5 }
+
+impl Default for MicroChaosParams {
+    fn default() -> Self {
+        Self {
+            period: default_micro_chaos_period(),
         }
     }
 }
@@ -163,18 +294,14 @@ impl Default for NAtrParams {
 pub struct VolMaParams {
     #[serde(default = "default_vol_ma_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[serde(default = "default_vol_ma_timeframe")]
-    pub timeframe: Timeframe,
 }
 
 fn default_vol_ma_period() -> usize { 20 }
-fn default_vol_ma_timeframe() -> Timeframe { Timeframe::T1m }
 
 impl Default for VolMaParams {
     fn default() -> Self {
         Self {
             period: default_vol_ma_period(),
-            timeframe: default_vol_ma_timeframe(),
         }
     }
 }
@@ -190,37 +317,38 @@ impl DnaMappable for VolMaParams {
     }
 }
 
-/// Cảm biến Độ lệch chuẩn Giá Vi mô Realtime trên khung cơ sở (Tiểu chặng 5C-1: 15..300 nến, Step 15 -> 19 bước)
-/// Khử hoàn toàn độ trễ đóng băng 4 phút của MTF 5m cho cả ClimaxReversal lẫn TrendPB Boundary Guard.
+/// Cảm biến Độ lệch chuẩn Giá Vi mô Realtime trên khung cơ sở `Base` (15..300 nến, Step 15 -> 19 bước).
 /// Không gắn `deny_unknown_fields` để JSON champion cũ có `"timeframe": "T5m"` vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct PriceZScoreParams {
     #[dna(min = 15.0, max = 300.0, step = 15.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_z_lookback", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub lookback: usize,
 }
+
+fn default_z_lookback() -> usize { 60 }
 
 impl Default for PriceZScoreParams {
     fn default() -> Self {
         Self {
-            lookback: 60,
+            lookback: default_z_lookback(),
         }
     }
 }
 
-/// Cảm biến Đột biến Khối lượng Vi mô Realtime trên khung cơ sở (Tiểu chặng 5C-3: 15..300 nến, Step 15 -> 19 bước)
-/// Khử độ trễ đóng băng MTF cho cả Momentum Ignition & Absorption; không gắn `deny_unknown_fields` để JSON champion cũ có `"timeframe"` vẫn deserialize sạch 100%.
+/// Cảm biến Đột biến Khối lượng Vi mô Realtime trên khung cơ sở `Base` (15..300 nến, Step 15 -> 19 bước).
+/// Dùng chung đồng bộ cho Momentum Ignition, Absorption, RangeOscillator & ClimaxReversal.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct VolZScoreParams {
     #[dna(min = 15.0, max = 300.0, step = 15.0)]
-    #[serde(deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_z_lookback", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub lookback: usize,
 }
 
 impl Default for VolZScoreParams {
     fn default() -> Self {
         Self {
-            lookback: 60,
+            lookback: default_z_lookback(),
         }
     }
 }

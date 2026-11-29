@@ -134,21 +134,28 @@ impl RiskManager {
     }
 
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub fn calculate_profit_lock_dist(
         peak_dist: f64,
         one_r: f64,
         net_be_dist: f64,
-        be_trigger_r: f64,
-        mega_trend_r: f64,
-        mega_trend_lock_ratio: f64,
+        active_be_r: f64,
+        active_lock_r: f64,
+        max_profit_lock_ratio: f64,
+        chaos_index: f64,
+        chaos_tighten_strength: f64,
+        zombie_tighten: bool,
     ) -> f64 {
         trailing::calculate_profit_lock_dist(
             peak_dist,
             one_r,
             net_be_dist,
-            be_trigger_r,
-            mega_trend_r,
-            mega_trend_lock_ratio,
+            active_be_r,
+            active_lock_r,
+            max_profit_lock_ratio,
+            chaos_index,
+            chaos_tighten_strength,
+            zombie_tighten,
         )
     }
 

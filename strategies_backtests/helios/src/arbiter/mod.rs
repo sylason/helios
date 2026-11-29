@@ -17,7 +17,7 @@ use smallvec::SmallVec;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
 use crate::config::HeliosConfigV3;
-use crate::gatekeeper::RegimeGatekeeper;
+use crate::gatekeeper::{ChaosTracker, RegimeGatekeeper};
 use crate::risk::{RiskManager, SlValidationResult};
 use tracing::info;
 
@@ -101,17 +101,40 @@ impl HeliosArbiter {
         self.process_tick_with_ledger(tick, sensors, matrix, config, debug_mode, true)
     }
 
-    /// Xử lý tick với tùy chọn `record_ledger` (Tiểu chặng 4C-1 — Phương án A2+ + P2):
-    /// - Khi `record_ledger == false && !debug_mode` (GA Optimizer): dùng `SmallVec` trên stack,
-    ///   bỏ qua hoàn toàn việc dựng `auction_ledger` / cấp phát `String` trên Heap (0-malloc fast path).
-    /// - Khi `record_ledger == true || debug_mode`: dựng đầy đủ `auction_ledger` phục vụ Audit Cards & DefenseLedger.
-    /// - Ngưỡng tự tin là 1 nguồn sự thật duy nhất tại 5 gen `min_activation_score` (`confidence > 0.0`).
+    /// Xử lý tick với tùy chọn `record_ledger` (wrapper không mang trạng thái `ChaosTracker` xuyên nến).
     pub fn process_tick_with_ledger(
         &self,
         tick: &TickContext,
         sensors: &HeliosSensors,
         matrix: &MarketMatrixV3,
         config: &HeliosConfigV3,
+        debug_mode: bool,
+        record_ledger: bool,
+    ) -> ArbiterDecision {
+        let mut temp_tracker = ChaosTracker::new();
+        self.process_tick_with_tracker(
+            tick,
+            sensors,
+            matrix,
+            config,
+            &mut temp_tracker,
+            debug_mode,
+            record_ledger,
+        )
+    }
+
+    /// Xử lý tick đầy đủ kèm `ChaosTracker` `O(1)` Schmitt Trigger (dùng trong `HeliosStrategyV3::next()`).
+    /// - Khi `record_ledger == false && !debug_mode` (GA Optimizer): dùng `SmallVec` trên stack,
+    ///   bỏ qua hoàn toàn việc dựng `auction_ledger` / cấp phát `String` trên Heap (0-malloc fast path).
+    /// - Khi `record_ledger == true || debug_mode`: dựng đầy đủ `auction_ledger` phục vụ Audit Cards & DefenseLedger.
+    /// - Ngưỡng tự tin là 1 nguồn sự thật duy nhất tại 5 gen `min_activation_score` (`confidence > 0.0`).
+    pub fn process_tick_with_tracker(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+        chaos_tracker: &mut ChaosTracker,
         debug_mode: bool,
         record_ledger: bool,
     ) -> ArbiterDecision {
@@ -122,7 +145,8 @@ impl HeliosArbiter {
         // 🛡️ TẦNG 1: CẦU DAO ĐIỀU HƯỚNG CHẾ ĐỘ THỊ TRƯỜNG (REGIME GATEKEEPER)
         // Thoát sớm O(1) nếu thị trường rơi vào tử địa (Bão Whipsaw hoặc Sàn biến động chết Flatline).
         // Triệt tiêu 100% lãng phí CPU chạy Scanners khi thị trường không thể giao dịch (EV < 0).
-        let gate_eval = RegimeGatekeeper::evaluate(tick, sensors, matrix, config);
+        let gate_eval =
+            RegimeGatekeeper::evaluate_with_tracker(tick, sensors, matrix, config, chaos_tracker);
         if !gate_eval.passed {
             if debug_mode {
                 info!(

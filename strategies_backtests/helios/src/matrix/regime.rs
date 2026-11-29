@@ -85,30 +85,79 @@ pub fn compute_directional_force(sensors: &HeliosSensors) -> Vec<f64> {
         .collect()
 }
 
-/// 🚀 3. CHỈ SỐ BÃO HỖN LOẠN WHIPSAW O(1) LIÊN TỤC KHÔNG SỐ MA THUẬT (CHẶNG 4A PA B + TIỂU CHẶNG 5B-FINAL)
-/// - Dùng `sensors.chaos_er` đồng khung & đồng chu kỳ 5 nến với `sensors.chaos_ratio` (`NATR(5)/SMA50(NATR(5))`
-///   trên `NAtrParams.timeframe`), tách biệt hoàn toàn khỏi `NAtrParams.period` (khử double-smoothing & lệch pha sóng nổ).
-/// - Đảo thứ tự `tanh` ra ngoài phép nhân: `energy = (raw_chaos - 1.0).max(0.0) * (1.0 - er.clamp(0, 1))`,
-///   `chaos_index = energy.tanh().clamp(0.0, 1.0)`. Phủ trọn dải DNA `chaos_veto_threshold [0.30..0.95]`.
-/// - Honest NaN Policy: trả `f64::NAN` khi `raw_chaos` hoặc `raw_er` không hữu hạn hoặc `raw_chaos < 0.0`.
-pub fn compute_chaos_index(sensors: &HeliosSensors) -> Vec<f64> {
+/// 🚀 3A. TÍNH 1 ĐIỂM CHỈ SỐ BÃO VI MÔ `MicroChaos` (H-V3-08 — 0 `SMA50`, 0 `sqrt`, chống chia `0` / `NaN`):
+/// - `raw_chaos = atr_short / atr_long.max(effective_friction * close)`
+/// - `chaos_index = tanh((raw_chaos - 1.0).max(0.0) * (1.0 - er_short.clamp(0.0, 1.0)))`
+/// - Miễn nhiễm 100% chia `0` / `NaN` trên 50 nến phẳng (kể cả khi `effective_friction == 0.0`).
+/// - Chỉ chặn bão giật 2 chiều (`er_short -> 0`), không chặn sóng bứt phá thẳng 1 chiều (`er_short -> 1`).
+#[inline]
+pub fn compute_chaos_point(
+    atr_short: f64,
+    atr_long: f64,
+    er_short: f64,
+    close: f64,
+    effective_friction: f64,
+) -> f64 {
+    if !atr_short.is_finite()
+        || atr_short < 0.0
+        || !atr_long.is_finite()
+        || atr_long < 0.0
+        || !er_short.is_finite()
+        || !close.is_finite()
+        || close <= 0.0
+    {
+        return f64::NAN;
+    }
+
+    let friction_floor = if effective_friction.is_finite() && effective_friction > 0.0 {
+        effective_friction * close
+    } else {
+        0.0
+    };
+    let denom = atr_long.max(friction_floor);
+    let noise = (1.0 - er_short.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+
+    if denom <= 0.0 {
+        // Trường hợp biên: fee == 0 VÀ 50 nến phẳng hoàn toàn (atr_long == 0.0)
+        // - Nếu atr_short == 0.0 (đang phẳng) hoặc noise == 0.0 (sóng thẳng 1 chiều) -> 0.0 (không NaN, không chia 0)
+        // - Nếu atr_short > 0.0 và giật 2 chiều -> bão cực đại 1.0
+        if atr_short <= 0.0 || noise <= 0.0 {
+            0.0
+        } else {
+            1.0
+        }
+    } else {
+        let raw_chaos = atr_short / denom;
+        let excess_vol = (raw_chaos - 1.0).max(0.0);
+        let energy = excess_vol * noise;
+        if energy.is_finite() {
+            energy.tanh().clamp(0.0, 1.0)
+        } else {
+            f64::NAN
+        }
+    }
+}
+
+/// 🚀 3. CHỈ SỐ BÃO HỖN LOẠN VI MÔ `MicroChaos` O(1) (H-V3-08):
+/// - Tầng 1 (`Sensors`) tính thuần 3 mảng OHLC trên khung `Base`: `micro_chaos_atr_short`, `micro_chaos_atr_long`, `micro_chaos_er`.
+/// - Tầng 2 (`MarketMatrixV3`) gắn sàn bảo vệ `effective_friction * close` chống chia `0` / `NaN` trên coin mỏng & nến phẳng.
+pub fn compute_chaos_index(sensors: &HeliosSensors, effective_friction: f64) -> Vec<f64> {
     let len = sensors.closes.len();
     let mut chaos_index = Vec::with_capacity(len);
 
     for i in 0..len {
-        let raw_chaos = sensors.chaos_ratio.get(i).copied().unwrap_or(f64::NAN);
-        let raw_er = sensors.chaos_er.get(i).copied().unwrap_or(f64::NAN);
+        let atr_short = sensors.micro_chaos_atr_short.get(i).copied().unwrap_or(f64::NAN);
+        let atr_long = sensors.micro_chaos_atr_long.get(i).copied().unwrap_or(f64::NAN);
+        let er_short = sensors.micro_chaos_er.get(i).copied().unwrap_or(f64::NAN);
+        let close = sensors.closes.get(i).copied().unwrap_or(f64::NAN);
 
-        let ch = if raw_chaos.is_finite() && raw_er.is_finite() && raw_chaos >= 0.0 {
-            let excess_vol = (raw_chaos - 1.0).max(0.0);
-            let noise = (1.0 - raw_er.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let energy = excess_vol * noise;
-            energy.tanh().clamp(0.0, 1.0)
-        } else {
-            f64::NAN
-        };
-
-        chaos_index.push(ch);
+        chaos_index.push(compute_chaos_point(
+            atr_short,
+            atr_long,
+            er_short,
+            close,
+            effective_friction,
+        ));
     }
 
     chaos_index

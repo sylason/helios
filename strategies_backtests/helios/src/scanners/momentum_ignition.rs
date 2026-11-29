@@ -90,7 +90,8 @@ impl TacticalScanner for MomentumIgnitionScanner {
         let prev_bb_mom_u = sensors.bb_mom_upper.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_atr = sensors.bb_mom_atr.get(prev_i).copied().unwrap_or(f64::NAN);
-        let atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+        let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
+        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         let open = tick.opens().get(i).copied().unwrap_or(f64::NAN);
         let high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
@@ -115,8 +116,10 @@ impl TacticalScanner for MomentumIgnitionScanner {
             || prev_close <= 1e-12
             || !candle_range.is_finite()
             || candle_range <= 1e-12
-            || !atr.is_finite()
-            || atr <= 0.0
+            || !atr_signal.is_finite()
+            || atr_signal <= 0.0
+            || !atr_sl.is_finite()
+            || atr_sl <= 0.0
         {
             return None;
         }
@@ -140,11 +143,11 @@ impl TacticalScanner for MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // BƯỚC 2: 1 THƯỚC `base_equiv_atr`, `RegCLV` & TRẦN `true_range`
+        // BƯỚC 2: 1 THƯỚC `base_equiv_atr` TỪ `atr_signal`, `RegCLV` & TRẦN `true_range`
         // =====================================================================
-        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
-        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
-        let base_equiv_atr = atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
+        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
+        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
         if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
             return None;
         }
@@ -243,8 +246,8 @@ impl TacticalScanner for MomentumIgnitionScanner {
             return None;
         }
 
-        // Đặt Stop Loss cấu trúc bảo vệ dưới đáy / trên đỉnh cây nến kích hoạt
-        let buffer = atr * buffer_mult;
+        // Đặt Stop Loss cấu trúc bảo vệ dưới đáy / trên đỉnh cây nến kích hoạt (dùng `atr_sl` độc quyền Tầng Risk)
+        let buffer = atr_sl * buffer_mult;
         let raw_sl = match signal_type {
             SignalType::Long => low - buffer,
             SignalType::Short => high + buffer,

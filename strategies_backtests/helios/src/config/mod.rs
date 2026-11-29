@@ -14,28 +14,133 @@ pub use risk::*;
 
 pub use crate::matrix::MatrixConfig;
 
+use ferro_trade::data::Timeframe;
 use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 use serde::Deserialize;
 
-/// CẤU TRÚC TỔNG THỂ (Root Config V3.3)
+/// Thang khung thời gian tăng dần dùng cho khóa bất biến `Vi mô (>= Base) < Vĩ mô` (PA A1.5).
+const ORDERED_TIMEFRAMES: &[Timeframe] = &[
+    Timeframe::T1s,
+    Timeframe::T5s,
+    Timeframe::T15s,
+    Timeframe::T1m,
+    Timeframe::T3m,
+    Timeframe::T5m,
+    Timeframe::T10m,
+    Timeframe::T15m,
+    Timeframe::T30m,
+    Timeframe::T1h,
+    Timeframe::T2h,
+    Timeframe::T3h,
+    Timeframe::T4h,
+    Timeframe::T6h,
+    Timeframe::T12h,
+    Timeframe::T1d,
+];
+
+/// Trả về khung thời gian lớn nhất nhỏ hơn nghiêm ngặt `upper` (fallback `Timeframe::T1s`).
+#[inline]
+fn prev_timeframe_strictly_below(upper: Timeframe) -> Timeframe {
+    ORDERED_TIMEFRAMES
+        .iter()
+        .rev()
+        .copied()
+        .find(|&tf| tf < upper)
+        .unwrap_or(Timeframe::T1s)
+}
+
+/// Trả về khung thời gian nhỏ nhất lớn hơn nghiêm ngặt `lower` (fallback `Timeframe::T1d`).
+#[inline]
+fn next_timeframe_strictly_above(lower: Timeframe) -> Timeframe {
+    ORDERED_TIMEFRAMES
+        .iter()
+        .copied()
+        .find(|&tf| tf > lower)
+        .unwrap_or(Timeframe::T1d)
+}
+
+/// CẤU TRÚC TỔNG THỂ (Root Config V3.4 — PA A1.5 & Soft-Lock FlashCrash PA T1)
 #[derive(Debug, Clone, Deserialize, Default, DnaMappableMacro)]
 pub struct HeliosConfigV3 {
     #[dna(nest)]
+    #[serde(default)]
     pub indicators: IndicatorsConfig,
     #[dna(nest)]
+    #[serde(default)]
     pub matrix: MatrixConfig,
     #[dna(nest)]
+    #[serde(default)]
     pub arbiter: ArbiterConfig,
     #[dna(nest)]
+    #[serde(default)]
     pub tactical_sniper: TacticalSniperConfig,
     #[dna(nest)]
+    #[serde(default)]
     pub risk_management: RiskManagementConfig,
     #[serde(default)]
     #[dna(nest)]
     pub macro_regime: MacroRegimeConfig,
-    #[dna(nest)]
+    /// [PA T1 — Soft-Lock, H-V3-07]: Tạm ngắt khỏi DNA (giải phóng 2 gen thừa), giữ vỏ cho khiên Live `[FUTURE-LIVE-01]`
+    #[dna(skip)]
     #[serde(default)]
     pub circuit_breaker: FlashCrashBreakerConfig,
+}
+
+impl HeliosConfigV3 {
+    /// 🛡️ PA A1.5 — Hàm khóa bất biến tập trung (gọi tại `update_from_dna()`, `init()`, và `AssetActor::apply_dna()`):
+    /// 1. Khóa `macro_timeframe >= T15m` và ép toàn bộ khung Vi mô (`bbands`, `bbands_momentum`, `atr_sl`, `atr_signal`)
+    ///    luôn nhỏ hơn nghiêm ngặt `macro_timeframe`.
+    /// 2. Khóa `short_period < long_period` cho cả `kama_trend` và `kama_reversal`.
+    pub fn enforce_invariants(&mut self) {
+        self.enforce_invariants_for_base(None);
+    }
+
+    /// 🛡️ PA A1.5 — Khóa bất biến đầy đủ kèm khung dữ liệu cơ sở `base_tf`:
+    /// Đảm bảo bất biến kép **`Vi mô (>= Base) < Vĩ mô`** trên mọi khung dữ liệu gốc (`1m`, `5m`, `15m`, ...).
+    pub fn enforce_invariants_for_base(&mut self, base_tf: Option<Timeframe>) {
+        // 1. Bảo đảm Vĩ mô >= T15m và luôn lớn hơn nghiêm ngặt Base (nếu biết Base)
+        if self.indicators.macro_timeframe < Timeframe::T15m {
+            self.indicators.macro_timeframe = Timeframe::T15m;
+        }
+        if let Some(base) = base_tf {
+            if self.indicators.macro_timeframe <= base {
+                self.indicators.macro_timeframe = next_timeframe_strictly_above(base).max(Timeframe::T15m);
+            }
+        }
+
+        let macro_tf = self.indicators.macro_timeframe;
+        let max_micro_tf = prev_timeframe_strictly_below(macro_tf);
+
+        // 3. Ép toàn bộ khung Vi mô thỏa mãn: Base <= micro_tf < macro_tf
+        let clamp_micro = |tf: &mut Timeframe| {
+            if let Some(base) = base_tf {
+                if *tf < base {
+                    *tf = base;
+                }
+            }
+            if *tf >= macro_tf {
+                *tf = max_micro_tf;
+            }
+            if let Some(base) = base_tf {
+                if *tf < base {
+                    *tf = base;
+                }
+            }
+        };
+
+        clamp_micro(&mut self.indicators.bbands.timeframe);
+        clamp_micro(&mut self.indicators.bbands_momentum.timeframe);
+        clamp_micro(&mut self.indicators.atr_sl.timeframe);
+        clamp_micro(&mut self.indicators.atr_signal.timeframe);
+
+        // 4. Phòng vệ bất biến KAMA: short_period < long_period
+        if self.indicators.kama_trend.short_period >= self.indicators.kama_trend.long_period {
+            self.indicators.kama_trend.long_period = self.indicators.kama_trend.short_period + 2;
+        }
+        if self.indicators.kama_reversal.short_period >= self.indicators.kama_reversal.long_period {
+            self.indicators.kama_reversal.long_period = self.indicators.kama_reversal.short_period + 2;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -46,174 +151,153 @@ mod tests {
     #[test]
     fn test_helios_config_v3_default_has_no_zero_periods() {
         let config = HeliosConfigV3::default();
-        assert!(config.indicators.kama.short_period > 0);
-        assert!(config.indicators.kama.long_period > 0);
-        assert!(config.indicators.kama.short_period < config.indicators.kama.long_period);
+        assert!(config.indicators.kama_trend.short_period > 0);
+        assert!(config.indicators.kama_trend.long_period > 0);
+        assert!(config.indicators.kama_trend.short_period < config.indicators.kama_trend.long_period);
+        assert!(config.indicators.kama_reversal.short_period > 0);
+        assert!(config.indicators.kama_reversal.long_period > 0);
+        assert!(config.indicators.kama_reversal.short_period < config.indicators.kama_reversal.long_period);
         assert!(config.indicators.adx.period > 0);
         assert!(config.indicators.bbands.period > 0);
         assert!(config.indicators.bbands.nbdev > 0.0);
-        assert!(config.indicators.atr.period > 0);
+        assert!(config.indicators.atr_sl.period > 0);
+        assert!(config.indicators.atr_signal.period > 0);
         assert!(config.indicators.natr.period > 0);
+        assert!(config.indicators.micro_chaos.period > 0);
         assert!(config.indicators.vol_ma.period > 0);
-        assert!(config.indicators.price_z_score.lookback > 0);
+        assert!(config.indicators.price_z_trend.lookback > 0);
+        assert!(config.indicators.price_z_reversal.lookback > 0);
         assert!(config.indicators.vol_z_score.lookback > 0);
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
-        assert!(config.risk_management.risk_base.risk_per_trade_pct > 0.0);
+        assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 4);
+        assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
+        assert!(config.indicators.bbands_momentum.timeframe < config.indicators.macro_timeframe);
+        assert!(config.indicators.atr_sl.timeframe < config.indicators.macro_timeframe);
+        assert!(config.indicators.atr_signal.timeframe < config.indicators.macro_timeframe);
         assert!(config.risk_management.risk_base.max_margin_pct > 0.0);
         assert!(config.risk_management.risk_base.defense_scale > 0.0);
-        assert!(config.risk_management.stop_management.max_stagnant_hold_bars > 0);
-        assert!(
-            config.risk_management.stop_management.be_trigger_r
-                < config.risk_management.stop_management.mega_trend_r
-        );
+        assert!((config.risk_management.risk_base.max_margin_loss_ratio - 0.20).abs() < 1e-12);
+        assert!(config.risk_management.stop_management.max_stagnant_hold_mins > 0.0);
+        assert!(config.risk_management.stop_management.trend_be_trigger_r > 0.0);
+        assert!(config.risk_management.stop_management.reversion_be_trigger_r > 0.0);
+        assert!(config.risk_management.stop_management.trend_lock_r > 0.0);
+        assert!(config.risk_management.stop_management.reversion_lock_r > 0.0);
+    }
+
+    #[test]
+    fn test_enforce_invariants_micro_below_macro_for_1m_5m_15m() {
+        // 1. Base 1m: macro = 15m, bbands = 1h -> bbands bị ép < 15m (T10m)
+        let mut cfg_1m = HeliosConfigV3::default();
+        cfg_1m.indicators.macro_timeframe = Timeframe::T15m;
+        cfg_1m.indicators.bbands.timeframe = Timeframe::T1h;
+        cfg_1m.enforce_invariants_for_base(Some(Timeframe::T1m));
+        assert_eq!(cfg_1m.indicators.macro_timeframe, Timeframe::T15m);
+        assert!(cfg_1m.indicators.bbands.timeframe >= Timeframe::T1m);
+        assert!(cfg_1m.indicators.bbands.timeframe < cfg_1m.indicators.macro_timeframe);
+
+        // 2. Base 5m: atr_sl = 1m (< Base), bbands = 1h (>= Macro) -> ép về [5m, 15m)
+        let mut cfg_5m = HeliosConfigV3::default();
+        cfg_5m.indicators.macro_timeframe = Timeframe::T15m;
+        cfg_5m.indicators.atr_sl.timeframe = Timeframe::T1m;
+        cfg_5m.indicators.atr_signal.timeframe = Timeframe::T3m;
+        cfg_5m.indicators.bbands.timeframe = Timeframe::T1h;
+        cfg_5m.enforce_invariants_for_base(Some(Timeframe::T5m));
+        assert_eq!(cfg_5m.indicators.macro_timeframe, Timeframe::T15m);
+        assert!(cfg_5m.indicators.atr_sl.timeframe >= Timeframe::T5m);
+        assert!(cfg_5m.indicators.atr_sl.timeframe < cfg_5m.indicators.macro_timeframe);
+        assert!(cfg_5m.indicators.atr_signal.timeframe >= Timeframe::T5m);
+        assert!(cfg_5m.indicators.atr_signal.timeframe < cfg_5m.indicators.macro_timeframe);
+        assert!(cfg_5m.indicators.bbands.timeframe >= Timeframe::T5m);
+        assert!(cfg_5m.indicators.bbands.timeframe < cfg_5m.indicators.macro_timeframe);
+
+        // 3. Base 15m: macro = 15m (== Base) -> nâng lên 30m; toàn bộ Vi mô bị ép == 15m (< 30m)
+        let mut cfg_15m = HeliosConfigV3::default();
+        cfg_15m.indicators.macro_timeframe = Timeframe::T15m;
+        cfg_15m.indicators.atr_sl.timeframe = Timeframe::T5m;
+        cfg_15m.indicators.bbands.timeframe = Timeframe::T1h;
+        cfg_15m.enforce_invariants_for_base(Some(Timeframe::T15m));
+        assert_eq!(cfg_15m.indicators.macro_timeframe, Timeframe::T30m);
+        assert_eq!(cfg_15m.indicators.atr_sl.timeframe, Timeframe::T15m);
+        assert_eq!(cfg_15m.indicators.atr_signal.timeframe, Timeframe::T15m);
+        assert_eq!(cfg_15m.indicators.bbands.timeframe, Timeframe::T15m);
+        assert_eq!(cfg_15m.indicators.bbands_momentum.timeframe, Timeframe::T15m);
     }
 
     #[test]
     fn test_price_and_vol_zscore_params_dna_independence() {
-        // Tiểu chặng 5C-1 & 5C-3: PriceZScoreParams và VolZScoreParams đều chạy realtime trên base_tf (DNA_WIDTH = 1: chỉ lookback 15..300 step 15)
         assert_eq!(PriceZScoreParams::DNA_WIDTH, 1);
         assert_eq!(VolZScoreParams::DNA_WIDTH, 1);
-        assert_eq!(AtrParams::DNA_WIDTH, 2);
+        assert_eq!(AtrSlParams::DNA_WIDTH, 2);
+        assert_eq!(AtrSignalParams::DNA_WIDTH, 2);
+        assert_eq!(MicroChaosParams::DNA_WIDTH, 1);
+        assert_eq!(KamaParams::DNA_WIDTH, 2);
+        assert_eq!(AdxParams::DNA_WIDTH, 1);
+        assert_eq!(NAtrParams::DNA_WIDTH, 1);
 
-        // Kiểm tra parameter definitions
-        let p_defs = PriceZScoreParams::parameter_defs();
-        assert_eq!(p_defs.len(), 1);
-        assert_eq!(p_defs[0].0, "lookback");
-
-        let v_defs = VolZScoreParams::parameter_defs();
-        assert_eq!(v_defs.len(), 1);
-        assert_eq!(v_defs[0].0, "lookback");
-
-        // Kiểm tra IndicatorsConfig có chứa các khóa độc lập
         let ind_defs = IndicatorsConfig::parameter_defs();
-        let has_price_lookback = ind_defs.iter().any(|(k, _)| k == "price_z_score.lookback");
-        let has_price_tf = ind_defs.iter().any(|(k, _)| k == "price_z_score.timeframe");
-        let has_vol_lookback = ind_defs.iter().any(|(k, _)| k == "vol_z_score.lookback");
-        let has_vol_tf = ind_defs.iter().any(|(k, _)| k == "vol_z_score.timeframe");
+        assert!(ind_defs.iter().any(|(k, _)| k == "macro_timeframe"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "price_z_trend.lookback"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "price_z_reversal.lookback"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "vol_z_score.lookback"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "micro_chaos.period"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "atr_sl.period"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "atr_signal.period"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "adx.timeframe"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "natr.timeframe"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "kama_trend.timeframe"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "kama_reversal.timeframe"));
 
-        assert!(has_price_lookback, "Phải có indicators.price_z_score.lookback");
-        assert!(!has_price_tf, "Tiểu chặng 5C-1: PriceZScore chạy realtime trên base_tf, không còn gen timeframe!");
-        assert!(has_vol_lookback, "Phải có indicators.vol_z_score.lookback");
-        assert!(!has_vol_tf, "Tiểu chặng 5C-3: VolZScore chạy realtime trên base_tf, không còn gen timeframe!");
+        // Kiểm tra PA T1 Soft-Lock: circuit_breaker không còn nằm trong DNA
+        let root_defs = HeliosConfigV3::parameter_defs();
+        assert!(!root_defs.iter().any(|(k, _)| k.starts_with("circuit_breaker.")));
+        // Kiểm tra [H-V3-23]: 3 field Gatekeeper đã thuộc macro_regime, không còn trong arbiter
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.chaos_veto_threshold"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_natr_friction_mult"));
+        assert!(!root_defs.iter().any(|(k, _)| k.starts_with("arbiter.")));
     }
 
     #[test]
-    fn test_micro_sensors_timeframe_subset() {
-        // Tiểu chặng 5C-1: PriceZScoreParams không còn gen timeframe (luôn chạy realtime trên base_tf),
-        // kiểm tra dải lookback (15..300, step 15 -> 19 bước chẵn)
-        let p_defs = PriceZScoreParams::parameter_defs();
-        match &p_defs[0].1 {
+    fn test_macro_and_micro_sensors_timeframe_subsets() {
+        let ind_defs = IndicatorsConfig::parameter_defs();
+
+        // 1. macro_timeframe chung phải gồm 15m, 30m, 1h, 2h, 4h
+        let macro_tf_def = ind_defs.iter().find(|(k, _)| k == "macro_timeframe").unwrap();
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &macro_tf_def.1 {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert_eq!(str_values, vec!["15m", "30m", "1h", "2h", "4h"]);
+        } else {
+            panic!("macro_timeframe phải là ParamDefinition::Options");
+        }
+
+        // 2. MicroChaosParams: 1 gen period [3..12, step 1]
+        let mc_defs = MicroChaosParams::parameter_defs();
+        assert_eq!(mc_defs.len(), 1);
+        match &mc_defs[0].1 {
+            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
+                assert!((*min - 3.0).abs() < 1e-12);
+                assert!((*max - 12.0).abs() < 1e-12);
+                assert!((step.unwrap() - 1.0).abs() < 1e-12);
+            }
+            _ => panic!("MicroChaosParams.period phải là ParamDefinition::Range"),
+        }
+
+        // 3. MacroRegimeConfig.min_trending_adx hạ trần từ 45.0 xuống 35.0 ([H-V3-09])
+        let mr_defs = MacroRegimeConfig::parameter_defs();
+        let adx_def = mr_defs.iter().find(|(k, _)| k == "min_trending_adx").unwrap();
+        match &adx_def.1 {
             ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
                 assert!((*min - 15.0).abs() < 1e-12);
-                assert!((*max - 300.0).abs() < 1e-12);
-                assert!((step.unwrap() - 15.0).abs() < 1e-12);
+                assert!((*max - 35.0).abs() < 1e-12);
+                assert!((step.unwrap() - 2.5).abs() < 1e-12);
             }
-            _ => panic!("PriceZScoreParams.lookback phải là ParamDefinition::Range"),
-        }
-
-        // Tiểu chặng 5C-3: VolZScoreParams không còn gen timeframe (luôn chạy realtime trên base_tf),
-        // kiểm tra dải lookback (15..300, step 15 -> 19 bước chẵn)
-        let v_defs = VolZScoreParams::parameter_defs();
-        match &v_defs[0].1 {
-            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - 15.0).abs() < 1e-12);
-                assert!((*max - 300.0).abs() < 1e-12);
-                assert!((step.unwrap() - 15.0).abs() < 1e-12);
-            }
-            _ => panic!("VolZScoreParams.lookback phải là ParamDefinition::Range"),
-        }
-
-        // Tiểu chặng 5C-4: BbandsParams cắt điểm mù 4h -> chỉ giữ 5m, 15m, 1h
-        let bb_defs = BbandsParams::parameter_defs();
-        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &bb_defs[2].1 {
-            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert!(str_values.contains(&"5m"));
-            assert!(str_values.contains(&"15m"));
-            assert!(str_values.contains(&"1h"));
-            assert!(!str_values.contains(&"4h"), "BbandsParams không được chứa 4h (Tiểu chặng 5C-4 cắt điểm mù 239m)");
-            assert_eq!(str_values.len(), 3);
-        } else {
-            panic!("BbandsParams::timeframe phải là ParamDefinition::Options");
-        }
-
-        // Tiểu chặng 5C-4: AtrParams.period (8..60, step 2) & subset 1m, 3m, 5m
-        let atr_defs = AtrParams::parameter_defs();
-        match &atr_defs[0].1 {
-            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - 8.0).abs() < 1e-12);
-                assert!((*max - 60.0).abs() < 1e-12);
-                assert!((step.unwrap() - 2.0).abs() < 1e-12);
-            }
-            _ => panic!("AtrParams.period phải là ParamDefinition::Range"),
-        }
-        let atr_tf_def = &atr_defs[1].1;
-        if let ferro_trade::optimizer::ParamDefinition::Options { values } = atr_tf_def {
-            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert!(str_values.contains(&"1m"));
-            assert!(str_values.contains(&"3m"));
-            assert!(str_values.contains(&"5m"));
-            assert!(!str_values.contains(&"1h"), "AtrParams không được chứa 1h");
-            assert!(!str_values.contains(&"4h"), "AtrParams không được chứa 4h");
-        } else {
-            panic!("timeframe phải là ParamDefinition::Options");
-        }
-
-        let natr_defs = NAtrParams::parameter_defs();
-        let natr_tf_def = &natr_defs[1].1;
-        if let ferro_trade::optimizer::ParamDefinition::Options { values } = natr_tf_def {
-            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert!(str_values.contains(&"15m"));
-            assert!(str_values.contains(&"1h"));
-            assert!(!str_values.contains(&"4h"), "NAtrParams không được chứa 4h (Tiểu chặng 5B-Final cắt điểm mù 239m)");
-            assert!(!str_values.contains(&"1m"), "NAtrParams không được chứa 1m");
-            assert!(!str_values.contains(&"5m"), "NAtrParams không được chứa 5m");
-        } else {
-            panic!("timeframe phải là ParamDefinition::Options");
-        }
-
-        // 🧭 Tiểu chặng 5B-Final: Neo Vĩ mô đồng nhất cho AdxParams (15m, 1h — không chứa 1m/5m và cắt điểm mù 4h)
-        let adx_defs = AdxParams::parameter_defs();
-        let adx_tf_def = &adx_defs[1].1;
-        if let ferro_trade::optimizer::ParamDefinition::Options { values } = adx_tf_def {
-            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert!(str_values.contains(&"15m"));
-            assert!(str_values.contains(&"1h"));
-            assert!(!str_values.contains(&"4h"), "AdxParams không được chứa 4h (Tiểu chặng 5B-Final cắt điểm mù 239m)");
-            assert!(!str_values.contains(&"1m"), "AdxParams không được chứa 1m");
-            assert!(!str_values.contains(&"5m"), "AdxParams không được chứa 5m");
-        } else {
-            panic!("AdxParams::timeframe phải là ParamDefinition::Options");
-        }
-
-        // Bất biến KamaParams: short_period.max (18) < long_period.min (20) & neo Vĩ mô 15m, 1h (Tiểu chặng 5C-2 cắt điểm mù 4h)
-        let kama_defs = KamaParams::parameter_defs();
-        match (&kama_defs[0].1, &kama_defs[1].1) {
-            (
-                ferro_trade::optimizer::ParamDefinition::Range { min: s_min, max: s_max, step: s_step },
-                ferro_trade::optimizer::ParamDefinition::Range { min: l_min, .. },
-            ) => {
-                assert!((*s_min - 6.0).abs() < 1e-12);
-                assert!((*s_max - 18.0).abs() < 1e-12);
-                assert!((s_step.unwrap() - 2.0).abs() < 1e-12);
-                assert!(*s_max < *l_min, "KamaParams::short_period.max phải nhỏ hơn long_period.min");
-            }
-            other => panic!("KamaParams period phải là Range, nhận {:?}", other),
-        }
-        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &kama_defs[2].1 {
-            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert!(str_values.contains(&"15m"));
-            assert!(str_values.contains(&"1h"));
-            assert!(!str_values.contains(&"4h"), "KamaParams không được chứa 4h (Tiểu chặng 5C-2 đồng bộ 15m/1h với Adx & NAtr)");
-            assert!(!str_values.contains(&"1m"), "KamaParams không được chứa 1m");
-            assert!(!str_values.contains(&"5m"), "KamaParams không được chứa 5m");
-        } else {
-            panic!("KamaParams::timeframe phải là ParamDefinition::Options");
+            _ => panic!("min_trending_adx phải là ParamDefinition::Range"),
         }
     }
 
     #[test]
     fn test_legacy_kama_slope_json_aliases_deserialize_cleanly() {
-        // Hỗ trợ ngược các file JSON champion cũ chứa kama_slope_scale_atr & tên biến slope cũ
+        // Hỗ trợ ngược các file JSON champion cũ chứa kama_slope_scale_atr, anomaly & tên biến cũ
         let raw_json = serde_json::json!({
             "matrix": { "kama_slope_scale_atr": 0.20 },
             "tactical_sniper": {
@@ -236,6 +320,7 @@ mod tests {
                     "max_initial_sl_pct": 0.15,
                     "z_score_threshold": 2.0,
                     "min_reversal_displacement": 0.5,
+                    "climax_vol_threshold": 2.25,
                     "wick_sl_buffer_atr": 0.5,
                     "max_adverse_kama_slope": 0.45
                 },
@@ -264,6 +349,7 @@ mod tests {
         assert!((parsed.momentum.max_adverse_force - 0.12).abs() < 1e-12);
         assert!((parsed.range.max_adverse_force - 0.22).abs() < 1e-12);
         assert!((parsed.reversal.max_adverse_force - 0.45).abs() < 1e-12);
+        assert!((parsed.reversal.climax_vol_z_threshold - 2.25).abs() < 1e-12);
         assert!((parsed.absorption.max_adverse_force - 0.18).abs() < 1e-12);
     }
 
@@ -271,6 +357,7 @@ mod tests {
     fn test_legacy_risk_base_json_backward_compatibility() {
         let legacy_json = serde_json::json!({
             "percent_per_trade": 0.20,
+            "risk_per_trade_pct": 0.015,
             "max_cap_fraction": 0.25,
             "nuke_leverage": 50.0,
             "sl_min_dist_pct": 0.005,
@@ -280,12 +367,9 @@ mod tests {
             "taker_fee_rate": 0.0004
         });
         let parsed: RiskBaseParams = serde_json::from_value(legacy_json).unwrap();
-        assert!(
-            (parsed.risk_per_trade_pct - 0.015).abs() < 1e-12,
-            "Không được map nhầm percent_per_trade (0.20 ký quỹ) sang risk_per_trade_pct!"
-        );
         assert!((parsed.max_margin_pct - 0.25).abs() < 1e-12);
         assert!((parsed.defense_scale - 1.0).abs() < 1e-12);
+        assert!((parsed.max_margin_loss_ratio - 0.20).abs() < 1e-12);
         assert_eq!(parsed.live_spread_pct, 0.0);
     }
 
@@ -299,9 +383,12 @@ mod tests {
             "base_be_roe_trigger": 0.10,
             "be_atr_trigger_trend": 2.0,
             "be_buffer_atr_trend": 1.0,
+            "be_trigger_r": 1.35,
+            "range_be_trigger_r": 0.65,
             "tsl_atr_tight": 1.25,
             "tsl_atr_normal": 2.25,
             "tsl_atr_loose": 3.75,
+            "mega_trend_r": 4.25,
             "mega_trend_pnl_trigger": 0.05,
             "mega_trend_lock_ratio": 0.60,
             "mega_trend_min_lock_roe": 0.20,
@@ -312,19 +399,17 @@ mod tests {
             "dynamic_tp_min_gain_pct": 0.002
         });
         let parsed: RiskStopParams = serde_json::from_value(legacy_stop_json).unwrap();
-        assert_eq!(RiskStopParams::DNA_WIDTH, 8);
-        assert!((parsed.be_trigger_r - 1.20).abs() < 1e-12);
-        assert!((parsed.range_be_trigger_r - 0.70).abs() < 1e-12);
-        // Xác minh alias tương thích ngược từ `tp_be_ratio` sang `range_be_trigger_r`
+        assert_eq!(RiskStopParams::DNA_WIDTH, 7);
+        assert!((parsed.trend_be_trigger_r - 1.35).abs() < 1e-12);
+        assert!((parsed.reversion_be_trigger_r - 0.65).abs() < 1e-12);
         let alias_parsed: RiskStopParams =
-            serde_json::from_value(serde_json::json!({ "tp_be_ratio": 0.65 })).unwrap();
-        assert!((alias_parsed.range_be_trigger_r - 0.65).abs() < 1e-12);
-        assert!((parsed.mega_trend_r - 3.50).abs() < 1e-12);
-        assert!((parsed.mega_trend_lock_ratio - 0.60).abs() < 1e-12);
-        assert!((parsed.tsl_atr_tight - 1.25).abs() < 1e-12);
-        assert!((parsed.tsl_atr_normal - 2.25).abs() < 1e-12);
-        assert!((parsed.tsl_atr_loose - 3.75).abs() < 1e-12);
-        assert_eq!(parsed.max_stagnant_hold_bars, 240);
+            serde_json::from_value(serde_json::json!({ "tp_be_ratio": 0.75 })).unwrap();
+        assert!((alias_parsed.reversion_be_trigger_r - 0.75).abs() < 1e-12);
+        assert!((parsed.trend_lock_r - 4.25).abs() < 1e-12);
+        assert!((parsed.reversion_lock_r - 1.00).abs() < 1e-12);
+        assert!((parsed.max_profit_lock_ratio - 0.60).abs() < 1e-12);
+        assert!((parsed.chaos_tighten_strength - 0.40).abs() < 1e-12);
+        assert!((parsed.max_stagnant_hold_mins - 240.0).abs() < 1e-12);
 
         for id in [
             crate::types::ScannerId::TrendPullback,

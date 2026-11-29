@@ -12,16 +12,24 @@ pub fn mock_sensors_default(len: usize, base_price: f64) -> HeliosSensors {
     s.lows = Arc::new(vec![base_price * 0.998; len]);
     s.volumes = Arc::new(vec![1000.0; len]);
     s.natr = Arc::new(vec![1.5; len]);
-    s.z_score = Arc::new(vec![0.0; len]);
+    s.micro_chaos_atr_short = Arc::new(vec![base_price * 0.002; len]);
+    s.micro_chaos_atr_long = Arc::new(vec![base_price * 0.002; len]);
+    s.micro_chaos_er = Arc::new(vec![0.5; len]);
+    s.z_score_trend = Arc::new(vec![0.0; len]);
+    s.z_score_reversal = Arc::new(vec![0.0; len]);
     s.vol_z_score = Arc::new(vec![0.0; len]);
     s.adx = Arc::new(vec![20.0; len]);
     s.pdi = Arc::new(vec![20.0; len]);
     s.mdi = Arc::new(vec![20.0; len]);
-    s.kama_mid = Arc::new(vec![base_price; len]);
+    s.kama_trend = Arc::new(vec![base_price; len]);
+    s.kama_trend_atr = Arc::new(vec![base_price * 0.01; len]);
+    s.kama_reversal = Arc::new(vec![base_price; len]);
+    s.kama_reversal_atr = Arc::new(vec![base_price * 0.01; len]);
     s.bb_upper = Arc::new(vec![base_price * 1.01; len]);
     s.bb_middle = Arc::new(vec![base_price; len]);
     s.bb_lower = Arc::new(vec![base_price * 0.99; len]);
     s.atr_sl = Arc::new(vec![base_price * 0.005; len]);
+    s.atr_signal = Arc::new(vec![base_price * 0.005; len]);
     s
 }
 

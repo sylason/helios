@@ -58,9 +58,9 @@ impl TacticalScanner for RangeOscScanner {
             || !range_cfg.dead_zone_ratio.is_finite()
             || !range_cfg.min_clv.is_finite()
             || !range_cfg.breakout_vol_z.is_finite()
+            || !range_cfg.box_shock_atr_threshold.is_finite()
             || !range_cfg.min_activation_score.is_finite()
             || !range_cfg.min_rr_ratio.is_finite()
-            || !config.circuit_breaker.shock_atr_threshold.is_finite()
         {
             return None;
         }
@@ -76,7 +76,8 @@ impl TacticalScanner for RangeOscScanner {
         let low = lows.get(i).copied().unwrap_or(f64::NAN);
         let close = closes.get(i).copied().unwrap_or(f64::NAN);
         let candle_range = high - low;
-        let current_atr = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+        let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
+        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         // Chốt <= 1e-12 thay cho .max(1e-5) để bảo toàn độ chính xác RegCLV/SL cho cả token giá siêu nhỏ ($0.000010)
         if !open.is_finite()
@@ -88,16 +89,19 @@ impl TacticalScanner for RangeOscScanner {
             || close <= 1e-12
             || !candle_range.is_finite()
             || candle_range <= 1e-12
-            || !current_atr.is_finite()
-            || current_atr <= 0.0
+            || !atr_signal.is_finite()
+            || atr_signal <= 0.0
+            || !atr_sl.is_finite()
+            || atr_sl <= 0.0
         {
             return None;
         }
 
-        // Quy đổi ATR xuống khung cơ sở theo căn bậc hai thời gian (DRY 100% với 5C-1/5C-2/5C-3/AbsorptionScout)
-        let atr_tf_mins = config.indicators.atr.timeframe.to_minutes().max(1) as f64;
-        let base_tf_mins = (sensors.base_bar_secs_or(tick) / 60.0).max(1.0 / 60.0);
-        let base_equiv_atr = current_atr / (atr_tf_mins / base_tf_mins).max(1.0).sqrt();
+        // Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` (tách biệt hoàn toàn `atr_sl` Tầng Risk)
+        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
+        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
+        let atr_sig_scale = (atr_sig_secs / base_secs).max(1.0).sqrt();
+        let base_equiv_atr = atr_signal / atr_sig_scale;
         if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
             return None;
         }
@@ -125,19 +129,39 @@ impl TacticalScanner for RangeOscScanner {
         // BƯỚC 2: XÁC LẬP HỘP CỐ ĐỊNH [VAL, VAH] & BẰNG CHỨNG ĐI NGANG QUA TRỤC POC
         // =========================================================================
         // Quét cửa sổ cơ sở (i - lookback)..(i - 1) để mốc cản gốc không bị nến i - 1 làm méo (bảo toàn Spring/UTAD 1–2 nến)
-        // Guard 7 [H-V2-08] ("Hộp sạch sau cú sốc"): Dùng chung ngưỡng sốc động học của FlashCrashBreaker
-        // (0 số ma thuật, 0 gen mới). Nếu xuất hiện cây nến sốc có `(h - l) >= shock_thresh * base_equiv_atr`,
-        // cắt bỏ quá khứ từ `shock_idx` trở về trước; nếu đoạn sau cú sốc `< 10` nến -> đứng ngoài chờ hộp mới.
+        // Guard 7 [H-V3-19] ("Hộp sạch sau cú sốc"): Dùng gen riêng `box_shock_atr_threshold` trong `TacticalRangeParams`
+        // (tách sạch khỏi `FlashCrashBreaker`) và so sánh `True Range(idx)` với `atr_signal[idx - 1]` đúng trục thời gian.
+        // Nếu xuất hiện nến sốc -> cắt bỏ quá khứ từ `idx` trở về trước; nếu đoạn sau cú sốc `< 10` nến -> đứng ngoài chờ hộp mới.
         let base_end = prev_idx;
-        let shock_thresh = config.circuit_breaker.shock_atr_threshold.clamp(3.50, 10.00);
-        let shock_range_limit = shock_thresh * base_equiv_atr;
+        let shock_thresh = range_cfg.box_shock_atr_threshold.clamp(3.50, 10.00);
         let mut box_start = i - lookback;
         for idx in ((i - lookback)..base_end).rev() {
             let h = highs.get(idx).copied().unwrap_or(f64::NAN);
             let l = lows.get(idx).copied().unwrap_or(f64::NAN);
-            if h.is_finite() && l.is_finite() && (h - l) >= shock_range_limit {
-                box_start = idx + 1;
-                break;
+            if !h.is_finite() || !l.is_finite() || h < l {
+                continue;
+            }
+            let tr = if idx > 0 {
+                let pc = closes.get(idx - 1).copied().unwrap_or(f64::NAN);
+                if pc.is_finite() && pc > 0.0 {
+                    (h - l).max((h - pc).abs()).max((l - pc).abs())
+                } else {
+                    h - l
+                }
+            } else {
+                h - l
+            };
+            let prev_atr_sig = if idx > 0 {
+                sensors.atr_signal.get(idx - 1).copied().unwrap_or(f64::NAN)
+            } else {
+                sensors.atr_signal.get(0).copied().unwrap_or(f64::NAN)
+            };
+            if prev_atr_sig.is_finite() && prev_atr_sig > 0.0 {
+                let prev_base_atr = prev_atr_sig / atr_sig_scale;
+                if tr.is_finite() && prev_base_atr.is_finite() && tr >= shock_thresh * prev_base_atr {
+                    box_start = idx + 1;
+                    break;
+                }
             }
         }
         if base_end.saturating_sub(box_start) < 10 {
@@ -166,10 +190,10 @@ impl TacticalScanner for RangeOscScanner {
             return None;
         }
 
-        // Sàn kinh tế đa tài sản (DRY Tiểu chặng 4B-3): biên độ hộp phải vượt cả ngưỡng ATR lẫn 3x ma sát hiệu dụng (gồm live_spread_pct)
+        // Sàn kinh tế đa tài sản: biên độ hộp phải vượt cả ngưỡng `atr_signal` lẫn 3x ma sát hiệu dụng (gồm live_spread_pct)
         let min_box_atr = range_cfg.min_box_atr.clamp(1.50, 5.00);
         let roundtrip_friction = RiskManager::effective_friction(&config.risk_management.risk_base);
-        let min_economic_height = (min_box_atr * current_atr).max(3.0 * roundtrip_friction * close);
+        let min_economic_height = (min_box_atr * atr_signal).max(3.0 * roundtrip_friction * close);
         if box_height < min_economic_height {
             return None;
         }
@@ -308,8 +332,8 @@ impl TacticalScanner for RangeOscScanner {
             return None;
         }
 
-        // Neo SL ra hẳn ngoài vách hộp & râu cực trị; truyền thẳng buffer cho RiskManager::sanitize_structural_sl
-        let buffer = current_atr * range_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
+        // Neo SL ra hẳn ngoài vách hộp & râu cực trị bằng `atr_sl` độc quyền Tầng Risk
+        let buffer = atr_sl * range_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
         let (signal_type, raw_sl, tp) = if is_long {
             (SignalType::Long, low_anchor.min(val) - buffer, vah)
         } else {

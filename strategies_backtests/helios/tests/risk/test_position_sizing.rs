@@ -24,7 +24,6 @@ fn base_risk(lev: f64, mmr: f64) -> RiskBaseParams {
         taker_fee_rate: 0.0004,
         slippage_allowance_pct: 0.0002,
         liquidation_buffer_ratio: 0.15,
-        risk_per_trade_pct: 0.015,
         max_margin_pct: 0.25,
         min_order_usd: 21.0,
         live_spread_pct: 0.0,
@@ -199,15 +198,29 @@ fn test_dynamic_risk_parity_after_friction_and_caps() {
     let equity = 1000.0;
     let price = 100.0;
 
-    // [H-V2-01]: Mặc định maintenance_margin_rate == 0.0 để tự nội suy MMR trên 100x & Forex 500x
+    // [H-V2-01 & H-V3-14]: Mặc định maintenance_margin_rate == 0.0 và max_margin_loss_ratio == 0.20 (PA S2 Non-DNA)
     let default_rb = RiskBaseParams::default();
     assert_eq!(default_rb.maintenance_margin_rate, 0.0);
-    assert_eq!(default_rb.max_margin_loss_ratio, 0.0);
+    assert!((default_rb.max_margin_loss_ratio - 0.20).abs() < 1e-12);
     let mut default_100x = default_rb.clone();
     default_100x.leverage = 100.0;
     assert!(
         RiskManager::calculate_safe_sl_distance(&default_100x).is_some(),
         "Default MMR=0.0 phải cho phép 100x không bị đóng băng!"
+    );
+
+    // [H-V3-14 PA S2 Non-DNA]: Mặc định max_margin_loss_ratio = 0.20 bóp mượt Size khi SL rộng (như #016 SL 2.0% ở 20x)
+    // Equity $1000, cọc chuẩn 10% = $100 -> trần lỗ = $20 (2% tổng ví).
+    // SL 2.0% + friction 0.1% = 2.1% -> target_notional = $20 / 0.021 = $952.38 (< $2000 chuẩn) -> size = 952.38 / 20000 = 0.047619
+    let size_wide_default = RiskManager::calculate_dynamic_size(1000.0, 100.0, 98.0, &default_rb);
+    assert!(size_wide_default > 0.0 && size_wide_default < default_rb.max_margin_pct);
+    let actual_loss_wide = (1000.0 * size_wide_default * default_rb.leverage) * (0.02 + 0.001);
+    assert!((actual_loss_wide - 20.0).abs() < 1e-9, "Van PA S2 mặc định 0.20 phải giữ lỗ đúng $20 (2% ví), nhận {}", actual_loss_wide);
+    // Cú sập lớn trên ví nhỏ ($60, cọc $6 -> trần lỗ $1.20): SL 8% + 0.1% = 8.1% -> notional $14.81 < min_order_usd $21 -> tự hủy (0.0)!
+    assert_eq!(
+        RiskManager::calculate_dynamic_size(60.0, 100.0, 92.0, &default_rb),
+        0.0,
+        "Van PA S2 mặc định 0.20 phải tự hủy lệnh khi notional sau bóp tụt dưới min_order_usd ($21)!"
     );
 
     // Kịch bản A [H-V2-11 PA 3-Safe — van TẮT (max_margin_loss_ratio == 0.0)]:
@@ -303,6 +316,7 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
         close: Arc::new(vec![micro_price; len]),
         volume: Arc::new(vec![1_000_000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -325,7 +339,7 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
     let mut sensors = HeliosSensors::default();
     sensors.atr_sl = Arc::new(vec![0.0000002; len]);
     sensors.natr = Arc::new(vec![0.5; len]);
-    sensors.z_score = Arc::new(vec![1.0; len]);
+    sensors.z_score_trend = Arc::new(vec![1.0; len]);
     sensors.vol_z_score = Arc::new(vec![1.5; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = Arc::new(vec![0.2; len]);

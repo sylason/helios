@@ -20,7 +20,7 @@ use ferro_trade::strategy::{InitContext, RuntimeMarketContext, Strategy, TickCon
 use crate::config::HeliosConfigV3;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
-use crate::gatekeeper::MarketRegime;
+use crate::gatekeeper::{ChaosTracker, MarketRegime};
 use crate::arbiter::{HeliosArbiter, AuctionStatus};
 use crate::risk::RiskManager;
 use tracing::warn;
@@ -41,6 +41,8 @@ pub struct HeliosStrategyV3 {
     pub defense_ledger: Option<DefenseLedger>,
     /// Chữ ký và mốc thời gian của lần phát Thẻ Đỏ VETO gần nhất (hỗ trợ First-Strike & Suppression chống spam)
     pub last_veto_signature: Option<(String, i64)>,
+    /// 🌪️ Bộ theo dõi Schmitt Trigger O(1) cho MicroChaos (H-V3-08 / PA K3, reset tại init())
+    pub chaos_tracker: ChaosTracker,
 }
 
 impl HeliosStrategyV3 {
@@ -90,6 +92,7 @@ impl Strategy for HeliosStrategyV3 {
             last_decision_telemetry: None,
             defense_ledger: None,
             last_veto_signature: None,
+            chaos_tracker: ChaosTracker::new(),
         }
     }
 
@@ -109,8 +112,8 @@ impl Strategy for HeliosStrategyV3 {
             return;
         }
         self.config.update_from_dna(dna);
-        // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop (tight <= normal <= loose)
-        self.config.risk_management.stop_management.enforce_tsl_hierarchy();
+        // 🛡️ PA A1.5 & H-CFG-05: Khóa bất biến tập trung (Vi mô < Vĩ mô + thứ bậc Trailing Stop)
+        self.config.enforce_invariants();
 
         // 🛡️ [TODO-AUDIT-NEW-53 / H-MOD-01]: Chỉ tái tính toán Ma trận khi sensors đã được nạp dữ liệu từ init()
         // Nếu sensors rỗng (ví dụ trước khi init trong BacktestBuilder::run_with_dna), giữ matrix ở trạng thái default để tránh cấp phát thừa.
@@ -129,11 +132,6 @@ impl Strategy for HeliosStrategyV3 {
         if let Some(v) = ctx.max_capital_pct {
             if v.is_finite() && v > 0.0 && v <= 0.99 {
                 rb.max_margin_pct = v;
-            }
-        }
-        if let Some(v) = ctx.risk_per_trade_pct {
-            if v.is_finite() && v > 0.0 && v <= 0.50 {
-                rb.risk_per_trade_pct = v;
             }
         }
         if let Some(v) = ctx.min_order_usd {
@@ -169,8 +167,11 @@ impl Strategy for HeliosStrategyV3 {
     }
 
     fn init(&mut self, ctx: &mut InitContext) {
-        // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop khi khởi tạo
-        self.config.risk_management.stop_management.enforce_tsl_hierarchy();
+        // 🛡️ PA A1.5 & H-CFG-05: Khóa bất biến tập trung kèm khung cơ sở `Vi mô (>= Base) < Vĩ mô`
+        let base_tf = ferro_trade::data::Timeframe::from_ms_exact(ctx.raw_data.base_bar_ms());
+        self.config.enforce_invariants_for_base(base_tf);
+        // 🌪️ Reset Schmitt Trigger MicroChaos về trạng thái bình thường trước mỗi lần chạy
+        self.chaos_tracker.reset();
 
         // 📡 [TẦNG 1 SENSORS]: Nạp và kiểm định cảm biến qua SensorManager
         self.sensors = crate::sensors::SensorManager::init_sensors(ctx, &self.config.indicators);
@@ -193,6 +194,43 @@ impl Strategy for HeliosStrategyV3 {
 
         // 1. Strict Exclusive Order: Quản lý Trailing Stop & Thoát ngay nếu đang có vị thế mở
         if is_pos_open {
+            // Đồng bộ ChaosTracker O(1) ngay cả khi đang mở vị thế để không lỡ nhịp vào/ra bão (PA K3)
+            let current_chaos = self.matrix.chaos_index.get(i).copied().unwrap_or(f64::NAN);
+            let t_enter = crate::gatekeeper::chaos::sanitize_chaos_enter(
+                self.config.macro_regime.chaos_veto_threshold,
+            );
+            let (chaos_veto, _) = self.chaos_tracker.update(
+                current_chaos,
+                t_enter,
+                self.config.macro_regime.chaos_hysteresis_delta,
+            );
+            // Ghi nhận nhẹ trạng thái bão & Heartbeat khi bật DefenseLedger (0 CPU trong GA)
+            if let Some(ref mut ledger) = self.defense_ledger {
+                ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
+                let candle_ts = tick
+                    .data_view
+                    .raw_cache()
+                    .datetime
+                    .get(i)
+                    .copied()
+                    .unwrap_or(0)
+                    / 1_000_000;
+                let price = tick.closes().get(i).copied().unwrap_or(0.0);
+                let squeeze = self.matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
+                let dir_force = self.matrix.directional_force_or(i, &self.sensors);
+                if let Some(msg) = ledger.on_open_position_tick(
+                    i,
+                    candle_ts,
+                    price,
+                    current_chaos,
+                    t_enter,
+                    chaos_veto.is_some(),
+                    dir_force,
+                    squeeze,
+                ) {
+                    Self::append_telemetry(&mut self.last_decision_telemetry, msg);
+                }
+            }
             RiskManager::manage_trailing_stop(
                 &self.config,
                 &self.matrix,
@@ -204,14 +242,15 @@ impl Strategy for HeliosStrategyV3 {
         }
 
         // 🎯 KHỐI 3 (TASK-ARB-05 / TODO-AUDIT-NEW-54 / Tiểu chặng 4C-2):
-        // Đánh giá Gatekeeper & Đấu thầu tập trung 1 lần duy nhất tại Arbiter.
+        // Đánh giá Gatekeeper & Đấu thầu tập trung 1 lần duy nhất tại Arbiter kèm ChaosTracker O(1).
         // Trong GA (telemetry_enabled = false, debug_mode = false, defense_ledger = None): kích hoạt 0-malloc SmallVec fast path!
         let record_ledger = self.telemetry_enabled || self.debug_mode || self.defense_ledger.is_some();
-        let decision = self.arbiter.process_tick_with_ledger(
+        let decision = self.arbiter.process_tick_with_tracker(
             tick,
             &self.sensors,
             &self.matrix,
             &self.config,
+            &mut self.chaos_tracker,
             self.debug_mode,
             record_ledger,
         );
@@ -244,7 +283,7 @@ impl Strategy for HeliosStrategyV3 {
             // và đồng bộ 1:1 ngưỡng đã làm sạch qua `TacticalPullbackParams` (6A DRY / T1)
             if decision.gate_eval.passed && decision.gate_eval.regime == MarketRegime::Trending {
                 let pb_cfg = &self.config.tactical_sniper.pullback;
-                let z_score = self.sensors.z_score.get(tick.i).copied().unwrap_or(f64::NAN);
+                let z_score = self.sensors.z_score_trend.get(tick.i).copied().unwrap_or(f64::NAN);
                 if dir_force.is_finite() && z_score.is_finite() {
                     ledger.on_trend_pb_tick(
                         dir_force,
@@ -421,7 +460,6 @@ mod market_context_tests {
         let rb = &strat.config.risk_management.risk_base;
         assert_eq!(rb.leverage, 50.0);
         assert_eq!(rb.max_margin_pct, 0.10);
-        assert_eq!(rb.risk_per_trade_pct, 0.02);
         assert_eq!(rb.min_order_usd, 0.0);
         assert_eq!(rb.taker_fee_rate, 0.0);
         assert_eq!(rb.slippage_allowance_pct, 0.0005);
@@ -451,7 +489,6 @@ mod market_context_tests {
         let after = &strat.config.risk_management.risk_base;
         assert_eq!(after.leverage, before.leverage);
         assert_eq!(after.max_margin_pct, before.max_margin_pct);
-        assert_eq!(after.risk_per_trade_pct, before.risk_per_trade_pct);
         assert_eq!(after.min_order_usd, before.min_order_usd);
         assert_eq!(after.taker_fee_rate, before.taker_fee_rate);
         assert_eq!(after.slippage_allowance_pct, before.slippage_allowance_pct);

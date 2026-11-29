@@ -27,6 +27,7 @@ fn make_cache(len: usize, high: f64, low: f64, close: f64) -> RawDataCache {
         close: Arc::new(vec![close; len]),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     }
 }
 
@@ -58,18 +59,20 @@ fn test_zombie_z3_plus_resets_on_new_peak_and_closes_stagnant_normal_trade() {
     let len = 100;
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
-    config.risk_management.stop_management.max_stagnant_hold_bars = 60;
-    config.risk_management.stop_management.be_trigger_r = 1.20;
-    config.risk_management.stop_management.mega_trend_r = 3.50;
+    config.risk_management.stop_management.max_stagnant_hold_mins = 60.0;
+    config.risk_management.stop_management.trend_be_trigger_r = 1.20;
+    config.risk_management.stop_management.trend_lock_r = 3.50;
+    config.risk_management.stop_management.max_profit_lock_ratio = 0.50;
+    config.risk_management.stop_management.chaos_tighten_strength = 0.0;
 
     let mut sensors = HeliosSensors::default();
     sensors.atr_sl = Arc::new(vec![2.0; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = Arc::new(vec![0.10; len]);
 
-    // 1. Lệnh giữ tổng 80 nến (> 60) NHƯNG vừa tạo đỉnh mới ở nến 70 (effective_stagnant_bars = 10 < 60)
-    //    -> Z3+ KHÔNG ĐƯỢC đóng lệnh!
-    let dv_fresh = DataView::new(make_cache(len, 103.0, 99.0, 102.0));
+    // 1. Lệnh giữ tổng 80 phút (> 60m) NHƯNG vừa tạo đỉnh mới ở nến 80 (effective_stagnant_bars = 10m < 60m)
+    //    -> Zombie KHÔNG ĐƯỢC đóng lệnh!
+    let dv_fresh = DataView::new(make_cache(len, 103.0, 99.0, 102.5));
     let mut actions_fresh = SmallVec::new();
     let trade_fresh = make_trade(1, 1.0, 100.0, 95.0, 95.0, 104.0, 10, 80, "TREND_PB");
     let trades_fresh = vec![trade_fresh];
@@ -86,12 +89,11 @@ fn test_zombie_z3_plus_resets_on_new_peak_and_closes_stagnant_normal_trade() {
     RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_fresh, &sensors, false);
     assert!(
         !actions_fresh.iter().any(|a| matches!(a, Action::ClosePosition { .. })),
-        "Z3+: Đỉnh vừa cập nhật cách 10 nến (< 60) tuyệt đối không được cắt Zombie!"
+        "Zombie: Đỉnh vừa cập nhật cách 10 phút (< 60m) tuyệt đối không được cắt Zombie!"
     );
 
-    // 2. Guard 5 [H-V2-03] — Lệnh Zombie đi ngang 65 nến NHƯNG đang có lãi thực (close=102.0 > Net BE 100.10, peak_r=0.8R < be_trigger_r 1.2R):
-    //    KHÔNG đóng Market oan! PHẢI bật zombie_tighten = true, ép sàn locked_dist >= net_be_dist và siết SL thật sự
-    //    theo tsl_atr_tight (104.0 - 1.5*2.0 = 101.0 > net_be 100.10)!
+    // 2. Guard 5 [H-V2-03] — Lệnh Zombie đi ngang 65 phút NHƯNG đang có lãi thực (close=102.5 > Net BE 100.10, peak_r=0.8R < trend_be_trigger_r 1.2R):
+    //    KHÔNG đóng Market oan! PHẢI bật zombie_tighten = true, siết về max_profit_lock_ratio (100 + 4.0 * 0.50 = 102.0)!
     let mut actions_zombie_profit = SmallVec::new();
     let trade_zombie = make_trade(2, 1.0, 100.0, 95.0, 95.0, 104.0, 10, 25, "TREND_PB");
     let trades_zombie = vec![trade_zombie];
@@ -113,15 +115,15 @@ fn test_zombie_z3_plus_resets_on_new_peak_and_closes_stagnant_normal_trade() {
     match actions_zombie_profit.first() {
         Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => {
             assert!(
-                (*sl - 101.0).abs() < 1e-6,
-                "Guard 5 [H-V2-03]: Lệnh Zombie đang lãi phải vượt Cổng 3 và siết SL về 101.0, nhận {}",
+                (*sl - 102.0).abs() < 1e-6,
+                "Guard 5 [H-V2-03]: Lệnh Zombie đang lãi phải siết SL về max_profit_lock_ratio = 102.0, nhận {}",
                 sl
             );
         }
-        other => panic!("Kỳ vọng UpdateTradeSlTp(101.0) từ Guard 5, nhận {:?}", other),
+        other => panic!("Kỳ vọng UpdateTradeSlTp(102.0) từ Guard 5, nhận {:?}", other),
     }
 
-    // 3. Guard 5 [H-V2-03] — Lệnh Zombie đi ngang 65 nến và đang hòa/lỗ (close=99.5 <= Net BE 100.10):
+    // 3. Guard 5 [H-V2-03] — Lệnh Zombie đi ngang 65 phút và đang hòa/lỗ (close=99.5 <= Net BE 100.10):
     //    PHẢI giải phóng vốn (Action::ClosePosition)!
     let dv_loss = DataView::new(make_cache(len, 100.0, 98.5, 99.5));
     let mut actions_zombie_loss = SmallVec::new();
@@ -138,32 +140,32 @@ fn test_zombie_z3_plus_resets_on_new_peak_and_closes_stagnant_normal_trade() {
     RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_zombie_loss, &sensors, false);
     assert!(
         matches!(actions_zombie_loss.first(), Some(Action::ClosePosition { .. })),
-        "Guard 5 [H-V2-03]: Lệnh Zombie đứng im 65 nến đang hòa/lỗ (<= Net BE) PHẢI đóng giải phóng vốn!"
+        "Guard 5 [H-V2-03]: Lệnh Zombie đứng im 65 phút đang hòa/lỗ (<= Net BE) PHẢI đóng giải phóng vốn!"
     );
 }
 
 #[test]
-fn test_zombie_z3_plus_spares_mega_trend_and_tightens_atr() {
+fn test_zombie_spares_profitable_runner_and_tightens_to_max_profit_lock_ratio() {
     let len = 100;
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
-    config.risk_management.stop_management.max_stagnant_hold_bars = 60;
-    config.risk_management.stop_management.be_trigger_r = 1.00;
-    config.risk_management.stop_management.mega_trend_r = 3.00;
-    config.risk_management.stop_management.mega_trend_lock_ratio = 0.50;
-    config.risk_management.stop_management.tsl_atr_tight = 1.00;
-    config.risk_management.stop_management.tsl_atr_loose = 4.00;
+    config.risk_management.stop_management.max_stagnant_hold_mins = 60.0;
+    config.risk_management.stop_management.trend_be_trigger_r = 1.00;
+    config.risk_management.stop_management.trend_lock_r = 5.00;
+    config.risk_management.stop_management.max_profit_lock_ratio = 0.60;
+    config.risk_management.stop_management.chaos_tighten_strength = 0.0;
 
     let mut sensors = HeliosSensors::default();
     sensors.atr_sl = Arc::new(vec![2.0; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = Arc::new(vec![0.10; len]);
 
-    // Siêu Sóng (entry=100, 1R=5, peak=120 => 4.0R >= mega_trend_r 3.0R), đi ngang 65 nến quanh 119.0
-    // Z3+ PHẢI miễn tử (KHÔNG ClosePosition) và siết đệm ATR về tsl_atr_tight (120 - 1.0*2.0 = 118.0)!
+    // Siêu Sóng (entry=100, 1R=5, peak=120 => 4.0R), đi ngang 65 phút quanh 119.0
+    // Bình thường base_lock_ratio = tanh(3/5)*0.60 ≈ 0.322 -> SL ≈ 106.44.
+    // Khi quá 60 phút Zombie: PHẢI miễn tử (KHÔNG ClosePosition) và siết lên max_profit_lock_ratio = 60% -> 100 + 20 * 0.60 = 112.0!
     let dv = DataView::new(make_cache(len, 119.5, 118.5, 119.0));
     let mut actions = SmallVec::new();
-    let trade_mega = make_trade(3, 1.0, 100.0, 95.0, 110.0, 120.0, 10, 25, "TREND_PB");
+    let trade_mega = make_trade(3, 1.0, 100.0, 95.0, 107.0, 120.0, 10, 25, "TREND_PB");
     let trades = vec![trade_mega];
     let mut tick = TickContext {
         i: 90,
@@ -177,90 +179,117 @@ fn test_zombie_z3_plus_spares_mega_trend_and_tightens_atr() {
     };
     RiskManager::manage_trailing_stop(&config, &matrix, &mut tick, &sensors, false);
 
-    assert!(!actions.iter().any(|a| matches!(a, Action::ClosePosition { .. })), "Siêu Sóng phải được miễn tử Z3+!");
+    assert!(!actions.iter().any(|a| matches!(a, Action::ClosePosition { .. })), "Siêu Sóng phải được miễn tử Zombie!");
     match actions.first() {
         Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => {
-            assert!((*sl - 118.0).abs() < 1e-6, "Siêu Sóng đi ngang phải siết về tsl_atr_tight = 118.0, nhận {}", sl);
+            assert!((*sl - 112.0).abs() < 1e-6, "Siêu Sóng đi ngang phải siết về max_profit_lock_ratio = 112.0, nhận {}", sl);
         }
-        other => panic!("Kỳ vọng UpdateTradeSlTp(118.0), nhận {:?}", other),
+        other => panic!("Kỳ vọng UpdateTradeSlTp(112.0), nhận {:?}", other),
     }
 }
 
 #[test]
-fn test_momentum_impulse_stagnation_uses_r_unit_not_roe() {
-    let len = 30;
+fn test_zombie_real_minutes_consistency_between_1m_and_15m_base_timeframes() {
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
-    config.risk_management.risk_base.leverage = 1.0; // Spot 1x vẫn hoạt động giống 20x/500x!
-    config.tactical_sniper.momentum.stagnation_exit_bars = 4;
-    config.tactical_sniper.momentum.stagnation_min_r = 0.25;
+    config.risk_management.stop_management.max_stagnant_hold_mins = 60.0; // Đúng 60 phút thực
 
-    let mut sensors = HeliosSensors::default();
-    sensors.atr_sl = Arc::new(vec![2.0; len]);
-    let mut matrix = MarketMatrixV3::default();
-    matrix.chaos_index = Arc::new(vec![0.10; len]);
+    // 1. Nến gốc 1m (base_bar_ns = 60s): 59 nến = 59m (giữ), 60 nến = 60m (đóng Zombie khi đang lỗ)
+    let len_1m = 80;
+    let dv_1m = DataView::new(make_cache(len_1m, 100.0, 98.5, 99.5));
+    let mut sensors_1m = HeliosSensors::default();
+    sensors_1m.atr_sl = Arc::new(vec![2.0; len_1m]);
+    let mut matrix_1m = MarketMatrixV3::default();
+    matrix_1m.chaos_index = Arc::new(vec![0.10; len_1m]);
 
-    // 1. Fakeout sau 4 nến: entry=100, 1R=10 (sl=90), close=101.0 (+0.10R < 0.25R) -> ĐÓNG NGAY!
-    let dv_fail = DataView::new(make_cache(len, 102.0, 99.5, 101.0));
-    let mut actions_fail = SmallVec::new();
-    let t_fail = make_trade(1, 1.0, 100.0, 90.0, 90.0, 102.0, 10, 10, "MOMENTUM_IGN");
-    let trades_fail = vec![t_fail];
-    let mut tick_fail = TickContext {
-        i: 14,
+    let t_1m_59 = make_trade(1, 1.0, 100.0, 95.0, 95.0, 101.0, 5, 10, "MOMENTUM_IGN");
+    let trades_1m_59 = vec![t_1m_59];
+    let mut act_1m_59 = SmallVec::new();
+    let mut tick_1m_59 = TickContext {
+        i: 69, // 69 - 10 = 59 nến 1m = 59 phút < 60m
         equity: 1000.0,
-        data_view: &dv_fail,
+        data_view: &dv_1m,
         indicator_manager: &im,
-        trades: &trades_fail,
+        trades: &trades_1m_59,
         last_closed_trade: None,
-        actions: &mut actions_fail,
+        actions: &mut act_1m_59,
         position: Position::default(),
     };
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_fail, &sensors, false);
-    assert!(matches!(actions_fail.first(), Some(Action::ClosePosition { .. })));
+    RiskManager::manage_trailing_stop(&config, &matrix_1m, &mut tick_1m_59, &sensors_1m, false);
+    assert!(act_1m_59.is_empty(), "59 phút trên 1m chưa chạm 60m (và Momentum không còn Cổng 1 đọc chéo) -> phải giữ!");
 
-    // 2. Tiếp diễn >= 0.25R: close=103.0 (+0.30R >= 0.25R) -> GIỮ LỆNH!
-    let dv_ok = DataView::new(make_cache(len, 103.0, 100.0, 103.0));
-    let mut actions_ok = SmallVec::new();
-    let t_ok = make_trade(2, 1.0, 100.0, 90.0, 90.0, 103.0, 10, 10, "MOMENTUM_IGN");
-    let trades_ok = vec![t_ok];
-    let mut tick_ok = TickContext {
-        i: 14,
+    let mut act_1m_60 = SmallVec::new();
+    let mut tick_1m_60 = TickContext {
+        i: 70, // 70 - 10 = 60 nến 1m = 60 phút >= 60m
         equity: 1000.0,
-        data_view: &dv_ok,
+        data_view: &dv_1m,
         indicator_manager: &im,
-        trades: &trades_ok,
+        trades: &trades_1m_59,
         last_closed_trade: None,
-        actions: &mut actions_ok,
+        actions: &mut act_1m_60,
         position: Position::default(),
     };
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_ok, &sensors, false);
-    assert!(!actions_ok.iter().any(|a| matches!(a, Action::ClosePosition { .. })));
+    RiskManager::manage_trailing_stop(&config, &matrix_1m, &mut tick_1m_60, &sensors_1m, false);
+    assert!(matches!(act_1m_60.first(), Some(Action::ClosePosition { .. })), "60 phút trên 1m phải đóng Zombie!");
 
-    // 3. Scanner khác (TREND_PB) ở nến thứ 4 với +0.10R -> KHÔNG bị Momentum Stagnation cắt!
-    let mut actions_pb = SmallVec::new();
-    let t_pb = make_trade(3, 1.0, 100.0, 90.0, 90.0, 102.0, 10, 10, "TREND_PB");
-    let trades_pb = vec![t_pb];
-    let mut tick_pb = TickContext {
-        i: 14,
+    // 2. Nến gốc 15m (base_bar_ns = 900s): 3 nến = 45m (giữ), 4 nến = 60m (đóng Zombie)
+    let len_15m = 20;
+    let raw_15m = RawDataCache {
+        datetime: Arc::new((0..len_15m).map(|k| (k as i64) * 900_000_000_000).collect()),
+        open: Arc::new(vec![99.5; len_15m]),
+        high: Arc::new(vec![100.0; len_15m]),
+        low: Arc::new(vec![98.5; len_15m]),
+        close: Arc::new(vec![99.5; len_15m]),
+        volume: Arc::new(vec![1000.0; len_15m]),
+        custom_columns: HashMap::new(),
+        base_bar_ns: 900_000_000_000,
+    };
+    let dv_15m = DataView::new(raw_15m);
+    let mut sensors_15m = HeliosSensors::default();
+    sensors_15m.atr_sl = Arc::new(vec![2.0; len_15m]);
+    let mut matrix_15m = MarketMatrixV3::default();
+    matrix_15m.chaos_index = Arc::new(vec![0.10; len_15m]);
+
+    let mut t_15m = make_trade(2, 1.0, 100.0, 95.0, 95.0, 101.0, 2, 5, "MOMENTUM_IGN");
+    t_15m.peak_timestamp = Some(5 * 900_000);
+    let trades_15m = vec![t_15m];
+
+    let mut act_15m_3 = SmallVec::new();
+    let mut tick_15m_3 = TickContext {
+        i: 8, // 8 - 5 = 3 nến 15m = 45 phút < 60m
         equity: 1000.0,
-        data_view: &dv_fail,
+        data_view: &dv_15m,
         indicator_manager: &im,
-        trades: &trades_pb,
+        trades: &trades_15m,
         last_closed_trade: None,
-        actions: &mut actions_pb,
+        actions: &mut act_15m_3,
         position: Position::default(),
     };
-    RiskManager::manage_trailing_stop(&config, &matrix, &mut tick_pb, &sensors, false);
-    assert!(!actions_pb.iter().any(|a| matches!(a, Action::ClosePosition { .. })));
+    RiskManager::manage_trailing_stop(&config, &matrix_15m, &mut tick_15m_3, &sensors_15m, false);
+    assert!(act_15m_3.is_empty(), "3 nến 15m = 45 phút < 60m -> phải giữ!");
+
+    let mut act_15m_4 = SmallVec::new();
+    let mut tick_15m_4 = TickContext {
+        i: 9, // 9 - 5 = 4 nến 15m = 60 phút >= 60m
+        equity: 1000.0,
+        data_view: &dv_15m,
+        indicator_manager: &im,
+        trades: &trades_15m,
+        last_closed_trade: None,
+        actions: &mut act_15m_4,
+        position: Position::default(),
+    };
+    RiskManager::manage_trailing_stop(&config, &matrix_15m, &mut tick_15m_4, &sensors_15m, false);
+    assert!(matches!(act_15m_4.first(), Some(Action::ClosePosition { .. })), "4 nến 15m = 60 phút phải đóng Zombie nhất quán với 60 nến 1m!");
 }
 
 #[test]
 fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
-    config.risk_management.stop_management.max_stagnant_hold_bars = 30;
-    config.risk_management.stop_management.be_trigger_r = 1.20;
-    config.risk_management.stop_management.mega_trend_r = 3.50;
+    config.risk_management.stop_management.max_stagnant_hold_mins = 30.0;
+    config.risk_management.stop_management.trend_be_trigger_r = 1.20;
+    config.risk_management.stop_management.trend_lock_r = 3.50;
 
     // 1. Mô phỏng khoảng nghỉ cuối tuần 48 giờ trên Forex/Stocks:
     //    Bars 0..=50 cách nhau 1 phút; Bar 51 nhảy +48 giờ (+172_800 giây).
@@ -279,6 +308,7 @@ fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
         close: Arc::new(vec![102.0; len]),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let dv_weekend = DataView::new(raw_weekend);
 

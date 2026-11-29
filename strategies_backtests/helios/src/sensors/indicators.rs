@@ -55,7 +55,10 @@ pub fn infer_base_bar_secs(datetimes: &[i64]) -> f64 {
 
 /// [LEVEL 1: RAW SENSORS]
 /// Chứa các con trỏ dữ liệu thô (Raw Indicators) lấy trực tiếp từ Factory.
-/// Đây là "Đôi mắt" của Helios V3.3, với 3 trục Vĩ mô đồng khung trực giao & cụm Vi mô tách bạch.
+/// Đây là "Đôi mắt" của Helios V3.4 (PA A1.5 & Trực Giao DNA):
+/// - Vĩ mô đồng khung `macro_timeframe` (`natr`, `adx/pdi/mdi/er`, `kama_trend` + `kama_trend_atr`, `kama_reversal` + `kama_reversal_atr`).
+/// - Vi mô `MicroChaos` chạy trực tiếp trên khung `Base` (thuần 3 mảng OHLC: `micro_chaos_atr_short`, `micro_chaos_atr_long`, `micro_chaos_er`).
+/// - Tách đôi độc lập `atr_sl` (Tầng Risk) vs `atr_signal` (Tầng Tín Hiệu), và `z_score_trend` vs `z_score_reversal`.
 #[derive(Clone, Debug)]
 pub struct HeliosSensors {
     // --- Raw Price & Volume Data ---
@@ -72,46 +75,57 @@ pub struct HeliosSensors {
     /// để vòng lặp `next()` trên Forex thoát sớm `O(1)` mà không phải tra `HashMap` mỗi nến.
     pub orderflow_initialized: bool,
 
-    // --- Macro Environment & Chaos (đồng khung NAtrParams: 15m..1h; Chaos dùng chu kỳ đồng trục 5:50 — Tiểu chặng 5B-Final) ---
+    // --- Macro Environment (đồng khung `macro_timeframe`) ---
     pub natr: Arc<Vec<f64>>,
-    pub chaos_ratio: Arc<Vec<f64>>,
-    /// Kaufman Efficiency Ratio đồng khung & đồng chu kỳ 5 nến với `chaos_ratio` cho `chaos_index` (Tiểu chặng 5B-Final)
-    pub chaos_er: Arc<Vec<f64>>,
 
-    // --- Micro Z-Scores ---
-    pub z_score: Arc<Vec<f64>>,
+    // --- MicroChaos Vi Mô (thuần 3 mảng OHLC trên khung `Base`, 1 gen `micro_chaos.period`) ---
+    pub micro_chaos_atr_short: Arc<Vec<f64>>,
+    pub micro_chaos_atr_long: Arc<Vec<f64>>,
+    pub micro_chaos_er: Arc<Vec<f64>>,
+
+    // --- Micro Z-Scores (trên khung `Base`, tách riêng TrendPB vs ClimaxReversal) ---
+    pub z_score_trend: Arc<Vec<f64>>,
+    pub z_score_reversal: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
 
-    // --- Macro Trend & Regime (đồng trục AdxParams: 15m..1h) & KAMA Midline ---
-    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `adx` phục vụ duy nhất `MacroRegime::Trending` (Chặng 4A PA 5E)
+    // --- Macro Trend & Regime (đồng khung `macro_timeframe`) ---
+    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `adx` phục vụ duy nhất `MacroRegime::Trending`
     pub efficiency_ratio: Arc<Vec<f64>>,
     pub adx: Arc<Vec<f64>>,
     pub pdi: Arc<Vec<f64>>,
     pub mdi: Arc<Vec<f64>>,
-    pub kama_mid: Arc<Vec<f64>>,
 
-    // --- Volatility & Squeeze (đồng trục BbandsParams: 5m..1h) ---
+    // --- Macro KAMA Midlines & Đồng Khung KAMA ATR (0 Gen DNA, tách riêng Trend vs Reversal) ---
+    pub kama_trend: Arc<Vec<f64>>,
+    pub kama_trend_atr: Arc<Vec<f64>>,
+    pub kama_reversal: Arc<Vec<f64>>,
+    pub kama_reversal_atr: Arc<Vec<f64>>,
+
+    // --- Volatility & Squeeze (đồng trục BbandsParams) ---
     pub bb_upper: Arc<Vec<f64>>,
     pub bb_middle: Arc<Vec<f64>>,
     pub bb_lower: Arc<Vec<f64>>,
-    /// ATR đồng khung & chu kỳ với `bbands` thay thế hoàn toàn `KeltnerChannel` khi tính `squeeze_intensity` (Chặng 4A PA 3B+)
+    /// ATR đồng khung & chu kỳ với `bbands` tính `squeeze_intensity` trực giao
     pub bb_atr: Arc<Vec<f64>>,
     /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_upper/bb_lower` (gắn liền 1:1 tránh lệch khi hot-swap DNA)
     pub bb_nbdev: f64,
     pub bb_mom_upper: Arc<Vec<f64>>,
     pub bb_mom_lower: Arc<Vec<f64>>,
-    /// ATR đồng khung & chu kỳ với `bbands_momentum` để tính `prior_mom_squeeze` trực giao tại O(1) (Tiểu chặng 5C-3)
+    /// ATR đồng khung & chu kỳ với `bbands_momentum` để tính `prior_mom_squeeze` trực giao tại O(1)
     pub bb_mom_atr: Arc<Vec<f64>>,
-    /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_mom_upper/bb_mom_lower` (gắn liền 1:1 tránh lệch khi hot-swap DNA)
+    /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_mom_upper/bb_mom_lower`
     pub bb_mom_nbdev: f64,
 
-    // --- Absorption Sensor (Volume SMA) ---
+    // --- Volume Baseline (trên khung `Base`, nhận diện sàn 0-vol & phạt mềm `vol_pen`) ---
     pub vol_sma: Arc<Vec<f64>>,
 
-    // --- Risk & Execution (Micro ATR Ruler: 1m..5m) ---
+    // --- Tách Đôi Độc Lập ATR Risk vs ATR Tín Hiệu ---
+    /// 🛡️ Thước ATR độc quyền 100% cho Tầng Risk (SL buffer, fallback SL, Trailing SL, Anti-Spam)
     pub atr_sl: Arc<Vec<f64>>,
+    /// 🎯 Thước ATR độc quyền 100% cho Tầng Tín Hiệu (`RegCLV`, `climax_range`, `max_breakout_extension`, hộp `RangeOsc`, phòng nén `Absorption`)
+    pub atr_signal: Arc<Vec<f64>>,
 
-    // --- Base Timeframe Metadata (Tiểu chặng 4B-2: tính 1 lần ở init() -> O(1) tại next()) ---
+    // --- Base Timeframe Metadata (tính 1 lần ở init() -> O(1) tại next()) ---
     /// Thời lượng 1 cây nến dữ liệu cơ sở tính bằng giây (`60.0` cho `1m`, `300.0` cho `5m`, ...).
     /// Giá trị `0.0` biểu thị mock test chưa chạy `init()` -> `base_bar_secs_or` tự suy luận dự phòng.
     pub base_bar_secs: f64,
@@ -127,15 +141,20 @@ impl Default for HeliosSensors {
             orderflow_imbalance: Arc::default(),
             orderflow_initialized: false,
             natr: Arc::default(),
-            chaos_ratio: Arc::default(),
-            chaos_er: Arc::default(),
-            z_score: Arc::default(),
+            micro_chaos_atr_short: Arc::default(),
+            micro_chaos_atr_long: Arc::default(),
+            micro_chaos_er: Arc::default(),
+            z_score_trend: Arc::default(),
+            z_score_reversal: Arc::default(),
             vol_z_score: Arc::default(),
             efficiency_ratio: Arc::default(),
             adx: Arc::default(),
             pdi: Arc::default(),
             mdi: Arc::default(),
-            kama_mid: Arc::default(),
+            kama_trend: Arc::default(),
+            kama_trend_atr: Arc::default(),
+            kama_reversal: Arc::default(),
+            kama_reversal_atr: Arc::default(),
             bb_upper: Arc::default(),
             bb_middle: Arc::default(),
             bb_lower: Arc::default(),
@@ -147,6 +166,7 @@ impl Default for HeliosSensors {
             bb_mom_nbdev: 2.0,
             vol_sma: Arc::default(),
             atr_sl: Arc::default(),
+            atr_signal: Arc::default(),
             base_bar_secs: 0.0,
         }
     }
@@ -162,6 +182,7 @@ impl HeliosSensors {
         }
         infer_base_bar_secs(&tick.data_view.raw_cache().datetime)
     }
+
     /// Đọc áp lực mua/bán chủ động thuần túy `[-1.0, +1.0]` tại nến `i` với chi phí `O(1)`:
     /// 1. Nếu `orderflow_imbalance` đã được nạp trong `init()` (Crypto): đọc trực tiếp từ mảng.
     /// 2. Nếu `init()` đã chạy (`orderflow_initialized == true`) nhưng không có `TakerBuyVolume` (Forex / dữ liệu cũ):

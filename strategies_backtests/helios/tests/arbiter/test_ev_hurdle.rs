@@ -57,6 +57,7 @@ impl TacticalScanner for MockScanner {
             close: std::sync::Arc::new(vec![2000.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();
@@ -168,6 +169,7 @@ impl TacticalScanner for MockScanner {
             close: std::sync::Arc::new(vec![2000.0; len]),
             volume: std::sync::Arc::new(vec![1000.0; len]),
             custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
         };
         let data_view = DataView::new(raw_cache);
         let indicator_manager = IndicatorManager::new();

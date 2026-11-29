@@ -225,6 +225,57 @@ impl DefenseLedger {
         }
     }
 
+    /// Ghi nhận nhẹ trạng thái bão `MicroChaos` & `Hourly Heartbeat` khi đang cầm vị thế mở (`PA K3`):
+    /// Không chạy `Gatekeeper` / `Arbiter` / `Scanners`; chỉ được gọi khi `defense_ledger.is_some()` (`0` CPU trong GA),
+    /// giúp báo cáo HTML không bị mất vùng bão `CHAOS_WHIPSAW` hoặc nhịp đập hàng giờ trong lúc đang giữ lệnh.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_open_position_tick(
+        &mut self,
+        current_bar: usize,
+        current_ts: i64,
+        current_price: f64,
+        current_chaos: f64,
+        chaos_threshold: f64,
+        is_in_chaos: bool,
+        dir_force: f64,
+        squeeze: f64,
+    ) -> Option<String> {
+        let light_eval = GateEvaluation {
+            regime: if is_in_chaos {
+                crate::gatekeeper::MarketRegime::TurbulentChaos
+            } else {
+                crate::gatekeeper::MarketRegime::RangeBound
+            },
+            passed: !is_in_chaos,
+            veto_reason: if is_in_chaos {
+                Some(GateVetoReason::ChaosWhipsaw)
+            } else {
+                None
+            },
+            current_chaos: if current_chaos.is_finite() {
+                current_chaos
+            } else {
+                0.0
+            },
+            is_hysteresis_active: is_in_chaos,
+            chaos_threshold,
+            ..Default::default()
+        };
+
+        if let Some(msg) = self.on_gatekeeper_tick(current_bar, current_ts, &light_eval) {
+            Some(msg)
+        } else {
+            self.check_hourly_heartbeat(
+                current_bar,
+                current_ts,
+                current_price,
+                &light_eval,
+                dir_force,
+                squeeze,
+            )
+        }
+    }
+
     /// Xuất danh sách các vùng bảo vệ dạng JSON cho Visual Report
     pub fn export_zones_json(&self) -> String {
         let mut all_zones = self.zones.clone();
@@ -538,7 +589,7 @@ mod tests {
         assert!(msg.contains("Regime: TRENDING"));
         assert!(msg.contains("Dir_Force: +0.18"));
         assert!(msg.contains("Gate: PASS"));
-        assert!(msg.contains("Eligible: [TrendPB, MomIGN]"));
+        assert!(msg.contains("Eligible: [ClimaxRev, TrendPB, MomIGN]"));
     }
 
     #[test]
@@ -788,7 +839,7 @@ mod tests {
         assert_eq!(format_adaptive_price(f64::NAN), "N/A");
 
         // 2. Kiểm chứng DRY Eligible Scanners khớp 100% với eligibility.rs
-        assert_eq!(format_eligible_scanners(MarketRegime::Trending), "[TrendPB, MomIGN]");
+        assert_eq!(format_eligible_scanners(MarketRegime::Trending), "[ClimaxRev, TrendPB, MomIGN]");
         assert_eq!(format_eligible_scanners(MarketRegime::RangeBound), "[RangeOsc, ClimaxRev, AbsScout, MomIGN]");
         assert_eq!(format_eligible_scanners(MarketRegime::TurbulentChaos), "[] (All Blocked)");
 

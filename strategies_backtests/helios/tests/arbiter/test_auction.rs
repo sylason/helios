@@ -54,6 +54,7 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -71,8 +72,8 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     };
 
     let mut config = HeliosConfigV3::default();
-    config.arbiter.chaos_veto_threshold = 0.65;
-    config.arbiter.min_natr_friction_mult = 2.0;
+    config.macro_regime.chaos_veto_threshold = 0.65;
+    config.macro_regime.min_natr_friction_mult = 2.0;
     config.risk_management.risk_base.leverage = 20.0;
 
     let mut sensors = HeliosSensors::default();
@@ -127,6 +128,7 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -194,6 +196,7 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -211,8 +214,8 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
     };
 
     let mut config = HeliosConfigV3::default();
-    config.arbiter.chaos_veto_threshold = 0.65;
-    config.arbiter.min_natr_friction_mult = 2.0;
+    config.macro_regime.chaos_veto_threshold = 0.65;
+    config.macro_regime.min_natr_friction_mult = 2.0;
     config.risk_management.risk_base.leverage = 20.0;
 
     let mut sensors = HeliosSensors::default();
@@ -247,12 +250,12 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
 
 #[test]
 fn test_selective_routing_matrix_contract() {
-    // 1. Trending: Cho phép TrendPullback, MomentumIgnition. Cấm RangeOscillator, ClimaxReversal, AbsorptionScout.
+    // 1. Trending: Cho phép TrendPullback, MomentumIgnition, ClimaxReversal ([H-V3-09]). Cấm RangeOscillator, AbsorptionScout.
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::Trending).0);
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::Trending).0);
+    assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::Trending).0);
     assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::AbsorptionScout, MarketRegime::Trending).0);
     assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::Trending).0);
-    assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::ClimaxReversal, MarketRegime::Trending).0);
 
     // 2. RangeBound: Cho phép RangeOscillator, AbsorptionScout, ClimaxReversal, VÀ MomentumIgnition (Breakout vs Fakeout). Cấm TrendPullback.
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::RangeOscillator, MarketRegime::RangeBound).0);
@@ -314,6 +317,7 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
         close: Arc::new(vec![2000.0; len]),
         volume: Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -378,6 +382,7 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -472,6 +477,7 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -569,6 +575,7 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -656,6 +663,7 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
         close: std::sync::Arc::new(vec![2000.0; len]),
         volume: std::sync::Arc::new(vec![1000.0; len]),
         custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();

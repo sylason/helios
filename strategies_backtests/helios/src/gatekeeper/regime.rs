@@ -6,9 +6,10 @@ use crate::matrix::MarketMatrixV3;
 use crate::config::MacroRegimeConfig;
 use crate::types::{GateVetoReason, MarketRegime};
 
-/// Phân loại chế độ thị trường vĩ mô khách quan (Tiểu chặng 4B-1 — Cách 4B+):
+/// Phân loại chế độ thị trường vĩ mô khách quan (Tiểu chặng 4B-1 — Cách 4B+ & [H-V3-18]):
 /// - Dùng đồng thuận kép `ER >= min_trending_er && max(ADX, |DI+ - DI-|) >= min_trending_adx`.
-/// - Kiểm định đồng thời tính hợp lệ dữ liệu của `ER`, `ADX`, `Squeeze Intensity` và `directional_force`.
+/// - [H-V3-18]: Đã xóa bỏ kiểm tra biến chết `squeeze_intensity` (`sq`) để không đánh sập `DataAnomaly`
+///   oan cho `TrendPullback` & `MomentumIgnition` khi `bbands` chưa warmup hoặc không liên quan.
 pub fn classify_macro_regime(
     tick: &TickContext,
     sensors: &HeliosSensors,
@@ -26,22 +27,15 @@ pub fn classify_macro_regime(
     }
 
     let i = tick.i;
-    let (Some(er), Some(adx), Some(sq)) = (
+    let (Some(er), Some(adx)) = (
         sensors.efficiency_ratio.get(i).copied(),
         sensors.adx.get(i).copied(),
-        matrix.squeeze_intensity.get(i).copied(),
     ) else {
         return MarketRegime::DataAnomaly;
     };
 
     // 🛑 PHÁT HIỆN DỊ TẬT SỐ HỌC: Bất kỳ cảm biến vĩ mô nào NaN/±Inf/âm -> DataAnomaly
-    if !er.is_finite()
-        || er < 0.0
-        || !adx.is_finite()
-        || adx < 0.0
-        || !sq.is_finite()
-        || sq < 0.0
-    {
+    if !er.is_finite() || er < 0.0 || !adx.is_finite() || adx < 0.0 {
         return MarketRegime::DataAnomaly;
     }
 

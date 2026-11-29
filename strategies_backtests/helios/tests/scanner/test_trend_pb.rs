@@ -53,6 +53,7 @@ mod tests {
             close: Arc::new(input.closes),
             volume: Arc::new(input.volumes),
             custom_columns,
+            base_bar_ns: 60_000_000_000,
         };
         (
             DataView::new(raw_cache),
@@ -64,9 +65,11 @@ mod tests {
 
     fn base_sensors(len: usize, kama_mid: f64, atr: f64, z_score: f64, vol_sma: f64) -> HeliosSensors {
         let mut s = HeliosSensors::default();
-        s.kama_mid = Arc::new(vec![kama_mid; len]);
+        s.kama_trend = Arc::new(vec![kama_mid; len]);
+        s.kama_trend_atr = Arc::new(vec![atr * 3.0_f64.sqrt(); len]);
         s.atr_sl = Arc::new(vec![atr; len]);
-        s.z_score = Arc::new(vec![z_score; len]);
+        s.atr_signal = Arc::new(vec![atr; len]);
+        s.z_score_trend = Arc::new(vec![z_score; len]);
         s.vol_sma = Arc::new(vec![vol_sma; len]);
         s
     }
@@ -328,8 +331,8 @@ mod tests {
         let i = len - 1;
         let mut config = HeliosConfigV3::default();
         // Thiết lập cố tình inval_floor (1.00) > max_dist (0.50) để chứng minh không bị sat_proximity cắt về 0.0
-        config.indicators.kama.timeframe = Timeframe::T15m;
-        config.indicators.atr.timeframe = Timeframe::T5m; // sqrt(15/5) = sqrt(3)
+        config.indicators.macro_timeframe = Timeframe::T15m;
+        config.indicators.atr_signal.timeframe = Timeframe::T5m;
         config.tactical_sniper.pullback.max_pullback_dist_atr = 0.50;
         config.tactical_sniper.pullback.invalidation_buffer_atr = 1.00;
 
@@ -604,8 +607,8 @@ mod tests {
 
         let run_bar = |span: f64, min_clv: f64, atr_val: f64, atr_tf: Timeframe| -> Option<f64> {
             let mut config = HeliosConfigV3::default();
-            config.indicators.kama.timeframe = Timeframe::T15m;
-            config.indicators.atr.timeframe = atr_tf;
+            config.indicators.macro_timeframe = Timeframe::T15m;
+            config.indicators.atr_signal.timeframe = atr_tf;
             config.tactical_sniper.pullback.min_clv = min_clv;
 
             let open = 1719.80;
@@ -625,7 +628,9 @@ mod tests {
                 actions: &mut act,
                 position: Position::default(),
             };
-            let sensors = base_sensors(len, close - 0.2, atr_val, 0.5, 1000.0);
+            let mut sensors = base_sensors(len, close - 0.2, atr_val, 0.5, 1000.0);
+            // Giữ cố định kama_trend_atr (khung vĩ mô 15m) khi thay đổi atr_signal.timeframe (1m vs 5m)
+            sensors.kama_trend_atr = Arc::new(vec![atr_5m * 3.0_f64.sqrt(); len]);
             let matrix = base_matrix(len, 0.20);
             TrendPBScanner.scan(&tick, &sensors, &matrix, &config).map(|p| p.raw_score)
         };
@@ -714,5 +719,37 @@ mod tests {
                 "Tham số NaN PHẢI bị guard chặn trước .clamp()!"
             );
         }
+    }
+
+    #[test]
+    fn test_atr_sl_orthogonality_does_not_affect_trend_pb_signal() {
+        // Plan 1 Nút B: thay đổi atr_sl (Tầng Risk) KHÔNG được làm thay đổi signal_type hay raw_score của TrendPB!
+        let len = 10;
+        let i = len - 1;
+        let config = HeliosConfigV3::default();
+        let mut inp = CandleMockInput::uniform(len, 2000.0, 2006.0, 1998.0, 2005.0, 1000.0);
+        inp.lows[i - 1] = 1996.0;
+        let (dv, im, mut act, tr) = build_tick_components(inp);
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
+            last_closed_trade: None,
+            actions: &mut act,
+            position: Position::default(),
+        };
+        let matrix = base_matrix(len, 0.20);
+        let mut s1 = base_sensors(len, 2000.0, 10.0, 0.5, 1000.0);
+        let mut s2 = s1.clone();
+        s1.atr_sl = Arc::new(vec![5.0; len]);
+        s2.atr_sl = Arc::new(vec![25.0; len]);
+
+        let p1 = TrendPBScanner.scan(&tick, &s1, &matrix, &config).expect("s1 PASS");
+        let p2 = TrendPBScanner.scan(&tick, &s2, &matrix, &config).expect("s2 PASS");
+        assert_eq!(p1.signal_type, p2.signal_type);
+        assert!((p1.raw_score - p2.raw_score).abs() < 1e-12, "raw_score phải bất biến 100% với atr_sl!");
+        assert_ne!(p1.suggested_sl, p2.suggested_sl, "atr_sl chỉ điều khiển khoảng đệm SL Tầng Risk!");
     }
 }
