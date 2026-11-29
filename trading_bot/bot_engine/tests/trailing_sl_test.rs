@@ -10,7 +10,7 @@ fn get_mock_dna() -> Vec<f64> {
     use helios::config::HeliosConfigV3;
     let defs = HeliosConfigV3::parameter_defs();
     defs.into_iter().map(|(name, def)| {
-        if name.contains("max_stagnant_hold_bars") {
+        if name.contains("max_stagnant_hold_mins") {
             return 180.0;
         }
         match def {
@@ -362,7 +362,8 @@ fn test_immutable_initial_sl_preserves_one_r_after_be_move() {
         "Tại +1.0R (2020 vs 1980) < be_trigger_r (1.2R), KHÔNG được kích hoạt khóa lãi nhầm theo ATR fallback!"
     );
 
-    // 2. Giá tiến lên $2075 (+75 = 3.75R >= mega_trend_r 3.5R theo initial_sl = 1980) -> phải dời SL >= 2041.25
+    // 2. Giá tiến lên $2075 (+75 = 3.75R theo initial_sl = 1980, midpoint trend_be_trigger_r=1.375R & trend_lock_r=5.75R)
+    //    -> khóa lãi mượt phi thứ nguyên ~21.5% đỉnh lãi (~2016.2 > old_sl 2005.0, vẫn giữ khoảng thở rộng cho 1R=20)
     let candles_stage2 = create_mock_candles(2000.0, &[2020.0, 2045.0, 2075.0]);
     let last_bar2 = candles_stage2.len() - 1;
     let pos_stage2 = LivePositionState {
@@ -393,8 +394,8 @@ fn test_immutable_initial_sl_preserves_one_r_after_be_move() {
         _ => None,
     });
     assert!(
-        new_sl.map(|sl| sl > 2040.0).unwrap_or(false),
-        "Tại +3.75R theo 1R=20, phải dời SL khóa lãi Mega Trend > 2040.0! Thực tế: {:?}",
+        new_sl.map(|sl| sl > 2015.0 && sl < 2045.0).unwrap_or(false),
+        "Tại +3.75R theo 1R=20, phải dời SL khóa lãi mượt trong (2015, 2045) (lớn hơn old_sl 2005 và giữ khoảng thở 1R=20)! Thực tế: {:?}",
         new_sl
     );
 }

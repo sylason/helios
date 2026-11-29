@@ -316,7 +316,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
     strategy_inst.debug_mode = true;
     strategy_inst.config.risk_management.risk_base.leverage = LEVERAGE;
-    strategy_inst.config.risk_management.risk_base.risk_per_trade_pct = RISK_PER_TRADE_PCT;
     strategy_inst.config.risk_management.risk_base.min_order_usd = MIN_ORDER_USD;
     strategy_inst.config.risk_management.risk_base.max_margin_pct = MAX_CAPITAL_FRACTION;
     let strategy = Box::new(strategy_inst);

@@ -716,33 +716,28 @@ impl AssetActor {
             strategy.update_from_dna(dna_slice);
         }
         self.helios_config.update_from_dna(dna_slice);
-        // 🛡️ TODO-AUDIT-NEW-60 (H-CFG-05): Khóa bất biến thứ bậc phân tầng Trailing Stop cho bản sao helios_config
-        self.helios_config.risk_management.stop_management.enforce_tsl_hierarchy();
+        // 🛡️ PA A1.5 & H-V3-27: Khóa bất biến tập trung cho bản sao helios_config (`Vi mô < Vĩ mô`, `KAMA short < long`)
+        self.helios_config.enforce_invariants();
         // 🛡️ [TODO-AUDIT-NEW-32 / 5A-Clean]: Đồng bộ lại toàn bộ RuntimeMarketContext sau khi nạp DNA
         self.sync_runtime_market_context(0.0);
         let stop = &self.helios_config.risk_management.stop_management;
         let mr = &self.helios_config.macro_regime;
-        let cb = &self.helios_config.circuit_breaker;
-        let arb = &self.helios_config.arbiter;
         info!(
             "✨ [{}] Áp dụng DNA thành công [{}]! (Fitness: {:.2}%, Dim: {})",
             self.symbol, context, fitness, dna_slice.len()
         );
         info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] BE: {:.2}R | RangeBE: {:.2}R | Mega: {:.2}R (Lock: {:.0}%) | TSL: {:.2}/{:.2}/{:.2} ATR | Stag: {}b | Regime(ER>={:.2}, ADX>={:.1}) | ChaosMax: {:.2} | Shock: {:.2}x/{}b",
-            stop.be_trigger_r,
-            stop.range_be_trigger_r,
-            stop.mega_trend_r,
-            stop.mega_trend_lock_ratio * 100.0,
-            stop.tsl_atr_tight,
-            stop.tsl_atr_normal,
-            stop.tsl_atr_loose,
-            stop.max_stagnant_hold_bars,
+            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock: {:.0}% | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
+            stop.trend_be_trigger_r,
+            stop.reversion_be_trigger_r,
+            stop.trend_lock_r,
+            stop.reversion_lock_r,
+            stop.max_profit_lock_ratio * 100.0,
+            stop.chaos_tighten_strength * 100.0,
+            stop.max_stagnant_hold_mins,
             mr.min_trending_er,
             mr.min_trending_adx,
-            arb.chaos_veto_threshold,
-            cb.shock_atr_threshold,
-            cb.freeze_bars
+            mr.chaos_veto_threshold
         );
         true
     }

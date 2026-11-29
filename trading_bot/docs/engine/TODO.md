@@ -53,3 +53,7 @@ Danh sách nhiệm vụ phát triển Lõi `bot_engine` Multi-Asset Server theo 
 ## 🔮 Giai đoạn Tương Lai: Realtime WebSocket MTF & Streaming Indicators (Chỉ triển khai khi Core & Strategy đã ổn định cho LIVE)
 - [ ] `[FUTURE-RT-01]` Aggregate dữ liệu WebSocket realtime thành nến nền `1m` và thực hiện resample MTF realtime (incremental) theo đúng tập `Timeframe` của DNA đang chạy.
 - [ ] `[FUTURE-RT-02]` Tính chỉ báo realtime (streaming/incremental — cân nhắc `yata`, `kand` hoặc stateful Rust indicators) đồng bộ với `GlobalCache` để giảm độ trễ thực thi ở chế độ LIVE.
+- [ ] `[FUTURE-LIVE-01]` **Khiên FlashCrash / Liquidity Vacuum Thời Gian Thực (Vi Cấu Trúc Sổ Lệnh Live):**
+  - Subscribe Binance WebSocket `bookTicker` (cập nhật realtime `live_spread_pct`) và `markPrice` (tính độ lệch `|MarkPrice - LastPrice| / MarkPrice`) trong `binance_stream.rs` & `ws_manager.rs`.
+  - Truyền trực tiếp vào `RuntimeMarketContext` của `helios` để kích hoạt vỏ `GateVetoReason::FlashCrashFreeze` (đã giữ sẵn qua PA T1 Soft-Lock): **0 số ma thuật ATR, 0 đếm nến `freeze_bars`** (sổ lệnh hồi ➔ spread & basis tự co ➔ tự mở khóa), không chỉ dựa vào `MacroFlatline`.
+  - Xem xét chính sách bật `enable_re_entry_cooldown` khi chạy Live (`config/risk.rs:179`).

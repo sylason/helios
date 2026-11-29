@@ -770,8 +770,8 @@ impl ProspectorRunner {
             } else {
                 1.0
             };
-            let wr_bonus = 0.50 + (win_rate / 100.0);
-            return (ret / (dd + dd_smoothing)) * wr_bonus * n_scale * freq_penalty;
+            // [H-V3-15]: Thuần Return/DD đồng bộ 1:1 với calculate_oos_quality_score (xóa bẫy wr_bonus)
+            return (ret / (dd + dd_smoothing)) * n_scale * freq_penalty;
         }
 
         // 4. Pha 2: Cá thể chưa có lãi hoặc không trade
@@ -1264,5 +1264,58 @@ mod tests {
         let score_rank1 = ProspectorRunner::calculate_oos_quality_score(3.0, 8.0, 2.0); // 3 / 10 = 0.30
         let score_rank2 = ProspectorRunner::calculate_oos_quality_score(4.0, 2.0, 2.0); // 4 / 4  = 1.00
         assert!(score_rank2 > score_rank1, "Ứng viên OOS vững hơn phải có điểm chất lượng cao hơn");
+    }
+
+    #[test]
+    fn test_h_v3_15_pure_return_over_dd_no_winrate_bias() {
+        // [H-V3-15]: Chứng minh chiến lược Trend (WR 35%, Return cao hơn) thắng điểm
+        // chiến lược farm +$0.02 (WR 75%, Return thấp hơn) khi cùng DD và số lệnh.
+        let cfg = FitnessConfig {
+            slippage_rate: 0.0002,
+            min_daily_frequency: 0.40,
+            max_daily_frequency: 1.50,
+            dd_smoothing: 2.0,
+        };
+
+        let mut trend_strat = ferro_trade::stats::Stats::default();
+        trend_strat.return_pct = 24.0;
+        trend_strat.max_drawdown_pct = 4.0;
+        trend_strat.win_rate_pct = 35.0;
+        trend_strat.total_trades = 15;
+
+        let mut farm_strat = ferro_trade::stats::Stats::default();
+        farm_strat.return_pct = 20.0;
+        farm_strat.max_drawdown_pct = 4.0;
+        farm_strat.win_rate_pct = 75.0;
+        farm_strat.total_trades = 15;
+
+        let fit_trend = ProspectorRunner::calculate_enhanced_fitness_for_window(&trend_strat, 20.0, &cfg, 30.0);
+        let fit_farm = ProspectorRunner::calculate_enhanced_fitness_for_window(&farm_strat, 20.0, &cfg, 30.0);
+
+        assert!(
+            fit_trend > fit_farm,
+            "[H-V3-15]: Trend (WR 35%, Ret 24%, fit={:.6}) bắt buộc phải thắng farm +$0.02 (WR 75%, Ret 20%, fit={:.6})",
+            fit_trend, fit_farm
+        );
+
+        // Kiểm chứng đồng bộ 1:1 với calculate_oos_quality_score * n_scale (không còn thiên vị WR)
+        let n_scale = 1.0 - (-15.0_f64 / 4.0).exp();
+        let expected_trend = ProspectorRunner::calculate_oos_quality_score(24.0, 4.0, cfg.dd_smoothing) * n_scale;
+        assert!(
+            (fit_trend - expected_trend).abs() < 1e-12,
+            "Fitness Pha 1 phải khớp 1:1 với calculate_oos_quality_score * n_scale ({:.12} vs {:.12})",
+            fit_trend, expected_trend
+        );
+
+        // Kiểm chứng bất biến với Winrate: cùng Return/DD/N nhưng WR 35% vs 75% cho điểm bằng nhau tuyệt đối
+        let mut same_ret_high_wr = trend_strat.clone();
+        same_ret_high_wr.win_rate_pct = 75.0;
+        let fit_same_ret_high_wr =
+            ProspectorRunner::calculate_enhanced_fitness_for_window(&same_ret_high_wr, 20.0, &cfg, 30.0);
+        assert!(
+            (fit_trend - fit_same_ret_high_wr).abs() < 1e-12,
+            "Cùng Return/DD/N nhưng khác WR (35% vs 75%) phải có cùng điểm Fitness ({:.12} vs {:.12})",
+            fit_trend, fit_same_ret_high_wr
+        );
     }
 }
