@@ -9,8 +9,9 @@
 //!
 //! Tách biệt 100% tầng logic tính toán với việc thu thập số liệu kiểm toán.
 
-use crate::gatekeeper::{GateEvaluation, GateVetoReason};
+use crate::gatekeeper::{GateEvaluation, GateVetoReason, MarketRegime};
 use crate::arbiter::{ArbiterDecision, AuctionStatus};
+use crate::types::ScannerId;
 use crate::telemetry::{format_adaptive_price, format_eligible_scanners};
 
 /// Helper chuẩn hóa định dạng timestamp mili-giây UTC sang chuỗi hiển thị YYYY-MM-DD HH:MM:SS
@@ -32,6 +33,25 @@ pub struct GatekeeperZoneRecord {
     pub start_ts: i64,
     pub end_ts: i64,
     pub reason: String,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ScannerFunnelStats {
+    pub eligible: usize,
+    pub triggered: usize,
+    pub won: usize,
+    pub vetoed: usize,
+}
+
+#[inline]
+fn scanner_funnel_index(id: ScannerId) -> usize {
+    match id {
+        ScannerId::RangeOscillator => 0,
+        ScannerId::ClimaxReversal => 1,
+        ScannerId::AbsorptionScout => 2,
+        ScannerId::TrendPullback => 3,
+        ScannerId::MomentumIgnition => 4,
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -91,6 +111,12 @@ pub struct DefenseLedger {
     pub sniper_structural_sl_vetos: usize,
     /// Số lệnh được duyệt nhưng SL thô bị kẹp về ngưỡng an toàn thanh lý sàn (Liquidation Guard)
     pub sl_clamped_to_hard_cap: usize,
+
+    // -------------------------------------------------------------------------
+    // 4. TẦNG 4: PER-SCANNER ACTIVITY FUNNEL (Observability)
+    // -------------------------------------------------------------------------
+    /// Bộ đếm phễu hoạt động của 5 Scanners (chỉ cập nhật khi `defense_ledger.is_some()`).
+    pub scanner_funnel: [ScannerFunnelStats; 5],
 }
 
 impl DefenseLedger {
@@ -227,7 +253,7 @@ impl DefenseLedger {
 
     /// Ghi nhận nhẹ trạng thái bão `MicroChaos` & `Hourly Heartbeat` khi đang cầm vị thế mở (`PA K3`):
     /// Không chạy `Gatekeeper` / `Arbiter` / `Scanners`; chỉ được gọi khi `defense_ledger.is_some()` (`0` CPU trong GA),
-    /// giúp báo cáo HTML không bị mất vùng bão `CHAOS_WHIPSAW` hoặc nhịp đập hàng giờ trong lúc đang giữ lệnh.
+    /// giúp báo cáo HTML không bị mất vùng bão `CHAOS_WHIPSAW` hoặc sai lệch `Regime` / `NATR` trên Heartbeat.
     #[allow(clippy::too_many_arguments)]
     pub fn on_open_position_tick(
         &mut self,
@@ -237,14 +263,27 @@ impl DefenseLedger {
         current_chaos: f64,
         chaos_threshold: f64,
         is_in_chaos: bool,
+        actual_regime: MarketRegime,
+        market_natr_pct: f64,
+        required_min_natr_pct: f64,
         dir_force: f64,
         squeeze: f64,
     ) -> Option<String> {
+        let safe_natr = if market_natr_pct.is_finite() && market_natr_pct >= 0.0 {
+            market_natr_pct
+        } else {
+            0.0
+        };
+        let safe_req_natr = if required_min_natr_pct.is_finite() && required_min_natr_pct >= 0.0 {
+            required_min_natr_pct
+        } else {
+            0.0
+        };
         let light_eval = GateEvaluation {
             regime: if is_in_chaos {
-                crate::gatekeeper::MarketRegime::TurbulentChaos
+                MarketRegime::TurbulentChaos
             } else {
-                crate::gatekeeper::MarketRegime::RangeBound
+                actual_regime
             },
             passed: !is_in_chaos,
             veto_reason: if is_in_chaos {
@@ -257,6 +296,8 @@ impl DefenseLedger {
             } else {
                 0.0
             },
+            market_natr_pct: safe_natr,
+            required_min_natr_pct: safe_req_natr,
             is_hysteresis_active: is_in_chaos,
             chaos_threshold,
             ..Default::default()
@@ -350,6 +391,34 @@ impl DefenseLedger {
             ))
         } else {
             None
+        }
+    }
+
+    /// Cập nhật bộ đếm phễu hoạt động theo từng Scanner (`Eligible -> Triggered -> Won / Vetoed`)
+    pub fn record_scanner_funnel(&mut self, decision: &ArbiterDecision) {
+        for candidate in &decision.auction_ledger {
+            if matches!(candidate.status, AuctionStatus::RegimeIneligible(_)) {
+                continue;
+            }
+            let idx = scanner_funnel_index(candidate.scanner_id);
+            let stats = &mut self.scanner_funnel[idx];
+            stats.eligible += 1;
+            if candidate.status != AuctionStatus::NotTriggered {
+                stats.triggered += 1;
+            }
+            match candidate.status {
+                AuctionStatus::Won => stats.won += 1,
+                AuctionStatus::LowConfidence
+                | AuctionStatus::ConflictEliminated
+                | AuctionStatus::StructuralRiskVeto
+                | AuctionStatus::LiquidationRiskVeto
+                | AuctionStatus::FrictionalHurdleVeto => {
+                    stats.vetoed += 1;
+                }
+                AuctionStatus::RunnerUp
+                | AuctionStatus::NotTriggered
+                | AuctionStatus::RegimeIneligible(_) => {}
+            }
         }
     }
 
@@ -457,6 +526,19 @@ impl DefenseLedger {
             "║    - Initial SL Clamped (Liq Guard): {:>7} orders    (Kẹp SL về ngưỡng an toàn thanh lý sàn)        ║",
             self.sl_clamped_to_hard_cap
         ));
+        lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
+        lines.push("║ 4. TẦNG 4: PER-SCANNER ACTIVITY FUNNEL (Eligible -> Triggered -> Won / Vetoed)                       ║".to_string());
+        for id in ScannerId::ALL {
+            let s = self.scanner_funnel[scanner_funnel_index(id)];
+            lines.push(format!(
+                "║    - {:<14} | Eligible: {:>7} | Triggered: {:>6} | Won: {:>5} | Vetoed: {:>6}                ║",
+                id.as_str(),
+                s.eligible,
+                s.triggered,
+                s.won,
+                s.vetoed
+            ));
+        }
         lines.push("╚═══════════════════════════════════════════════════════════════════════════════════════════════════════╝".to_string());
 
         lines.join("\n")
@@ -663,12 +745,16 @@ mod tests {
         };
 
         ledger.on_auction_decision(&decision);
+        ledger.record_scanner_funnel(&decision);
         assert_eq!(ledger.sniper_structural_sl_vetos, 1);
         assert_eq!(ledger.ev_hurdle_vetos, 1);
         assert_eq!(
             ledger.conflict_deadlock_vetos, 1,
             "1 trận ConflictEliminated gồm 2 candidates chỉ được đếm +1 tick!"
         );
+        assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::RangeOscillator)].eligible, 1);
+        assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::RangeOscillator)].vetoed, 1);
+        assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::MomentumIgnition)].triggered, 1);
 
         ledger.on_sl_clamped();
         assert_eq!(ledger.sl_clamped_to_hard_cap, 1);
@@ -680,6 +766,7 @@ mod tests {
         assert!(summary.contains("Data Anomaly Blocked"));
         assert!(summary.contains("EV Friction Hurdle Vetoed"));
         assert!(summary.contains("Conflict Deadlock (Flat)"));
+        assert!(summary.contains("PER-SCANNER ACTIVITY FUNNEL"));
         assert!(!summary.contains("15% ROE"), "Không được còn nhãn cũ '15% ROE' trong bảng tổng kết!");
         assert!(!summary.contains("Playbook"), "Không được còn dòng chết 'Playbook Cap' trong bảng tổng kết!");
     }

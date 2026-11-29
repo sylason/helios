@@ -12,6 +12,7 @@ use ferro_trade::strategy::TickContext;
 use crate::arbiter::{ArbiterDecision, AuctionStatus, SignalType};
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
+use crate::types::ScannerId;
 use crate::telemetry::{format_adaptive_price, format_eligible_scanners};
 
 pub struct DecisionCardFormatter;
@@ -73,9 +74,14 @@ impl DecisionCardFormatter {
         matrix: &MarketMatrixV3,
         price: f64,
         trailing_metric: &str,
+        winning_scanner: Option<ScannerId>,
     ) {
         let i = tick.i;
-        let price_z = sensors.z_score_trend.get(i).copied().unwrap_or(0.0);
+        let (pz_label, price_z) = if winning_scanner == Some(ScannerId::ClimaxReversal) {
+            ("PZ_Rev", sensors.z_score_reversal.get(i).copied().unwrap_or(0.0))
+        } else {
+            ("PZ_Trd", sensors.z_score_trend.get(i).copied().unwrap_or(0.0))
+        };
         let vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(0.0);
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
         let flow_str = if flow_imb.is_finite() {
@@ -93,6 +99,20 @@ impl DecisionCardFormatter {
 
         let dir_force_atr = matrix.directional_force_or(i, sensors);
         let squeeze_intensity = matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
+        let mom_squeeze_opt = if winning_scanner == Some(ScannerId::MomentumIgnition) {
+            let sq_idx = i.saturating_sub(1);
+            let bu = sensors.bb_mom_upper.get(sq_idx).copied().unwrap_or(f64::NAN);
+            let bl = sensors.bb_mom_lower.get(sq_idx).copied().unwrap_or(f64::NAN);
+            let b_atr = sensors.bb_mom_atr.get(sq_idx).copied().unwrap_or(f64::NAN);
+            let mom_sqz = crate::matrix::regime::compute_squeeze_point(bu, bl, b_atr, sensors.bb_mom_nbdev);
+            if mom_sqz.is_finite() {
+                Some(mom_sqz)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let trend_strength = sensors
             .adx
             .get(i)
@@ -105,8 +125,9 @@ impl DecisionCardFormatter {
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 📊 SENSORS SNAPSHOT:                                                                                  ║".to_string());
         let sensor_l1 = format!(
-            "Price: {} | Price_Z: {:+.2} | Vol_Z: {:+.2} | Flow: {} | {}",
+            "Price: {} | {}: {:+.2} | Vol_Z: {:+.2} | Flow: {} | {}",
             format_adaptive_price(price),
+            pz_label,
             price_z,
             vol_z,
             flow_str,
@@ -122,10 +143,18 @@ impl DecisionCardFormatter {
         lines.push(format!("║   {:<99} ║", sensor_l2));
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🧭 MATRIX STATE:                                                                                      ║".to_string());
-        lines.push(format!(
-            "║   Dir_Force_ATR: {:+.2}  | Squeeze: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2}                      ║",
-            dir_force_atr, squeeze_intensity, trend_strength, chaos_index
-        ));
+        let matrix_line = if let Some(mom_sqz) = mom_squeeze_opt {
+            format!(
+                "Dir_Force_ATR: {:+.2} | Macro_Sqz: {:.2} | Mom_Sqz(i-1): {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2}",
+                dir_force_atr, squeeze_intensity, mom_sqz, trend_strength, chaos_index
+            )
+        } else {
+            format!(
+                "Dir_Force_ATR: {:+.2} | Macro_Sqz: {:.2} | Trend_Str: {:.2} | Chaos_Idx: {:.2}",
+                dir_force_atr, squeeze_intensity, trend_strength, chaos_index
+            )
+        };
+        lines.push(format!("║   {:<99} ║", matrix_line));
     }
 
     /// Định dạng thẻ kiểm toán quyết định phê duyệt mở lệnh (ORDER APPROVED)
@@ -186,7 +215,7 @@ impl DecisionCardFormatter {
                 } else {
                     0.0
                 };
-                format!("{} ({:+.2}%)", format_adaptive_price(tp), dist)
+                format!("{} ({:+.2}%) [Trailing Only]", format_adaptive_price(tp), dist)
             })
             .unwrap_or_else(|| "Dynamic Trailing (No Fixed TP)".to_string());
 
@@ -225,7 +254,15 @@ impl DecisionCardFormatter {
         Self::push_auction_ledger(&mut lines, decision);
 
         let clv_tag = format!("CLV: {:+.2}", clv);
-        Self::push_sensors_and_matrix(&mut lines, tick, sensors, matrix, price, &clv_tag);
+        Self::push_sensors_and_matrix(
+            &mut lines,
+            tick,
+            sensors,
+            matrix,
+            price,
+            &clv_tag,
+            decision.winning_scanner,
+        );
 
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 🛡️ RISK PARAMETERS:                                                                                   ║".to_string());
@@ -234,12 +271,12 @@ impl DecisionCardFormatter {
         let sl_str = format_adaptive_price(initial_sl);
         let sl_line = if let Some(note) = sl_clamped_note {
             format!(
-                "║   Entry: {} | Initial SL: {} ({:+.2}% / ROE: {:+.1}%) [{}] | TP: {} ║",
+                "║   Entry: {} | Initial SL: {} ({:+.2}% / ROE: {:+.1}%) [{}] | Ref_Target: {} ║",
                 entry_str, sl_str, sl_dist_pct, sl_roe_pct, note, tp_str
             )
         } else {
             format!(
-                "║   Entry: {} | Initial SL: {} ({:+.2}% / ROE: {:+.1}%) | TP: {:<30} ║",
+                "║   Entry: {} | Initial SL: {} ({:+.2}% / ROE: {:+.1}%) | Ref_Target: {:<22} ║",
                 entry_str, sl_str, sl_dist_pct, sl_roe_pct, tp_str
             )
         };
@@ -319,7 +356,7 @@ impl DecisionCardFormatter {
         Self::push_auction_ledger(&mut lines, decision);
 
         let lev_tag = format!("Lev: {:.0}x", leverage);
-        Self::push_sensors_and_matrix(&mut lines, tick, sensors, matrix, price, &lev_tag);
+        Self::push_sensors_and_matrix(&mut lines, tick, sensors, matrix, price, &lev_tag, None);
         lines.push("╚═══════════════════════════════════════════════════════════════════════════════════════════════════════╝".to_string());
 
         lines.join("\n")

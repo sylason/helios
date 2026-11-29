@@ -192,6 +192,8 @@ impl Strategy for HeliosStrategyV3 {
         let pos = tick.position();
         let is_pos_open = pos.is_open();
 
+        let log_risk = self.debug_mode || self.telemetry_enabled;
+
         // 1. Strict Exclusive Order: Quản lý Trailing Stop & Thoát ngay nếu đang có vị thế mở
         if is_pos_open {
             // Đồng bộ ChaosTracker O(1) ngay cả khi đang mở vị thế để không lỡ nhịp vào/ra bão (PA K3)
@@ -204,7 +206,7 @@ impl Strategy for HeliosStrategyV3 {
                 t_enter,
                 self.config.macro_regime.chaos_hysteresis_delta,
             );
-            // Ghi nhận nhẹ trạng thái bão & Heartbeat khi bật DefenseLedger (0 CPU trong GA)
+            // Ghi nhận nhẹ trạng thái bão, Regime thực & Heartbeat khi bật DefenseLedger (0 CPU trong GA)
             if let Some(ref mut ledger) = self.defense_ledger {
                 ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
                 let candle_ts = tick
@@ -218,6 +220,30 @@ impl Strategy for HeliosStrategyV3 {
                 let price = tick.closes().get(i).copied().unwrap_or(0.0);
                 let squeeze = self.matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
                 let dir_force = self.matrix.directional_force_or(i, &self.sensors);
+
+                let raw_natr = self.sensors.natr.get(i).copied().unwrap_or(f64::NAN);
+                let market_natr_pct = crate::gatekeeper::floor::normalize_natr_to_15m(
+                    raw_natr,
+                    self.config.indicators.macro_timeframe,
+                );
+                let risk_base = &self.config.risk_management.risk_base;
+                let roundtrip_fee_pct = crate::risk::RiskManager::effective_friction(risk_base) * 100.0;
+                let friction_mult = if self.config.macro_regime.min_natr_friction_mult.is_finite() {
+                    self.config.macro_regime.min_natr_friction_mult.max(1.0)
+                } else {
+                    1.0
+                };
+                let required_min_natr_pct = roundtrip_fee_pct * friction_mult;
+                let floor_veto =
+                    crate::gatekeeper::floor::check_economic_floor(market_natr_pct, required_min_natr_pct);
+                let actual_regime = crate::gatekeeper::regime::classify_macro_regime(
+                    tick,
+                    &self.sensors,
+                    &self.matrix,
+                    &self.config.macro_regime,
+                    floor_veto,
+                );
+
                 if let Some(msg) = ledger.on_open_position_tick(
                     i,
                     candle_ts,
@@ -225,6 +251,9 @@ impl Strategy for HeliosStrategyV3 {
                     current_chaos,
                     t_enter,
                     chaos_veto.is_some(),
+                    actual_regime,
+                    market_natr_pct,
+                    required_min_natr_pct,
                     dir_force,
                     squeeze,
                 ) {
@@ -236,7 +265,7 @@ impl Strategy for HeliosStrategyV3 {
                 &self.matrix,
                 tick,
                 &self.sensors,
-                self.debug_mode,
+                log_risk,
             );
             return;
         }
@@ -265,6 +294,7 @@ impl Strategy for HeliosStrategyV3 {
         // Tái sử dụng trực tiếp decision.gate_eval, triệt tiêu hoàn toàn lệnh gọi Gatekeeper::evaluate lần 2!
         if let Some(ref mut ledger) = self.defense_ledger {
             ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
+            ledger.record_scanner_funnel(&decision);
 
             // Tầng 1: Chuyển đổi trạng thái Gatekeeper (Vào bão / Ra bão)
             let squeeze = self.matrix.squeeze_intensity.get(tick.i).copied().unwrap_or(0.0);
@@ -303,7 +333,7 @@ impl Strategy for HeliosStrategyV3 {
                 &decision,
                 tick,
                 &self.sensors,
-                self.debug_mode,
+                log_risk,
             ) else {
                 if self.debug_mode || self.telemetry_enabled {
                     let drop_msg = format!(

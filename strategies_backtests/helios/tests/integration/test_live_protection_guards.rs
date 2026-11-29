@@ -181,11 +181,35 @@ fn test_pa_k3_open_position_chaos_tracker_and_defense_ledger_sync() {
     // 2. DefenseLedger::on_open_position_tick ghi nhận vùng bão & Heartbeat khi đang giữ vị thế (không cần chạy Gatekeeper)
     let mut ledger = DefenseLedger::new();
     let t0: i64 = 1_700_000_000_000;
-    let m_enter = ledger.on_open_position_tick(10, t0, 100.0, 0.72, 0.65, true, 0.1, 0.2);
+    let m_enter = ledger.on_open_position_tick(
+        10,
+        t0,
+        100.0,
+        0.72,
+        0.65,
+        true,
+        MarketRegime::Trending,
+        0.45,
+        0.20,
+        0.1,
+        0.2,
+    );
     assert!(m_enter.as_deref().map(|s| s.contains("ChaosWhipsaw")).unwrap_or(false));
     assert_eq!(ledger.chaos_whipsaw_bars, 1);
 
-    let m_exit = ledger.on_open_position_tick(15, t0 + 5 * 60_000, 101.0, 0.40, 0.65, false, 0.1, 0.2);
+    let m_exit = ledger.on_open_position_tick(
+        15,
+        t0 + 5 * 60_000,
+        101.0,
+        0.40,
+        0.65,
+        false,
+        MarketRegime::Trending,
+        0.45,
+        0.20,
+        0.1,
+        0.2,
+    );
     assert!(m_exit.as_deref().map(|s| s.contains("[GATEKEEPER DISENGAGED]")).unwrap_or(false));
     assert_eq!(ledger.zones.len(), 1);
     assert_eq!(ledger.zones[0].reason, "CHAOS_WHIPSAW");

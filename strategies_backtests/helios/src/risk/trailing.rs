@@ -81,8 +81,9 @@ pub fn resolve_one_r(
 ///   `effective_lock_ratio = (base_lock_ratio + room_ratio * (chaos_index * chaos_tighten_strength)).min(0.90)`.
 ///   Nếu `zombie_tighten == true` ➔ `effective_lock_ratio = effective_lock_ratio.max(max_profit_lock_ratio)`.
 /// - **Bước 4:** Trả `(peak_dist * effective_lock_ratio).max(net_be_dist)`.
+#[inline]
 #[allow(clippy::too_many_arguments)]
-pub fn calculate_profit_lock_dist(
+fn calculate_profit_lock_details(
     peak_dist: f64,
     one_r: f64,
     net_be_dist: f64,
@@ -92,7 +93,7 @@ pub fn calculate_profit_lock_dist(
     chaos_index: f64,
     chaos_tighten_strength: f64,
     zombie_tighten: bool,
-) -> f64 {
+) -> (f64, f64, f64) {
     if !(peak_dist.is_finite()
         && peak_dist > 0.0
         && one_r.is_finite()
@@ -105,14 +106,14 @@ pub fn calculate_profit_lock_dist(
         && active_lock_r > 0.0
         && max_profit_lock_ratio.is_finite())
     {
-        return 0.0;
+        return (0.0, 0.0, 0.0);
     }
 
     let max_lock = max_profit_lock_ratio.clamp(0.0, 0.90);
     let be_activation_dist = (active_be_r * one_r).max(2.0 * net_be_dist);
     let is_past_be = peak_dist >= be_activation_dist;
     if !is_past_be && !zombie_tighten {
-        return 0.0;
+        return (0.0, 0.0, 0.0);
     }
 
     let base_lock_ratio = if is_past_be {
@@ -141,7 +142,37 @@ pub fn calculate_profit_lock_dist(
         effective_lock_ratio = effective_lock_ratio.max(max_lock);
     }
 
-    (peak_dist * effective_lock_ratio).max(net_be_dist)
+    (
+        (peak_dist * effective_lock_ratio).max(net_be_dist),
+        base_lock_ratio,
+        effective_lock_ratio,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn calculate_profit_lock_dist(
+    peak_dist: f64,
+    one_r: f64,
+    net_be_dist: f64,
+    active_be_r: f64,
+    active_lock_r: f64,
+    max_profit_lock_ratio: f64,
+    chaos_index: f64,
+    chaos_tighten_strength: f64,
+    zombie_tighten: bool,
+) -> f64 {
+    calculate_profit_lock_details(
+        peak_dist,
+        one_r,
+        net_be_dist,
+        active_be_r,
+        active_lock_r,
+        max_profit_lock_ratio,
+        chaos_index,
+        chaos_tighten_strength,
+        zombie_tighten,
+    )
+    .0
 }
 
 /// ⏱️ Đếm số nến thực tế trôi qua kể từ mốc `ts_ms` (Unix ms) bằng `partition_point` O(log N), 0% lookahead:
@@ -343,7 +374,7 @@ pub fn manage_trailing_stop(
             _ => (trend_be_r, trend_lock_r),
         };
 
-        let locked_dist = calculate_profit_lock_dist(
+        let (locked_dist, base_lock_ratio, effective_lock_ratio) = calculate_profit_lock_details(
             peak_dist,
             one_r,
             net_be_dist,
@@ -358,7 +389,7 @@ pub fn manage_trailing_stop(
             continue;
         }
 
-        let mut calculated_sl = if is_long {
+        let raw_calculated_sl = if is_long {
             entry + locked_dist
         } else {
             entry - locked_dist
@@ -369,11 +400,16 @@ pub fn manage_trailing_stop(
         // ---------------------------------------------------------------------
         // Guard 1 [H-V2-02]: Không cắt Market oan khi gặp râu 1m — luôn kẹp trần dưới `current_close - min_sl_dist` (Long)
         // hoặc trên `current_close + min_sl_dist` (Short), để Monotonic Ratchet quyết định có nâng SL hay giữ nguyên.
-        if is_long {
-            calculated_sl = calculated_sl.min(current_close - min_sl_dist);
+        let calculated_sl = if is_long {
+            raw_calculated_sl.min(current_close - min_sl_dist)
         } else {
-            calculated_sl = calculated_sl.max(current_close + min_sl_dist);
-        }
+            raw_calculated_sl.max(current_close + min_sl_dist)
+        };
+        let guard1_clamped = if is_long {
+            raw_calculated_sl > current_close - min_sl_dist
+        } else {
+            raw_calculated_sl < current_close + min_sl_dist
+        };
         if !calculated_sl.is_finite() || calculated_sl <= 0.0 {
             continue;
         }
@@ -408,6 +444,25 @@ pub fn manage_trailing_stop(
         };
 
         if is_first_be_move || improvement >= 0.05 * current_atr {
+            if debug_mode {
+                let peak_r = peak_dist / one_r;
+                let one_r_pct = (one_r / entry) * 100.0;
+                tracing::info!(
+                    "🎯 [TSL V5 TRACE] Bar: {} | Trade #{} ({}) | peak_r: {:.2}R | 1R: {:.3}% | active_be_r: {:.2}R | base_lock: {:.1}% -> eff_lock: {:.1}% | chaos: {:.3} | zombie: {} | stag_mins: {:.1}m | guard1_clamped: {}",
+                    i,
+                    trade.id,
+                    trade.tag.as_deref().unwrap_or("UNKNOWN"),
+                    peak_r,
+                    one_r_pct,
+                    active_be_r,
+                    base_lock_ratio * 100.0,
+                    effective_lock_ratio * 100.0,
+                    if current_chaos.is_finite() { current_chaos } else { 0.0 },
+                    zombie_tighten,
+                    stagnant_mins,
+                    guard1_clamped
+                );
+            }
             tick.update_trade_sl_tp(trade.id, Some(calculated_sl), trade.tp_price);
         }
     }
