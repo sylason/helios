@@ -18,6 +18,11 @@ pub struct MarketFilter {
     pub min_notional: f64,
     pub maintenance_margin_rate: f64,
     pub brackets: Vec<BracketTier>,
+    pub is_trading_active: bool,
+    pub max_num_algo_orders: Option<u32>,
+    pub market_step_size: Option<f64>,
+    pub percent_price_multiplier_up: Option<f64>,
+    pub percent_price_multiplier_down: Option<f64>,
 }
 
 impl Default for MarketFilter {
@@ -30,6 +35,11 @@ impl Default for MarketFilter {
             min_notional: 5.0,
             maintenance_margin_rate: 0.01,
             brackets: Vec::new(),
+            is_trading_active: true,
+            max_num_algo_orders: None,
+            market_step_size: None,
+            percent_price_multiplier_up: None,
+            percent_price_multiplier_down: None,
         }
     }
 }
@@ -60,16 +70,20 @@ impl MarketFilter {
         (rounded * factor).round() / factor
     }
 
-    /// Làm tròn số lượng theo quy định step_size của sàn.
+    /// Làm tròn số lượng theo quy định step_size của sàn (luôn floor để không vượt quá margin phân bổ).
     pub fn round_qty(&self, qty: f64) -> f64 {
-        if self.step_size <= 0.0 {
+        if !qty.is_finite() || qty <= 0.0 {
+            return 0.0;
+        }
+        if !self.step_size.is_finite() || self.step_size <= 0.0 {
             return qty;
         }
-        let rounded = (qty / self.step_size).round() * self.step_size;
-        
+        let steps = ((qty / self.step_size) + 1e-9).floor();
+        let floored = steps * self.step_size;
+
         let decimals = Self::count_decimals(self.step_size);
         let factor = 10_f64.powi(decimals as i32);
-        (rounded * factor).round() / factor
+        (floored * factor).round() / factor
     }
 
     /// Kiểm tra lệnh có vi phạm luật của sàn không
@@ -159,14 +173,50 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(filter.round_qty(0.1234), 0.123);
-        assert_eq!(filter.round_qty(0.1235), 0.124);
-        
+        assert_eq!(filter.round_qty(0.1235), 0.123);
+        assert_eq!(filter.round_qty(0.1239), 0.123);
+
         let filter_large = MarketFilter {
             step_size: 1.0,
             ..Default::default()
         };
         assert_eq!(filter_large.round_qty(1.2), 1.0);
-        assert_eq!(filter_large.round_qty(1.5), 2.0);
+        assert_eq!(filter_large.round_qty(1.5), 1.0);
+        assert_eq!(filter_large.round_qty(1.9), 1.0);
+
+        let filter_tenth = MarketFilter {
+            step_size: 0.1,
+            ..Default::default()
+        };
+        assert_eq!(filter_tenth.round_qty(0.3), 0.3);
+
+        assert_eq!(filter.round_qty(f64::NAN), 0.0);
+        assert_eq!(filter.round_qty(f64::INFINITY), 0.0);
+        assert_eq!(filter.round_qty(-1.0), 0.0);
+        assert_eq!(filter.round_qty(0.0), 0.0);
+
+        let filter_bad_step = MarketFilter {
+            step_size: 0.0,
+            ..Default::default()
+        };
+        assert_eq!(filter_bad_step.round_qty(1.23), 1.23);
+    }
+
+    #[test]
+    fn test_market_filter_defaults() {
+        let filter = MarketFilter::default();
+        assert_eq!(filter.tick_size, 0.1);
+        assert_eq!(filter.step_size, 0.001);
+        assert_eq!(filter.min_qty, 0.001);
+        assert_eq!(filter.max_qty, 1000000.0);
+        assert_eq!(filter.min_notional, 5.0);
+        assert_eq!(filter.maintenance_margin_rate, 0.01);
+        assert!(filter.brackets.is_empty());
+        assert!(filter.is_trading_active);
+        assert_eq!(filter.max_num_algo_orders, None);
+        assert_eq!(filter.market_step_size, None);
+        assert_eq!(filter.percent_price_multiplier_up, None);
+        assert_eq!(filter.percent_price_multiplier_down, None);
     }
 
     #[test]

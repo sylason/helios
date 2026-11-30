@@ -1,15 +1,96 @@
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
-use tokio::sync::broadcast;
-use tokio::time::{sleep, Duration};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::{sleep, Duration, Instant, MissedTickBehavior};
 use tracing::{info, warn, error, debug};
+use binance_sdk::common::models::WebsocketEvent;
+use binance_sdk::common::websocket::Subscription;
 use binance_sdk::config::{ConfigurationWebsocketStreams, ConfigurationWebsocketApi, ConfigurationRestApi};
 use binance_sdk::derivatives_trading_usds_futures::{
     DerivativesTradingUsdsFuturesWsStreams, 
     DerivativesTradingUsdsFuturesWsApi,
     DerivativesTradingUsdsFuturesRestApi,
-    websocket_streams::{KlineCandlestickStreamsParams, KlineCandlestickStreamsIntervalEnum},
+    websocket_streams::{
+        KlineCandlestickStreamsIntervalEnum, KlineCandlestickStreamsParams, WebsocketStreams,
+        WebsocketStreamsHandle,
+    },
     rest_api::RestApi,
 };
+
+const MARKET_HEARTBEAT_CHECK_SECS: u64 = 5;
+const MARKET_HEARTBEAT_TIMEOUT_MS: i64 = 120_000;
+const RECONNECT_BACKOFF_BASE_MS: u64 = 1_000;
+const RECONNECT_BACKOFF_CAP_MS: u64 = 30_000;
+const HEALTHY_CONNECTION_RESET_SECS: u64 = 5;
+
+/// Tính backoff tái kết nối theo hàm mũ (`1s -> 2s -> 4s ...`, trần `30_000ms`).
+pub fn compute_reconnect_backoff_ms(attempt: u32) -> u64 {
+    let exp = attempt.min(16);
+    let factor = 1u64.checked_shl(exp).unwrap_or(u64::MAX);
+    RECONNECT_BACKOFF_BASE_MS
+        .saturating_mul(factor)
+        .min(RECONNECT_BACKOFF_CAP_MS)
+}
+
+/// Áp dụng Equal Jitter trong dải `[0.8 * base, base]` (luôn `<= 30_000ms`) để tránh thundering herd.
+pub(crate) fn compute_reconnect_delay_with_jitter_ms(attempt: u32, entropy_ns: u64) -> u64 {
+    let base = compute_reconnect_backoff_ms(attempt);
+    let floor = (base * 4) / 5;
+    let span = (base - floor).saturating_add(1);
+    floor.saturating_add(entropy_ns % span)
+}
+
+/// Kiểm tra heartbeat stream có bị quá hạn im lặng hay không (`now_ms - last_msg_ms > timeout_ms`).
+pub fn is_heartbeat_stale(last_msg_ms: i64, now_ms: i64, timeout_ms: i64) -> bool {
+    if timeout_ms <= 0 {
+        return false;
+    }
+    now_ms.saturating_sub(last_msg_ms) > timeout_ms
+}
+
+fn current_entropy_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64 ^ (d.as_secs() & 0xFFFF))
+        .unwrap_or(0)
+}
+
+async fn sleep_reconnect_backoff(attempt: u32) -> u64 {
+    let delay_ms = compute_reconnect_delay_with_jitter_ms(attempt, current_entropy_ns());
+    sleep(Duration::from_millis(delay_ms)).await;
+    delay_ms
+}
+
+fn build_ws_streams_client(use_testnet: bool) -> Result<WebsocketStreamsHandle, String> {
+    let builder = if use_testnet {
+        ConfigurationWebsocketStreams::builder().ws_url("wss://stream.binancefuture.com")
+    } else {
+        ConfigurationWebsocketStreams::builder()
+    };
+    let conf = builder.build().map_err(|e| format!("{:?}", e))?;
+    Ok(if use_testnet {
+        DerivativesTradingUsdsFuturesWsStreams::testnet(conf)
+    } else {
+        DerivativesTradingUsdsFuturesWsStreams::production(conf)
+    })
+}
+
+fn subscribe_ws_disconnect_events(
+    connection: &WebsocketStreams,
+) -> (Subscription, mpsc::Receiver<String>) {
+    let (tx, rx) = mpsc::channel(4);
+    let sub = connection.subscribe_on_ws_events(move |event| match event {
+        WebsocketEvent::Close(code, reason) => {
+            let _ = tx.try_send(format!("Close(code={}, reason={})", code, reason));
+        }
+        WebsocketEvent::Error(err) => {
+            let _ = tx.try_send(format!("Error({})", err));
+        }
+        _ => {}
+    });
+    (sub, rx)
+}
 
 
 fn parse_interval(tf: &str) -> KlineCandlestickStreamsIntervalEnum {
@@ -70,7 +151,7 @@ impl WsManager {
         }
     }
 
-    /// Khởi động luồng Market Data (K-lines)
+    /// Khởi động luồng Market Data (K-lines) với Heartbeat Watchdog & Exponential Backoff
     pub fn start_market_data_stream(&self, symbol: String, timeframe: String) {
         let symbol_lower = symbol.to_lowercase();
         let db_store = self.db_store.clone();
@@ -79,41 +160,63 @@ impl WsManager {
         let use_testnet = self.use_testnet;
 
         tokio::spawn(async move {
-            let conf = if use_testnet {
-                ConfigurationWebsocketStreams::builder().ws_url("wss://stream.binancefuture.com").build().unwrap()
-            } else {
-                ConfigurationWebsocketStreams::builder().build().unwrap()
+            let client = match build_ws_streams_client(use_testnet) {
+                Ok(c) => c,
+                Err(e) => {
+                    error!("❌ Lỗi cấu hình WebSocket Market Data ({}): {}", symbol, e);
+                    return;
+                }
             };
 
-            let client = if use_testnet {
-                DerivativesTradingUsdsFuturesWsStreams::testnet(conf)
-            } else {
-                DerivativesTradingUsdsFuturesWsStreams::production(conf)
-            };
+            let mut reconnect_attempt: u32 = 0;
 
             loop {
-                info!("Đang kết nối WebSocket Market Data...");
+                info!("Đang kết nối WebSocket Market Data ({}-{})...", symbol, timeframe);
                 match client.connect().await {
                     Ok(connection) => {
-                        // [GAP FILLER]
-                        let syncer = InitialSync::new(db_store.clone(), monitor_clone.clone());
+                        let (ws_sub, mut disconnect_rx) = subscribe_ws_disconnect_events(&connection);
+
+                        // [GAP FILLER] Chạy đồng bộ bù khoảng trống mỗi lần kết nối / tái kết nối
+                        let syncer = InitialSync::with_testnet(
+                            db_store.clone(),
+                            monitor_clone.clone(),
+                            use_testnet,
+                        );
                         match syncer.fill_gap(&symbol, 30).await {
                             Ok(gap_candles) => {
                                 for candle in gap_candles {
                                     let _ = data_tx.send((candle, true)); // is_historical = true
                                 }
                             }
-                            Err(e) => warn!("⚠️ Lỗi đồng bộ dữ liệu Gap Filler: {}", e),
+                            Err(e) => warn!("⚠️ Lỗi đồng bộ dữ liệu Gap Filler ({}): {}", symbol, e),
                         }
 
                         let interval = parse_interval(&timeframe);
-                        let params = KlineCandlestickStreamsParams::builder(symbol_lower.clone(), interval).build().unwrap();
+                        let params = match KlineCandlestickStreamsParams::builder(symbol_lower.clone(), interval).build() {
+                            Ok(p) => p,
+                            Err(e) => {
+                                error!("❌ Lỗi build tham số Kline stream ({}-{}): {:?}", symbol, timeframe, e);
+                                connection.unsubscribe_from_ws_events(ws_sub);
+                                let _ = connection.disconnect().await;
+                                return;
+                            }
+                        };
+
                         match connection.kline_candlestick_streams(params).await {
                             Ok(stream) => {
                                 info!("✅ Đã kết nối Market Data ({}-{})", symbol, timeframe);
-                                
+                                let connected_at = Instant::now();
+                                let last_msg_ts_ms = Arc::new(AtomicI64::new(
+                                    chrono::Utc::now().timestamp_millis(),
+                                ));
+
                                 let tx = data_tx.clone();
+                                let last_msg_writer = last_msg_ts_ms.clone();
                                 stream.on_message(move |message| {
+                                    last_msg_writer.store(
+                                        chrono::Utc::now().timestamp_millis(),
+                                        Ordering::Relaxed,
+                                    );
                                     if let (Some(s), Some(k)) = (message.s.as_ref(), message.k.as_ref()) {
                                         if k.x == Some(true) {
                                             let candle = crate::data_engine::binance_stream::parse_ws_kline(s, k);
@@ -124,23 +227,78 @@ impl WsManager {
                                     }
                                 });
 
+                                let mut watchdog_tick =
+                                    tokio::time::interval(Duration::from_secs(MARKET_HEARTBEAT_CHECK_SECS));
+                                watchdog_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                                watchdog_tick.tick().await;
+
                                 loop {
-                                    sleep(Duration::from_secs(60)).await;
+                                    tokio::select! {
+                                        maybe_ev = disconnect_rx.recv() => {
+                                            match maybe_ev {
+                                                Some(reason) => warn!(
+                                                    "🔌 Market Data WS ngắt kết nối ({}-{}): {}",
+                                                    symbol, timeframe, reason
+                                                ),
+                                                None => warn!(
+                                                    "🔌 Kênh sự kiện Market Data WS đã đóng ({}-{})",
+                                                    symbol, timeframe
+                                                ),
+                                            }
+                                            break;
+                                        }
+                                        _ = watchdog_tick.tick() => {
+                                            let now_ms = chrono::Utc::now().timestamp_millis();
+                                            let last_ms = last_msg_ts_ms.load(Ordering::Relaxed);
+                                            let is_conn = connection.is_connected().await;
+                                            if !is_conn || is_heartbeat_stale(last_ms, now_ms, MARKET_HEARTBEAT_TIMEOUT_MS) {
+                                                warn!(
+                                                    "⚠️ Market Data Watchdog ngắt kết nối ({}-{}): is_connected={}, silent_ms={}",
+                                                    symbol,
+                                                    timeframe,
+                                                    is_conn,
+                                                    now_ms.saturating_sub(last_ms)
+                                                );
+                                                break;
+                                            }
+                                            if connected_at.elapsed() >= Duration::from_secs(HEALTHY_CONNECTION_RESET_SECS) {
+                                                reconnect_attempt = 0;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if connected_at.elapsed() >= Duration::from_secs(HEALTHY_CONNECTION_RESET_SECS) {
+                                    reconnect_attempt = 0;
+                                }
+                                connection.unsubscribe_from_ws_events(ws_sub);
+                                stream.unsubscribe().await;
+                                if let Err(e) = connection.disconnect().await {
+                                    warn!("⚠️ Lỗi đóng kết nối Market Data WS ({}): {:?}", symbol, e);
                                 }
                             }
-                            Err(e) => error!("❌ Lỗi subscribe Market Data: {:?}", e),
+                            Err(e) => {
+                                error!("❌ Lỗi subscribe Market Data ({}-{}): {:?}", symbol, timeframe, e);
+                                connection.unsubscribe_from_ws_events(ws_sub);
+                                let _ = connection.disconnect().await;
+                            }
                         }
                     }
-                    Err(e) => error!("❌ Lỗi kết nối Market Data: {:?}", e),
+                    Err(e) => error!("❌ Lỗi kết nối Market Data ({}-{}): {:?}", symbol, timeframe, e),
                 }
 
-                warn!("♻️ Đang thử kết nối lại Market Data sau 5 giây...");
-                sleep(Duration::from_secs(5)).await;
+                let delay_ms = compute_reconnect_delay_with_jitter_ms(reconnect_attempt, current_entropy_ns());
+                warn!(
+                    "♻️ Tái kết nối Market Data ({}-{}) sau {}ms (attempt={})...",
+                    symbol, timeframe, delay_ms, reconnect_attempt
+                );
+                sleep(Duration::from_millis(delay_ms)).await;
+                reconnect_attempt = reconnect_attempt.saturating_add(1);
             }
         });
     }
 
-    /// Khởi động luồng User Data và tự động Keep-alive listenKey
+    /// Khởi động luồng User Data và tự động Keep-alive listenKey + Reconnect tức thời khi WS đứt
     pub fn start_user_data_stream(&self) {
         let api_key = self.api_key.clone();
         let api_secret = self.api_secret.clone();
@@ -149,10 +307,22 @@ impl WsManager {
         let account_tx = self.account_tx.clone();
 
         tokio::spawn(async move {
-            let rest_conf = if use_testnet {
-                ConfigurationRestApi::builder().base_path("https://testnet.binancefuture.com").api_key(api_key.clone()).api_secret(api_secret.clone()).build().unwrap()
+            let rest_conf_builder = if use_testnet {
+                ConfigurationRestApi::builder()
+                    .base_path("https://testnet.binancefuture.com")
+                    .api_key(api_key.clone())
+                    .api_secret(api_secret.clone())
             } else {
-                ConfigurationRestApi::builder().api_key(api_key.clone()).api_secret(api_secret.clone()).build().unwrap()
+                ConfigurationRestApi::builder()
+                    .api_key(api_key.clone())
+                    .api_secret(api_secret.clone())
+            };
+            let rest_conf = match rest_conf_builder.build() {
+                Ok(c) => c,
+                Err(e) => {
+                    error!("❌ Lỗi cấu hình REST cho User Data Stream: {:?}", e);
+                    return;
+                }
             };
             let rest_client = if use_testnet {
                 DerivativesTradingUsdsFuturesRestApi::testnet(rest_conf)
@@ -160,58 +330,113 @@ impl WsManager {
                 DerivativesTradingUsdsFuturesRestApi::production(rest_conf)
             };
 
+            let mut reconnect_attempt: u32 = 0;
+
             loop {
                 // 1. Lấy listenKey
                 let listen_key = match Self::get_listen_key(&rest_client).await {
-                    Ok(key) => key,
+                    Ok(key) if !key.is_empty() => key,
+                    Ok(_) => {
+                        error!("❌ Binance trả về listenKey rỗng");
+                        let delay_ms = sleep_reconnect_backoff(reconnect_attempt).await;
+                        warn!("♻️ Thử lấy lại listenKey sau {}ms...", delay_ms);
+                        reconnect_attempt = reconnect_attempt.saturating_add(1);
+                        continue;
+                    }
                     Err(_) => {
-                        sleep(Duration::from_secs(10)).await;
+                        let delay_ms = sleep_reconnect_backoff(reconnect_attempt).await;
+                        warn!("♻️ Thử lấy lại listenKey sau {}ms...", delay_ms);
+                        reconnect_attempt = reconnect_attempt.saturating_add(1);
                         continue;
                     }
                 };
 
                 // 2. Kết nối WS User Data
-                let ws_conf = if use_testnet {
-                    ConfigurationWebsocketStreams::builder().ws_url("wss://stream.binancefuture.com").build().unwrap()
-                } else {
-                    ConfigurationWebsocketStreams::builder().build().unwrap()
-                };
-                let ws_client = if use_testnet {
-                    DerivativesTradingUsdsFuturesWsStreams::testnet(ws_conf)
-                } else {
-                    DerivativesTradingUsdsFuturesWsStreams::production(ws_conf)
+                let ws_client = match build_ws_streams_client(use_testnet) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        error!("❌ Lỗi cấu hình User Data WS: {}", e);
+                        let delay_ms = sleep_reconnect_backoff(reconnect_attempt).await;
+                        warn!("♻️ Thử lại User Data WS sau {}ms...", delay_ms);
+                        reconnect_attempt = reconnect_attempt.saturating_add(1);
+                        continue;
+                    }
                 };
 
-                if let Ok(connection) = ws_client.connect().await {
-                    if let Ok(stream) = connection.user_data(listen_key.clone(), None).await {
-                        info!("✅ Đã subscribe User Data Stream");
-                        let acc_tx = account_tx.clone();
-                        stream.on_message(move |data| {
-                            let events = Self::parse_user_data_event(&data);
-                            for event in events {
-                                let _ = acc_tx.send(event);
+                match ws_client.connect().await {
+                    Ok(connection) => {
+                        let (ws_sub, mut disconnect_rx) = subscribe_ws_disconnect_events(&connection);
+
+                        match connection.user_data(listen_key.clone(), None).await {
+                            Ok(stream) => {
+                                info!("✅ Đã subscribe User Data Stream");
+                                let connected_at = Instant::now();
+                                let acc_tx = account_tx.clone();
+                                stream.on_message(move |data| {
+                                    let events = Self::parse_user_data_event(&data);
+                                    for event in events {
+                                        let _ = acc_tx.send(event);
+                                    }
+                                });
+
+                                // 3. Đua sự kiện ngắt kết nối WS với Keep-alive mỗi 30 phút
+                                let mut keepalive_interval =
+                                    tokio::time::interval(Duration::from_secs(30 * 60));
+                                keepalive_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                                keepalive_interval.tick().await;
+
+                                loop {
+                                    tokio::select! {
+                                        maybe_ev = disconnect_rx.recv() => {
+                                            match maybe_ev {
+                                                Some(reason) => warn!(
+                                                    "🔌 User Data WS bị ngắt ({}): tái kết nối ngay với listenKey mới",
+                                                    reason
+                                                ),
+                                                None => warn!(
+                                                    "🔌 Kênh sự kiện User Data WS đã đóng: tái kết nối ngay"
+                                                ),
+                                            }
+                                            break;
+                                        }
+                                        _ = keepalive_interval.tick() => {
+                                            if let Err(e) = rest_client.keepalive_user_data_stream().await {
+                                                error!("❌ Lỗi Keep-alive listenKey: {:?}", e);
+                                                break;
+                                            } else {
+                                                info!("🔄 Đã keep-alive listenKey thành công");
+                                                reconnect_attempt = 0;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if connected_at.elapsed() >= Duration::from_secs(HEALTHY_CONNECTION_RESET_SECS) {
+                                    reconnect_attempt = 0;
+                                }
+                                connection.unsubscribe_from_ws_events(ws_sub);
+                                stream.unsubscribe().await;
+                                if let Err(e) = connection.disconnect().await {
+                                    warn!("⚠️ Lỗi đóng kết nối User Data WS: {:?}", e);
+                                }
                             }
-                        });
-                        // 3. Vòng lặp Keep-alive mỗi 30 phút
-                        let mut interval = tokio::time::interval(Duration::from_secs(30 * 60));
-                        loop {
-                            interval.tick().await;
-                            if let Err(e) = rest_client.keepalive_user_data_stream().await {
-                                error!("❌ Lỗi Keep-alive listenKey: {:?}", e);
-                                break; 
-                            } else {
-                                info!("🔄 Đã keep-alive listenKey thành công");
+                            Err(e) => {
+                                error!("❌ Lỗi subscribe User Data stream: {:?}", e);
+                                connection.unsubscribe_from_ws_events(ws_sub);
+                                let _ = connection.disconnect().await;
                             }
                         }
-                    } else {
-                        error!("❌ Lỗi subscribe User Data stream");
                     }
-                } else {
-                    error!("❌ Lỗi kết nối User Data WS");
+                    Err(e) => error!("❌ Lỗi kết nối User Data WS: {:?}", e),
                 }
 
-                warn!("♻️ Đang thử lấy lại listenKey sau 5 giây...");
-                sleep(Duration::from_secs(5)).await;
+                let delay_ms = compute_reconnect_delay_with_jitter_ms(reconnect_attempt, current_entropy_ns());
+                warn!(
+                    "♻️ Tái kết nối User Data WS với listenKey mới sau {}ms (attempt={})...",
+                    delay_ms, reconnect_attempt
+                );
+                sleep(Duration::from_millis(delay_ms)).await;
+                reconnect_attempt = reconnect_attempt.saturating_add(1);
             }
         });
     }
@@ -221,10 +446,21 @@ impl WsManager {
             Ok(res) => {
                 let data = match res.data().await {
                     Ok(d) => d,
-                    Err(_) => return Err(()),
+                    Err(e) => {
+                        error!("❌ Lỗi giải mã phản hồi listenKey: {:?}", e);
+                        return Err(());
+                    }
                 };
-                info!("🔑 Lấy listenKey thành công");
-                Ok(data.listen_key.clone().unwrap_or_default())
+                match data.listen_key {
+                    Some(key) if !key.trim().is_empty() => {
+                        info!("🔑 Lấy listenKey thành công");
+                        Ok(key)
+                    }
+                    _ => {
+                        error!("❌ Phản hồi không chứa listenKey hợp lệ");
+                        Err(())
+                    }
+                }
             }
             Err(e) => {
                 error!("❌ Không lấy được listenKey: {:?}", e);
@@ -242,11 +478,19 @@ impl WsManager {
         tokio::spawn(async move {
             let mut reconnect_delay_ms = 100u64;
             loop {
-                let conf = ConfigurationWebsocketApi::builder()
+                let conf = match ConfigurationWebsocketApi::builder()
                     .api_key(api_key.clone())
                     .api_secret(api_secret.clone())
                     .build()
-                    .unwrap();
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        error!("❌ Lỗi cấu hình WebSocket Trade API: {:?}", e);
+                        sleep(Duration::from_millis(reconnect_delay_ms)).await;
+                        reconnect_delay_ms = (reconnect_delay_ms * 2).min(1000);
+                        continue;
+                    }
+                };
 
                 let client = if use_testnet {
                     DerivativesTradingUsdsFuturesWsApi::testnet(conf)
@@ -504,5 +748,42 @@ mod tests {
         } else {
             panic!("Event không phải là OrderTradeUpdate!");
         }
+    }
+
+    #[test]
+    fn test_compute_reconnect_backoff_ms() {
+        assert_eq!(compute_reconnect_backoff_ms(0), 1_000);
+        assert_eq!(compute_reconnect_backoff_ms(1), 2_000);
+        assert_eq!(compute_reconnect_backoff_ms(2), 4_000);
+        assert_eq!(compute_reconnect_backoff_ms(3), 8_000);
+        assert_eq!(compute_reconnect_backoff_ms(4), 16_000);
+        assert_eq!(compute_reconnect_backoff_ms(5), 30_000);
+        assert_eq!(compute_reconnect_backoff_ms(10), 30_000);
+        assert_eq!(compute_reconnect_backoff_ms(u32::MAX), 30_000);
+    }
+
+    #[test]
+    fn test_compute_reconnect_delay_with_jitter_ms_bounds() {
+        for attempt in 0..=8 {
+            let base = compute_reconnect_backoff_ms(attempt);
+            let floor = (base * 4) / 5;
+            for entropy in [0u64, 1, 17, 999, 123_456_789] {
+                let d = compute_reconnect_delay_with_jitter_ms(attempt, entropy);
+                assert!(d >= floor && d <= base && d <= 30_000, "attempt={}, d={}", attempt, d);
+            }
+        }
+    }
+
+    #[test]
+    fn test_is_heartbeat_stale() {
+        // Đúng biên 120_000ms chưa quá hạn (> 120_000ms mới stale)
+        assert!(!is_heartbeat_stale(1_000_000, 1_120_000, 120_000));
+        // Vượt 1ms -> stale
+        assert!(is_heartbeat_stale(1_000_000, 1_120_001, 120_000));
+        // Đồng hồ cục bộ nhảy lùi -> an toàn không false-positive
+        assert!(!is_heartbeat_stale(1_000_000, 999_500, 120_000));
+        // Timeout không hợp lệ <= 0 -> an toàn trả về false
+        assert!(!is_heartbeat_stale(1_000_000, 2_000_000, 0));
+        assert!(!is_heartbeat_stale(1_000_000, 2_000_000, -100));
     }
 }

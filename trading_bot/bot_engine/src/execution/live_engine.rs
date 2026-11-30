@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use std::sync::Arc;
 use tokio::sync::broadcast;
-use tracing::{info, error};
+use tracing::{info, warn, error};
 use crate::error::BotError;
 use crate::models::models::Candle;
 use crate::models::account_state::{AccountState, PositionState, AccountEvent};
@@ -12,6 +12,18 @@ use ferro_trade::broker::actions::Action;
 
 use crate::execution::paper_trader::{PaperTradeRecord, PositionType, ExitReason};
 
+/// Watchdog timeout (ms) cho lệnh mở/đóng vị thế khi sự kiện WS bị rớt, tránh deadlock vĩnh viễn.
+const ENTRY_OR_EXIT_TIMEOUT_MS: i64 = 15_000;
+/// Watchdog timeout (ms) cho ACK cập nhật SL/TP từ sàn.
+const SL_ACK_TIMEOUT_MS: i64 = 10_000;
+
+/// Trạng thái đồng bộ cập nhật SL/TP với sàn (tách rời hoàn toàn khỏi luồng mở/đóng lệnh).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SlUpdateState {
+    Idle,
+    WaitingExchangeAck { target_sl: f64, sent_at_ms: i64 },
+}
+
 /// Động cơ Thực thi Sàn thật / Testnet (Binance Live Execution Engine)
 /// Gửi lệnh trực tiếp qua REST API và lắng nghe vị thế thời gian thực qua WebSocket.
 pub struct BinanceLiveExecutionEngine {
@@ -20,7 +32,16 @@ pub struct BinanceLiveExecutionEngine {
     pub account_state: AccountState,
     pub position_state: PositionState,
     pub live_position: Option<LivePositionState>,
-    pub is_submitting_order: bool,
+    /// Cờ khóa chỉ dành riêng cho lệnh mở/đóng vị thế (Buy/Sell/Close*), KHÔNG dùng cho UpdateTradeSlTp.
+    pub is_entry_or_exit_pending: bool,
+    /// Mốc thời gian (ms) gửi lệnh mở/đóng gần nhất để watchdog tự giải phóng sau 15s nếu rớt WS event.
+    pub entry_or_exit_sent_at_ms: i64,
+    /// Trạng thái cập nhật SL/TP bất đồng bộ (chống ghi đè Phantom SL trước khi sàn xác nhận).
+    pub sl_update_state: SlUpdateState,
+    /// Mức SL chặt hơn được xếp hàng trong lúc chờ sàn ACK.
+    pub queued_next_sl: Option<f64>,
+    /// Mức TP được xếp hàng trong lúc chờ sàn ACK.
+    pub queued_next_tp: Option<f64>,
     pub account_tx: broadcast::Sender<AccountEvent>,
     /// Lưu trữ lệnh vừa đóng hoàn chỉnh để cung cấp cho AssetActor và Strategy
     pub recently_closed_trade: Option<PaperTradeRecord>,
@@ -52,7 +73,11 @@ impl BinanceLiveExecutionEngine {
             account_state: AccountState::default(),
             position_state: PositionState::new(&symbol),
             live_position: None,
-            is_submitting_order: false,
+            is_entry_or_exit_pending: false,
+            entry_or_exit_sent_at_ms: 0,
+            sl_update_state: SlUpdateState::Idle,
+            queued_next_sl: None,
+            queued_next_tp: None,
             account_tx,
             recently_closed_trade: None,
             last_closed_pos_snapshot: None,
@@ -124,39 +149,252 @@ impl BinanceLiveExecutionEngine {
             self.pending_closed_fill = None;
         }
     }
+
+    /// Vốn khả dụng thực tế bị giới hạn bởi allocated_capital và available_balance của sàn.
+    fn usable_capital(&self) -> f64 {
+        if self.account_state.available_balance > 0.0 {
+            self.core.allocated_capital.min(self.account_state.available_balance)
+        } else {
+            self.core.allocated_capital
+        }
+    }
+
+    /// Khối lượng vị thế hiệu dụng (ưu tiên position_state từ WS, fallback live_position).
+    fn effective_position_amt(&self) -> f64 {
+        if self.position_state.position_amt != 0.0 {
+            self.position_state.position_amt
+        } else {
+            self.live_position.as_ref().map(|p| p.position_amt).unwrap_or(0.0)
+        }
+    }
+
+    /// Sai số tối thiểu theo tick_size để so sánh siết chặt SL đơn điệu.
+    fn sl_price_epsilon(&self) -> f64 {
+        let tick = self.core.market_filter.tick_size;
+        if tick.is_finite() && tick > 0.0 {
+            (tick * 0.5).max(1e-12)
+        } else {
+            1e-12
+        }
+    }
+
+    /// Kiểm tra `candidate` có chặt hơn hẳn `reference` theo chiều vị thế hay không.
+    fn is_strictly_tighter_sl(&self, is_long: bool, candidate: f64, reference: f64) -> bool {
+        if !candidate.is_finite() || candidate <= 0.0 || !reference.is_finite() || reference <= 0.0 {
+            return false;
+        }
+        let eps = self.sl_price_epsilon();
+        if is_long {
+            candidate > reference + eps
+        } else {
+            candidate < reference - eps
+        }
+    }
+
+    /// Chọn mức SL chặt hơn giữa 2 ứng viên hợp lệ.
+    fn pick_tighter_sl(&self, is_long: bool, current: Option<f64>, candidate: Option<f64>) -> Option<f64> {
+        match (current.filter(|v| v.is_finite() && *v > 0.0), candidate.filter(|v| v.is_finite() && *v > 0.0)) {
+            (Some(a), Some(b)) => {
+                if self.is_strictly_tighter_sl(is_long, b, a) {
+                    Some(b)
+                } else {
+                    Some(a)
+                }
+            }
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Watchdog tự giải phóng khóa entry/exit nếu WS event bị rớt quá 15 giây.
+    fn refresh_entry_or_exit_watchdog(&mut self, now_ms: i64) -> bool {
+        if self.is_entry_or_exit_pending
+            && now_ms.saturating_sub(self.entry_or_exit_sent_at_ms) >= ENTRY_OR_EXIT_TIMEOUT_MS
+        {
+            warn!(
+                "⏱️ [{}] Watchdog giải phóng `is_entry_or_exit_pending` sau {}ms không nhận phản hồi WS.",
+                self.core.symbol,
+                now_ms.saturating_sub(self.entry_or_exit_sent_at_ms)
+            );
+            self.is_entry_or_exit_pending = false;
+            self.entry_or_exit_sent_at_ms = 0;
+            return true;
+        }
+        false
+    }
+
+    /// Watchdog tự giải phóng trạng thái chờ ACK SL/TP nếu quá 10 giây.
+    fn refresh_sl_ack_watchdog(&mut self, now_ms: i64) -> bool {
+        if let SlUpdateState::WaitingExchangeAck { target_sl, sent_at_ms } = self.sl_update_state {
+            if now_ms.saturating_sub(sent_at_ms) >= SL_ACK_TIMEOUT_MS {
+                warn!(
+                    "⏱️ [{}] Watchdog giải phóng `SlUpdateState::WaitingExchangeAck` (target_sl={}) sau {}ms.",
+                    self.core.symbol,
+                    target_sl,
+                    now_ms.saturating_sub(sent_at_ms)
+                );
+                self.sl_update_state = SlUpdateState::Idle;
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Điều phối bất đồng bộ `UpdateTradeSlTp` không chặn entry/exit và không ghi đè Phantom SL.
+    fn dispatch_sl_tp_update(
+        &mut self,
+        new_sl_price: Option<f64>,
+        new_tp_price: Option<f64>,
+        current_price: f64,
+    ) -> Result<(), BotError> {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.refresh_sl_ack_watchdog(now_ms);
+
+        let position_amt = self.effective_position_amt();
+        if position_amt == 0.0 {
+            return Ok(());
+        }
+        let is_long = position_amt > 0.0;
+
+        let valid_sl = new_sl_price.filter(|v| v.is_finite() && *v > 0.0);
+        let valid_tp = new_tp_price.filter(|v| v.is_finite() && *v > 0.0);
+        if valid_sl.is_none() && valid_tp.is_none() {
+            return Ok(());
+        }
+
+        if let SlUpdateState::WaitingExchangeAck { target_sl, .. } = self.sl_update_state {
+            if let Some(cand_sl) = valid_sl {
+                let is_tighter_than_inflight = if target_sl > 0.0 {
+                    self.is_strictly_tighter_sl(is_long, cand_sl, target_sl)
+                } else {
+                    true
+                };
+                if is_tighter_than_inflight {
+                    self.queued_next_sl = self.pick_tighter_sl(is_long, self.queued_next_sl, Some(cand_sl));
+                }
+            }
+            if let Some(cand_tp) = valid_tp {
+                self.queued_next_tp = Some(cand_tp);
+            }
+            return Ok(());
+        }
+
+        // Gộp với phần tồn đọng (nếu vừa tự giải phóng qua watchdog) theo hướng chặt hơn
+        let prev_queued_sl = self.queued_next_sl.take();
+        let merged_sl = self.pick_tighter_sl(is_long, prev_queued_sl, valid_sl);
+        let merged_tp = valid_tp.or_else(|| self.queued_next_tp.take());
+        if merged_sl.is_none() && merged_tp.is_none() {
+            return Ok(());
+        }
+
+        let effective_target_sl = merged_sl.unwrap_or_else(|| {
+            self.live_position
+                .as_ref()
+                .and_then(|p| p.current_sl_price)
+                .unwrap_or(0.0)
+        });
+        self.sl_update_state = SlUpdateState::WaitingExchangeAck {
+            target_sl: effective_target_sl,
+            sent_at_ms: now_ms,
+        };
+
+        let action_clone = Action::UpdateTradeSlTp {
+            trade_id: 0,
+            new_sl_price: merged_sl,
+            new_tp_price: merged_tp,
+        };
+        let usable_capital = self.usable_capital();
+        let leverage = self.core.leverage;
+        let symbol = self.core.symbol.clone();
+        let executor_clone = self.executor.clone();
+        let account_tx_clone = self.account_tx.clone();
+
+        tokio::spawn(async move {
+            match executor_clone
+                .execute_action(&symbol, action_clone, current_price, usable_capital, position_amt, leverage)
+                .await
+            {
+                Ok(()) => {
+                    let sl_price = executor_clone.get_active_sl(&symbol).await;
+                    let tp_price = executor_clone.get_active_tp(&symbol).await;
+                    let sl_algo_id = executor_clone.get_active_algo_id(&symbol).await;
+                    let tp_algo_id = executor_clone.get_active_tp_algo_id(&symbol).await;
+                    let _ = account_tx_clone.send(AccountEvent::SlTpSynced {
+                        symbol,
+                        sl_price,
+                        tp_price,
+                        sl_algo_id,
+                        tp_algo_id,
+                    });
+                }
+                Err(e) => {
+                    error!("❌ [{}] Lỗi cập nhật SL/TP API: {:?}", symbol, e);
+                    let _ = account_tx_clone.send(AccountEvent::SlUpdateRejected {
+                        symbol,
+                        reason: format!("{:?}", e),
+                    });
+                }
+            }
+        });
+
+        Ok(())
+    }
+
+    /// Kiểm tra lệnh Entry (Buy/Sell) có đang bị chặn bởi vị thế cùng chiều hoặc lệnh entry/exit khác hay không.
+    fn is_entry_blocked(&mut self, action: &Action) -> bool {
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.refresh_entry_or_exit_watchdog(now_ms);
+        let position_amt = self.position_state.position_amt;
+        match action {
+            Action::Buy { .. } => position_amt > 0.0 || self.is_entry_or_exit_pending,
+            Action::Sell { .. } => position_amt < 0.0 || self.is_entry_or_exit_pending,
+            _ => false,
+        }
+    }
 }
 
 #[async_trait]
 impl ExecutionEngine for BinanceLiveExecutionEngine {
     async fn execute_action(&mut self, action: &Action, current_price: f64) -> Result<(), BotError> {
+        if let Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } = action {
+            return self.dispatch_sl_tp_update(*new_sl_price, *new_tp_price, current_price);
+        }
+
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        self.refresh_entry_or_exit_watchdog(now_ms);
         let position_amt = self.position_state.position_amt;
 
-        // Kiểm tra Exclusive Order
+        // Kiểm tra Exclusive Order cho Entry (Buy/Sell)
         if let Action::Buy { .. } = action {
-            if position_amt > 0.0 || self.is_submitting_order {
+            if position_amt > 0.0 || self.is_entry_or_exit_pending {
                 info!("ℹ️ [{}] Đang có vị thế Long hoặc đang gửi lệnh. Bỏ qua Action Buy.", self.core.symbol);
                 return Ok(());
             }
         } else if let Action::Sell { .. } = action {
-            if position_amt < 0.0 || self.is_submitting_order {
+            if position_amt < 0.0 || self.is_entry_or_exit_pending {
                 info!("ℹ️ [{}] Đang có vị thế Short hoặc đang gửi lệnh. Bỏ qua Action Sell.", self.core.symbol);
                 return Ok(());
             }
+        } else if matches!(
+            action,
+            Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. }
+        ) {
+            // Thoát lệnh có ưu tiên cao nhất -> xóa ngay hàng đợi SL/TP cũ
+            self.queued_next_sl = None;
+            self.queued_next_tp = None;
         }
 
         // [E-V2-02] Khóa vốn thực thi theo đúng asset_budget (allocated_capital), kẹp không vượt available_balance thật trên sàn nếu > 0.0
-        let usable_capital = if self.account_state.available_balance > 0.0 {
-            self.core.allocated_capital.min(self.account_state.available_balance)
-        } else {
-            self.core.allocated_capital
-        };
+        let usable_capital = self.usable_capital();
         let leverage = self.core.leverage;
         let symbol = self.core.symbol.clone();
         let action_clone = action.clone();
         let executor_clone = self.executor.clone();
         let account_tx_clone = self.account_tx.clone();
 
-        self.is_submitting_order = true;
+        self.is_entry_or_exit_pending = true;
+        self.entry_or_exit_sent_at_ms = now_ms;
 
         tokio::spawn(async move {
             if let Err(e) = executor_clone.execute_action(&symbol, action_clone, current_price, usable_capital, position_amt, leverage).await {
@@ -190,38 +428,34 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
     ) -> Result<(), BotError> {
         match action {
             Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } => {
-                if let Some(ref mut pos) = self.live_position {
-                    // Chỉ cập nhật SL/TP động; TUYỆT ĐỐI giữ nguyên initial_sl_price bất biến làm mỏ neo 1R
-                    pos.current_sl_price = *new_sl_price;
-                    if new_tp_price.is_some() {
-                        pos.current_tp_price = *new_tp_price;
-                    }
-                    info!("🔄 [{}] LiveEngine đã đồng bộ current_sl_price = {:?}", self.core.symbol, new_sl_price);
-                }
+                // Không ghi đè Phantom SL/TP vào live_position trước khi sàn xác nhận qua SlTpSynced
+                return self.dispatch_sl_tp_update(*new_sl_price, *new_tp_price, current_price);
             }
             Action::Buy { tag, .. } | Action::Sell { tag, .. } => {
-                self.pending_playbook_tag = tag.clone();
-                let initial_sl = OrderExecutor::extract_sl_price(action);
-                let initial_tp = OrderExecutor::extract_tp_price(action);
-                self.pending_initial_sl = initial_sl;
-                self.pending_initial_tp = initial_tp;
-                if let Some(ref mut pos) = self.live_position {
-                    pos.live_entry_bar = bar_idx;
-                    if tag.is_some() {
-                        pos.opening_playbook_tag = tag.clone();
-                    }
-                    if initial_sl.is_some() {
-                        if pos.initial_sl_price.is_none() {
+                if !self.is_entry_blocked(action) {
+                    self.pending_playbook_tag = tag.clone();
+                    let initial_sl = OrderExecutor::extract_sl_price(action);
+                    let initial_tp = OrderExecutor::extract_tp_price(action);
+                    self.pending_initial_sl = initial_sl;
+                    self.pending_initial_tp = initial_tp;
+                    if let Some(ref mut pos) = self.live_position {
+                        pos.live_entry_bar = bar_idx;
+                        if tag.is_some() {
+                            pos.opening_playbook_tag = tag.clone();
+                        }
+                        if initial_sl.is_some() && pos.initial_sl_price.is_none() {
                             pos.initial_sl_price = initial_sl;
                         }
-                        pos.current_sl_price = initial_sl;
-                    }
-                    if initial_tp.is_some() {
-                        pos.current_tp_price = initial_tp;
+                        if initial_tp.is_some() && pos.current_tp_price.is_none() {
+                            pos.current_tp_price = initial_tp;
+                        }
                     }
                 }
             }
-            _ => {}
+            Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. } => {
+                self.queued_next_sl = None;
+                self.queued_next_tp = None;
+            }
         }
 
         self.execute_action(action, current_price).await
@@ -271,7 +505,8 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                     self.position_state.position_amt = *position_amt;
                     self.position_state.entry_price = *entry_price;
                     self.position_state.unrealized_profit = *unrealized_profit;
-                    self.is_submitting_order = false;
+                    self.is_entry_or_exit_pending = false;
+                    self.entry_or_exit_sent_at_ms = 0;
 
                     if *position_amt != 0.0 {
                         if let Some(ref mut live_pos) = self.live_position {
@@ -296,8 +531,8 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                             if live_pos.initial_sl_price.is_none() {
                                 live_pos.initial_sl_price = live_pos.current_sl_price;
                             }
-                            if live_pos.current_tp_price.is_none() && self.pending_initial_tp.is_some() {
-                                live_pos.current_tp_price = self.pending_initial_tp;
+                            if live_pos.current_tp_price.is_none() {
+                                live_pos.current_tp_price = self.executor.get_active_tp(symbol).await.or(self.pending_initial_tp);
                             }
                         } else {
                             let current_time = chrono::Utc::now().timestamp_millis();
@@ -322,6 +557,7 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                                     active_sl = self.executor.get_active_sl(symbol).await;
                                 }
                             }
+                            let active_tp = self.executor.get_active_tp(symbol).await.or(self.pending_initial_tp);
                             let tag = self.pending_playbook_tag.clone().or_else(|| Some("TREND_PB".to_string()));
 
                             self.live_position = Some(LivePositionState {
@@ -332,7 +568,7 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                                 live_entry_bar: 0,
                                 initial_sl_price: active_sl,
                                 current_sl_price: active_sl,
-                                current_tp_price: self.pending_initial_tp,
+                                current_tp_price: active_tp,
                                 opening_playbook_tag: tag,
                                 highest_favorable_price: init_peak,
                                 peak_timestamp: current_time,
@@ -342,6 +578,9 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                         self.pending_playbook_tag = None;
                         self.pending_initial_sl = None;
                         self.pending_initial_tp = None;
+                        self.sl_update_state = SlUpdateState::Idle;
+                        self.queued_next_sl = None;
+                        self.queued_next_tp = None;
                         if let Some(pos) = self.live_position.take() {
                             self.last_closed_pos_snapshot = Some(pos);
                             self.try_assemble_closed_trade();
@@ -351,7 +590,14 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
             }
             AccountEvent::OrderTradeUpdate { symbol, order_status, avg_price, order_type, realized_pnl, .. } => {
                 if symbol == &self.core.symbol {
-                    self.is_submitting_order = false;
+                    let is_conditional_algo_order = matches!(
+                        order_type.as_str(),
+                        "STOP_MARKET" | "TAKE_PROFIT_MARKET" | "STOP" | "TAKE_PROFIT"
+                    );
+                    if !is_conditional_algo_order || order_status == "FILLED" {
+                        self.is_entry_or_exit_pending = false;
+                        self.entry_or_exit_sent_at_ms = 0;
+                    }
                     // Nếu lệnh mở bị từ chối/hủy khi đang flat -> dọn pending tránh nhiễm sang vị thế adopt sau này
                     if matches!(order_status.as_str(), "REJECTED" | "EXPIRED" | "CANCELED")
                         && self.live_position.is_none()
@@ -366,6 +612,69 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                         self.pending_closed_fill = Some((*avg_price, *realized_pnl, order_type.clone(), now_ts));
                         self.try_assemble_closed_trade();
                     }
+                }
+            }
+            AccountEvent::SlTpSynced { symbol, sl_price, tp_price, .. } => {
+                if symbol == &self.core.symbol {
+                    self.sl_update_state = SlUpdateState::Idle;
+
+                    if let Some(ref mut live_pos) = self.live_position {
+                        if let Some(sl) = sl_price {
+                            if sl.is_finite() && *sl > 0.0 {
+                                // Chỉ neo initial_sl_price khi chưa có (VD: vị thế trần được Adopt & Protect đặt SL khẩn cấp sau PositionUpdate)
+                                if live_pos.initial_sl_price.is_none() {
+                                    live_pos.initial_sl_price = Some(*sl);
+                                }
+                                live_pos.current_sl_price = Some(*sl);
+                            }
+                        }
+                        if let Some(tp) = tp_price {
+                            if tp.is_finite() && *tp > 0.0 {
+                                live_pos.current_tp_price = Some(*tp);
+                            }
+                        }
+                    }
+
+                    // Nếu có mức SL chặt hơn đang xếp hàng trong lúc chờ ACK -> gửi nối tiếp ngay
+                    let queued_sl = self.queued_next_sl.take();
+                    let queued_tp = self.queued_next_tp.take();
+                    let pos_amt = self.effective_position_amt();
+                    if pos_amt != 0.0 {
+                        let is_long = pos_amt > 0.0;
+                        let confirmed_sl = sl_price
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .or_else(|| self.live_position.as_ref().and_then(|p| p.current_sl_price));
+
+                        let next_sl_to_send = queued_sl.filter(|&cand| match confirmed_sl {
+                            Some(curr) => self.is_strictly_tighter_sl(is_long, cand, curr),
+                            None => cand.is_finite() && cand > 0.0,
+                        });
+                        let next_tp_to_send = queued_tp.filter(|&tp| {
+                            tp.is_finite() && tp > 0.0 && Some(tp) != *tp_price
+                        });
+
+                        if next_sl_to_send.is_some() || next_tp_to_send.is_some() {
+                            let ref_price = self
+                                .live_position
+                                .as_ref()
+                                .map(|p| p.entry_price)
+                                .unwrap_or(0.0);
+                            let _ = self.dispatch_sl_tp_update(next_sl_to_send, next_tp_to_send, ref_price);
+                        }
+                    }
+                }
+            }
+            AccountEvent::SlUpdateRejected { symbol, reason } => {
+                if symbol == &self.core.symbol {
+                    self.sl_update_state = SlUpdateState::Idle;
+                    self.queued_next_sl = None;
+                    self.queued_next_tp = None;
+                    warn!(
+                        "⚠️ [{}] SL update rejected: {} (giữ nguyên SL xác nhận cuối cùng: {:?})",
+                        self.core.symbol,
+                        reason,
+                        self.live_position.as_ref().and_then(|p| p.current_sl_price)
+                    );
                 }
             }
         }
@@ -525,9 +834,26 @@ mod tests {
         let res = engine.execute_action_ctx(&action, 60_500.0, 1000, 10).await;
         assert!(res.is_ok());
 
-        // 3. Xác minh: live_position ĐÃ ĐƯỢC ĐỒNG BỘ SL -> Helios không còn bị "mù"!
+        // 3. Zero Phantom SL: TRƯỚC khi sàn xác nhận qua SlTpSynced, current_sl_price PHẢI giữ nguyên None
+        assert_eq!(engine.get_position().unwrap().current_sl_price, None);
+        assert!(!engine.is_entry_or_exit_pending);
+        assert!(matches!(
+            engine.sl_update_state,
+            SlUpdateState::WaitingExchangeAck { target_sl, .. } if (target_sl - 59_000.0).abs() < 1e-9
+        ));
+
+        // 4. Khi sàn xác nhận qua SlTpSynced -> current_sl_price mới được cập nhật và state về Idle
+        engine.on_account_event(&AccountEvent::SlTpSynced {
+            symbol: "BTCUSDT".into(),
+            sl_price: Some(59_000.0),
+            tp_price: None,
+            sl_algo_id: Some(111),
+            tp_algo_id: None,
+        }).await;
+
         let pos = engine.get_position().unwrap();
         assert_eq!(pos.current_sl_price, Some(59_000.0));
+        assert_eq!(engine.sl_update_state, SlUpdateState::Idle);
     }
 
     #[tokio::test]
@@ -665,6 +991,18 @@ mod tests {
         };
         let _ = engine.execute_action_ctx(&update_action, 61_500.0, 2000, 15).await;
 
+        // Trước ACK của sàn: SL vẫn giữ nguyên mức xác nhận 58_500 (Zero Phantom SL)
+        assert_eq!(engine.get_position().unwrap().current_sl_price, Some(58_500.0));
+
+        // Khi sàn xác nhận qua SlTpSynced: SL lên 60_200, initial_sl_price & Fixed-TP giữ nguyên bất biến
+        engine.on_account_event(&AccountEvent::SlTpSynced {
+            symbol: "BTCUSDT".into(),
+            sl_price: Some(60_200.0),
+            tp_price: Some(63_000.0),
+            sl_algo_id: Some(222),
+            tp_algo_id: Some(333),
+        }).await;
+
         let pos_after = engine.get_position().unwrap();
         assert_eq!(pos_after.current_sl_price, Some(60_200.0), "SL động phải lên 60_200");
         assert_eq!(pos_after.initial_sl_price, Some(58_500.0), "initial_sl_price PHẢI giữ nguyên 58_500 bất biến!");
@@ -792,5 +1130,262 @@ mod tests {
         }).await;
         assert_eq!(engine.get_allocated_capital(), 100.0, "Base Floor phải giữ allocated_capital >= initial_base_capital ($100)!");
         assert_eq!(engine.get_equity(), 100.0);
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_update_sl_tp_never_blocks_entry_or_exit() {
+        let mut engine = create_test_engine();
+
+        // Mở vị thế Long 1.0 @ 60_000 với SL ban đầu 58_000
+        engine.executor.set_active_sl("BTCUSDT", 58_000.0).await;
+        engine.executor.set_active_tp("BTCUSDT", 64_000.0).await;
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1.0,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+        assert_eq!(engine.get_position().unwrap().current_tp_price, Some(64_000.0));
+
+        // Gửi UpdateTradeSlTp -> không bao giờ được bật is_entry_or_exit_pending
+        let update_action = Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_200.0),
+            new_tp_price: None,
+        };
+        engine.execute_action_ctx(&update_action, 61_000.0, 1000, 10).await.unwrap();
+        assert!(!engine.is_entry_or_exit_pending, "UpdateTradeSlTp tuyệt đối không được khóa entry/exit!");
+        assert_eq!(engine.get_position().unwrap().current_sl_price, Some(58_000.0));
+
+        // Nếu bị sàn từ chối qua SlUpdateRejected -> giữ nguyên SL xác nhận 58_000 và giải phóng state về Idle
+        engine.on_account_event(&AccountEvent::SlUpdateRejected {
+            symbol: "BTCUSDT".into(),
+            reason: "-2021 Order would immediately trigger".into(),
+        }).await;
+        assert_eq!(engine.sl_update_state, SlUpdateState::Idle);
+        assert_eq!(engine.get_position().unwrap().current_sl_price, Some(58_000.0));
+
+        // Lệnh ClosePosition vẫn gửi được bình thường ngay cả khi đang chờ SL ACK
+        engine.execute_action_ctx(&update_action, 61_000.0, 2000, 11).await.unwrap();
+        assert!(matches!(engine.sl_update_state, SlUpdateState::WaitingExchangeAck { .. }));
+        engine.execute_action_ctx(&Action::ClosePosition { portion: 1.0 }, 61_000.0, 3000, 12).await.unwrap();
+        assert!(engine.is_entry_or_exit_pending);
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_concurrent_sl_update_queues_only_tighter_sl() {
+        let mut engine = create_test_engine();
+
+        // Kịch bản 1: Vị thế Long (SL càng cao càng chặt)
+        engine.executor.set_active_sl("BTCUSDT", 58_000.0).await;
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1.0,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+
+        // 1. Gửi mức 59_000 -> vào WaitingExchangeAck
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_000.0),
+            new_tp_price: None,
+        }, 61_000.0, 1000, 10).await.unwrap();
+        assert!(matches!(
+            engine.sl_update_state,
+            SlUpdateState::WaitingExchangeAck { target_sl, .. } if (target_sl - 59_000.0).abs() < 1e-9
+        ));
+        assert_eq!(engine.queued_next_sl, None);
+
+        // 2. Trong lúc chờ ACK: gửi 59_500 (chặt hơn 59_000) -> được xếp hàng
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_500.0),
+            new_tp_price: None,
+        }, 61_500.0, 2000, 11).await.unwrap();
+        assert_eq!(engine.queued_next_sl, Some(59_500.0));
+
+        // 3. Trong lúc chờ ACK: gửi 59_200 (lỏng hơn 59_500) -> KHÔNG được ghi đè 59_500
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_200.0),
+            new_tp_price: None,
+        }, 61_300.0, 3000, 12).await.unwrap();
+        assert_eq!(engine.queued_next_sl, Some(59_500.0));
+
+        // 4. Trong lúc chờ ACK: gửi 59_800 (chặt hơn 59_500) -> cập nhật lên 59_800
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_800.0),
+            new_tp_price: None,
+        }, 62_000.0, 4000, 13).await.unwrap();
+        assert_eq!(engine.queued_next_sl, Some(59_800.0));
+
+        // 5. Khi SlTpSynced(59_000) về -> cập nhật current_sl_price=59_000 và tự động dispatch 59_800!
+        engine.on_account_event(&AccountEvent::SlTpSynced {
+            symbol: "BTCUSDT".into(),
+            sl_price: Some(59_000.0),
+            tp_price: None,
+            sl_algo_id: Some(100),
+            tp_algo_id: None,
+        }).await;
+        assert_eq!(engine.get_position().unwrap().current_sl_price, Some(59_000.0));
+        assert_eq!(engine.queued_next_sl, None);
+        assert!(matches!(
+            engine.sl_update_state,
+            SlUpdateState::WaitingExchangeAck { target_sl, .. } if (target_sl - 59_800.0).abs() < 1e-9
+        ));
+
+        // Kịch bản 2: Vị thế Short (SL càng thấp càng chặt)
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 0.0,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+        engine.executor.set_active_sl("BTCUSDT", 62_000.0).await;
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: -1.0,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 2,
+            new_sl_price: Some(61_000.0),
+            new_tp_price: None,
+        }, 59_000.0, 5000, 20).await.unwrap();
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 2,
+            new_sl_price: Some(60_500.0),
+            new_tp_price: None,
+        }, 58_800.0, 6000, 21).await.unwrap();
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 2,
+            new_sl_price: Some(60_800.0), // lỏng hơn 60_500 với Short
+            new_tp_price: None,
+        }, 58_900.0, 7000, 22).await.unwrap();
+        assert_eq!(engine.queued_next_sl, Some(60_500.0));
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_entry_or_exit_watchdog_recovers_after_15s() {
+        let mut engine = create_test_engine();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+
+        // 1. Khi mới gửi cách đây 2s (< 15s) -> Buy mới phải bị chặn
+        engine.is_entry_or_exit_pending = true;
+        engine.entry_or_exit_sent_at_ms = now_ms - 2_000;
+        let blocked_buy = Action::Buy {
+            size: 1.0,
+            limit: None,
+            stop: Some(58_000.0),
+            policy: None,
+            tag: Some("BLOCKED_TAG".to_string()),
+        };
+        engine.execute_action_ctx(&blocked_buy, 60_000.0, 1000, 1).await.unwrap();
+        assert_eq!(engine.pending_playbook_tag, None);
+        assert!(engine.is_entry_or_exit_pending);
+
+        // 2. Khi đã treo quá 15s (VD: 16s trước) -> Watchdog tự mở khóa và cho phép lệnh Buy mới đi tiếp
+        engine.entry_or_exit_sent_at_ms = now_ms - 16_000;
+        let recovered_buy = Action::Buy {
+            size: 1.0,
+            limit: None,
+            stop: Some(58_500.0),
+            policy: None,
+            tag: Some("RECOVERED_TAG".to_string()),
+        };
+        engine.execute_action_ctx(&recovered_buy, 60_000.0, 2000, 2).await.unwrap();
+        assert_eq!(engine.pending_playbook_tag, Some("RECOVERED_TAG".to_string()));
+        assert_eq!(engine.pending_initial_sl, Some(58_500.0));
+        assert!(engine.is_entry_or_exit_pending);
+        assert!(engine.entry_or_exit_sent_at_ms >= now_ms - 1_000);
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_close_action_clears_queued_sl_tp() {
+        let mut engine = create_test_engine();
+
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 1.0,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_000.0),
+            new_tp_price: Some(64_000.0),
+        }, 61_000.0, 1000, 10).await.unwrap();
+        engine.execute_action_ctx(&Action::UpdateTradeSlTp {
+            trade_id: 1,
+            new_sl_price: Some(59_500.0),
+            new_tp_price: Some(65_000.0),
+        }, 61_500.0, 2000, 11).await.unwrap();
+        assert_eq!(engine.queued_next_sl, Some(59_500.0));
+        assert_eq!(engine.queued_next_tp, Some(65_000.0));
+
+        // ClosePosition phải xóa ngay queued_next_sl & queued_next_tp
+        engine.execute_action_ctx(&Action::ClosePosition { portion: 1.0 }, 61_500.0, 3000, 12).await.unwrap();
+        assert_eq!(engine.queued_next_sl, None);
+        assert_eq!(engine.queued_next_tp, None);
+        assert!(engine.is_entry_or_exit_pending);
+
+        // Kiểm tra tương tự với CloseLongs / CloseShorts
+        engine.queued_next_sl = Some(59_600.0);
+        engine.queued_next_tp = Some(66_000.0);
+        engine.execute_action(&Action::CloseLongs { portion: 1.0 }, 61_500.0).await.unwrap();
+        assert_eq!(engine.queued_next_sl, None);
+        assert_eq!(engine.queued_next_tp, None);
+
+        engine.queued_next_sl = Some(59_700.0);
+        engine.queued_next_tp = Some(67_000.0);
+        engine.execute_action(&Action::CloseShorts { portion: 1.0 }, 61_500.0).await.unwrap();
+        assert_eq!(engine.queued_next_sl, None);
+        assert_eq!(engine.queued_next_tp, None);
+    }
+
+    #[tokio::test]
+    async fn test_live_engine_adopt_naked_position_anchors_initial_sl_from_synced() {
+        let mut engine = create_test_engine();
+
+        // 1. AccountManager phát PositionUpdate trước khi kịp đặt Emergency SL (vị thế trần -> initial_sl_price = None)
+        engine.on_account_event(&AccountEvent::PositionUpdate {
+            symbol: "BTCUSDT".into(),
+            position_amt: 0.5,
+            entry_price: 60_000.0,
+            unrealized_profit: 0.0,
+        }).await;
+        let pos_before = engine.get_position().unwrap();
+        assert_eq!(pos_before.initial_sl_price, None);
+        assert_eq!(pos_before.current_sl_price, None);
+
+        // 2. Sau đó Adopt & Protect đặt Emergency SL và phát SlTpSynced(58_500.0)
+        engine.on_account_event(&AccountEvent::SlTpSynced {
+            symbol: "BTCUSDT".into(),
+            sl_price: Some(58_500.0),
+            tp_price: Some(65_000.0),
+            sl_algo_id: Some(777),
+            tp_algo_id: Some(888),
+        }).await;
+        let pos_after = engine.get_position().unwrap();
+        assert_eq!(pos_after.initial_sl_price, Some(58_500.0));
+        assert_eq!(pos_after.current_sl_price, Some(58_500.0));
+        assert_eq!(pos_after.current_tp_price, Some(65_000.0));
+
+        // 3. Trailing SL kéo tiếp lên 59_500.0 -> initial_sl_price vẫn bất biến ở 58_500.0!
+        engine.on_account_event(&AccountEvent::SlTpSynced {
+            symbol: "BTCUSDT".into(),
+            sl_price: Some(59_500.0),
+            tp_price: None,
+            sl_algo_id: Some(778),
+            tp_algo_id: None,
+        }).await;
+        let pos_trailing = engine.get_position().unwrap();
+        assert_eq!(pos_trailing.initial_sl_price, Some(58_500.0));
+        assert_eq!(pos_trailing.current_sl_price, Some(59_500.0));
     }
 }

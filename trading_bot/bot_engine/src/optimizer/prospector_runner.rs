@@ -575,6 +575,31 @@ impl ProspectorRunner {
 
         if let Some(champion) = approved_champion {
             if let Some(dna) = champion.dna {
+                // 📊 [TELEMETRY]: In-Sample Playbook Breakdown của riêng 1 Winner được duyệt (1 lần / chu kỳ, 0-cost trong GA)
+                let mut is_cfg = crate::models::config::EngineConfig::default();
+                is_cfg.initial_cash = account_cfg.initial_cash;
+                is_cfg.commission_rate = effective_commission;
+                is_cfg.margin_rate = effective_margin_rate;
+                is_cfg.fractional_unit = account_cfg.fractional_unit;
+                if let Ok(is_res) = super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context(
+                    &candles[..num_train_candles],
+                    &dna,
+                    None,
+                    &is_cfg,
+                    market_ctx,
+                ) {
+                    let is_breakdown = Self::format_playbook_breakdown(&is_res.trades);
+                    info!(
+                        "📊 [IN-SAMPLE BREAKDOWN] Symbol: {} | Trades: {} [{}] | Return: {:+.2}% | Max DD: {:.2}% (Win Rate: {:.1}%)",
+                        symbol,
+                        is_res.stats.total_trades,
+                        is_breakdown,
+                        is_res.stats.return_pct,
+                        is_res.stats.max_drawdown_pct,
+                        is_res.stats.win_rate_pct
+                    );
+                }
+
                 use crate::models::models::{DnaChannelState, OptimizedDna};
                 use std::collections::HashMap;
 

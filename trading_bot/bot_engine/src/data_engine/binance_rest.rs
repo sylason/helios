@@ -1,18 +1,17 @@
+use binance_sdk::common::models::{Interval as BinanceInterval, RateLimitType, RestApiRateLimit};
 use binance_sdk::config::ConfigurationRestApi;
-use binance_sdk::derivatives_trading_usds_futures::{
-    rest_api::{
-        KlineCandlestickDataIntervalEnum, 
-        KlineCandlestickDataParams, 
-        RestApi, 
-        KlineCandlestickDataItemInner
-    },
+use binance_sdk::derivatives_trading_usds_futures::rest_api::{
+    ExchangeInformationResponseSymbolsInner, KlineCandlestickDataIntervalEnum,
+    KlineCandlestickDataItemInner, KlineCandlestickDataParams, RestApi,
 };
+use crate::models::market_info::MarketFilter;
 use crate::models::models::{sanitize_taker_buy_volume, Candle, CandleExtras};
 use crate::models::repository::CandleRepository;
 use crate::models::weight_monitor::WeightMonitor;
-use binance_sdk::common::models::{RateLimitType, Interval as BinanceInterval};
-use tracing::{info, error, debug};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
+use tracing::{debug, error, info};
 
 /// Giải mã 1 hàng dữ liệu Kline từ Binance Futures REST API (`/fapi/v1/klines`).
 /// Indices chuẩn Binance: 0=open_time, 1=open, 2=high, 3=low, 4=close, 5=volume,
@@ -65,10 +64,130 @@ pub(crate) fn parse_rest_kline_row(symbol_upper: &str, row: &[KlineCandlestickDa
     })
 }
 
+/// Trích xuất Request Weight 1m từ `rate_limits` của SDK hoặc fallback sang HTTP header `X-MBX-USED-WEIGHT-1M`.
+pub(crate) fn extract_used_weight_1m(
+    rate_limits: Option<&[RestApiRateLimit]>,
+    headers: &HashMap<String, String>,
+) -> Option<u32> {
+    if let Some(limits) = rate_limits {
+        for limit in limits {
+            if limit.rate_limit_type == RateLimitType::RequestWeight
+                && limit.interval == BinanceInterval::Minute
+                && limit.interval_num == 1
+            {
+                return Some(limit.count);
+            }
+        }
+    }
+
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("x-mbx-used-weight-1m"))
+        .and_then(|(_, v)| v.trim().parse::<u32>().ok())
+}
+
+/// Tính độ lệch đồng hồ server Binance so với đồng hồ cục bộ (`server_time - local_time`).
+#[inline]
+pub(crate) fn compute_server_time_offset_ms(server_time_ms: i64, local_time_ms: i64) -> i64 {
+    server_time_ms.saturating_sub(local_time_ms)
+}
+
+#[inline]
+fn parse_opt_f64_with<F>(opt: &Option<String>, pred: F) -> Option<f64>
+where
+    F: FnOnce(f64) -> bool,
+{
+    opt.as_deref()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|&v| v.is_finite() && pred(v))
+}
+
+/// Giải mã toàn bộ filter của 1 symbol từ `exchangeInfo` sang `MarketFilter`.
+pub(crate) fn parse_symbol_market_filter(
+    symbol_info: &ExchangeInformationResponseSymbolsInner,
+    exchange_filters: Option<&[String]>,
+) -> MarketFilter {
+    let mut filter_info = MarketFilter::default();
+
+    if let Some(ref status) = symbol_info.status {
+        filter_info.is_trading_active = status.trim().eq_ignore_ascii_case("TRADING");
+    }
+
+    if let Some(ref filters) = symbol_info.filters {
+        for f in filters {
+            let Some(ref filter_type) = f.filter_type else {
+                continue;
+            };
+            match filter_type.as_str() {
+                "PRICE_FILTER" => {
+                    if let Some(tick) = parse_opt_f64_with(&f.tick_size, |v| v > 0.0) {
+                        filter_info.tick_size = tick;
+                    }
+                }
+                "LOT_SIZE" => {
+                    if let Some(step) = parse_opt_f64_with(&f.step_size, |v| v > 0.0) {
+                        filter_info.step_size = step;
+                    }
+                    if let Some(min_qty) = parse_opt_f64_with(&f.min_qty, |v| v >= 0.0) {
+                        filter_info.min_qty = min_qty;
+                    }
+                    if let Some(max_qty) = parse_opt_f64_with(&f.max_qty, |v| v > 0.0) {
+                        filter_info.max_qty = max_qty;
+                    }
+                }
+                "MIN_NOTIONAL" => {
+                    if let Some(notional) = parse_opt_f64_with(&f.notional, |v| v >= 0.0) {
+                        filter_info.min_notional = notional;
+                    }
+                }
+                "MARKET_LOT_SIZE" => {
+                    if let Some(market_step) = parse_opt_f64_with(&f.step_size, |v| v > 0.0) {
+                        filter_info.market_step_size = Some(market_step);
+                    }
+                }
+                "PERCENT_PRICE" => {
+                    if let Some(up) = parse_opt_f64_with(&f.multiplier_up, |v| v > 0.0) {
+                        filter_info.percent_price_multiplier_up = Some(up);
+                    }
+                    if let Some(down) = parse_opt_f64_with(&f.multiplier_down, |v| v > 0.0) {
+                        filter_info.percent_price_multiplier_down = Some(down);
+                    }
+                }
+                "MAX_NUM_ALGO_ORDERS" => {
+                    if let Some(limit) = f.limit.and_then(|v| u32::try_from(v).ok()) {
+                        filter_info.max_num_algo_orders = Some(limit);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Fallback: một số cấu hình sàn có thể đặt MAX_NUM_ALGO_ORDERS trong `exchange_filters`.
+    if filter_info.max_num_algo_orders.is_none() {
+        if let Some(ef_list) = exchange_filters {
+            for raw in ef_list {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
+                    if val.get("filterType").and_then(|v| v.as_str()) == Some("MAX_NUM_ALGO_ORDERS") {
+                        if let Some(limit) = val.get("limit").and_then(|v| v.as_u64()).and_then(|v| u32::try_from(v).ok()) {
+                            filter_info.max_num_algo_orders = Some(limit);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    filter_info
+}
+
 pub struct InitialSync {
-    rest_client: RestApi,
+    rest_client: Option<RestApi>,
     db: Arc<dyn CandleRepository>,
     monitor: Arc<WeightMonitor>,
+    use_testnet: bool,
+    server_time_offset_ms: AtomicI64,
 }
 
 impl InitialSync {
@@ -79,19 +198,60 @@ impl InitialSync {
 
     /// Khởi tạo InitialSync với tùy chọn Testnet hoặc Production
     pub fn with_testnet(db: Arc<dyn CandleRepository>, monitor: Arc<WeightMonitor>, use_testnet: bool) -> Self {
-        let rest_conf = ConfigurationRestApi::builder().build().expect("Cấu hình REST lỗi");
-        let rest_client = if use_testnet {
-            binance_sdk::derivatives_trading_usds_futures::DerivativesTradingUsdsFuturesRestApi::testnet(rest_conf)
-        } else {
-            binance_sdk::derivatives_trading_usds_futures::DerivativesTradingUsdsFuturesRestApi::production(rest_conf)
+        let rest_client = match ConfigurationRestApi::builder().build() {
+            Ok(rest_conf) => {
+                let client = if use_testnet {
+                    binance_sdk::derivatives_trading_usds_futures::DerivativesTradingUsdsFuturesRestApi::testnet(rest_conf)
+                } else {
+                    binance_sdk::derivatives_trading_usds_futures::DerivativesTradingUsdsFuturesRestApi::production(rest_conf)
+                };
+                Some(client)
+            }
+            Err(e) => {
+                error!("❌ Khởi tạo cấu hình REST thất bại (use_testnet={}): {:?}", use_testnet, e);
+                None
+            }
         };
-        
-        Self { rest_client, db, monitor }
+
+        Self {
+            rest_client,
+            db,
+            monitor,
+            use_testnet,
+            server_time_offset_ms: AtomicI64::new(0),
+        }
+    }
+
+    /// Trả về độ lệch thời gian server Binance gần nhất đo được (`server_time - local_time`, đơn vị ms).
+    pub fn server_time_offset_ms(&self) -> i64 {
+        self.server_time_offset_ms.load(Ordering::Relaxed)
+    }
+
+    /// Cho biết instance đang trỏ tới Testnet hay Mainnet.
+    pub fn is_testnet(&self) -> bool {
+        self.use_testnet
+    }
+
+    fn client(&self) -> Result<&RestApi, Box<dyn std::error::Error>> {
+        self.rest_client
+            .as_ref()
+            .ok_or_else(|| "REST client chưa được khởi tạo do lỗi cấu hình".into())
+    }
+
+    fn update_weight_monitor(
+        &self,
+        rate_limits: Option<&[RestApiRateLimit]>,
+        headers: &HashMap<String, String>,
+    ) {
+        if let Some(weight) = extract_used_weight_1m(rate_limits, headers) {
+            self.monitor.update(weight);
+        }
     }
 
 
     /// Tải dữ liệu lịch sử nến 1m để lấp đầy khoảng trống (Gap Filler)
     pub async fn fill_gap(&self, symbol: &str, default_limit_days: i64) -> Result<Vec<Candle>, Box<dyn std::error::Error>> {
+        let client = self.client()?;
         let symbol_upper = symbol.to_uppercase();
         let now = chrono::Utc::now().timestamp_millis();
         
@@ -121,16 +281,10 @@ impl InitialSync {
             .limit(1000)
             .build()?;
 
-            let response = self.rest_client.kline_candlestick_data(params).await?;
+            let response = client.kline_candlestick_data(params).await?;
             
-            // 2. Cập nhật Weight Monitor từ Response
-            if let Some(ref limits) = response.rate_limits {
-                for limit in limits {
-                    if limit.rate_limit_type == RateLimitType::RequestWeight && limit.interval == BinanceInterval::Minute {
-                        self.monitor.update(limit.count);
-                    }
-                }
-            }
+            // 2. Cập nhật Weight Monitor nhất quán từ rate_limits & HTTP headers
+            self.update_weight_monitor(response.rate_limits.as_deref(), &response.headers);
 
             let data = response.data().await?;
             if data.is_empty() { break; }
@@ -172,6 +326,7 @@ impl InitialSync {
 
     /// Đảm bảo trong CSDL có đủ số ngày dữ liệu quá khứ. Nếu chưa đủ, fetch lùi về quá khứ.
     pub async fn ensure_history(&self, symbol: &str, target_days: i64) -> Result<(), Box<dyn std::error::Error>> {
+        let client = self.client()?;
         let symbol_upper = symbol.to_uppercase();
         let target_candles = (target_days * 24 * 60) as usize; // 1m = 1440 candles / day
         
@@ -218,15 +373,9 @@ impl InitialSync {
             .limit(1000)
             .build()?;
 
-            let response = self.rest_client.kline_candlestick_data(params).await?;
+            let response = client.kline_candlestick_data(params).await?;
             
-            if let Some(ref limits) = response.rate_limits {
-                for limit in limits {
-                    if limit.rate_limit_type == RateLimitType::RequestWeight && limit.interval == BinanceInterval::Minute {
-                        self.monitor.update(limit.count);
-                    }
-                }
-            }
+            self.update_weight_monitor(response.rate_limits.as_deref(), &response.headers);
 
             let data = response.data().await?;
             if data.is_empty() { break; }
@@ -261,55 +410,30 @@ impl InitialSync {
         Ok(())
     }
 
-    pub async fn fetch_market_filter(&self, symbol: &str) -> Result<crate::models::market_info::MarketFilter, Box<dyn std::error::Error>> {
+    pub async fn fetch_market_filter(&self, symbol: &str) -> Result<MarketFilter, Box<dyn std::error::Error>> {
+        let client = self.client()?;
         self.monitor.wait_if_needed(1).await;
         
-        let info = self.rest_client.exchange_information().await?;
-        if let Some(weight_str) = info.headers.get("X-MBX-USED-WEIGHT-1M").or_else(|| info.headers.get("x-mbx-used-weight-1m")) {
-            if let Ok(weight) = weight_str.parse::<u32>() {
-                self.monitor.update(weight);
-            }
-        }
+        let info = client.exchange_information().await?;
+        self.update_weight_monitor(info.rate_limits.as_deref(), &info.headers);
         
         let response = info.data().await?;
+        if let Some(server_time_ms) = response.server_time {
+            let local_now_ms = chrono::Utc::now().timestamp_millis();
+            self.server_time_offset_ms.store(
+                compute_server_time_offset_ms(server_time_ms, local_now_ms),
+                Ordering::Relaxed,
+            );
+        }
+
+        let exchange_filters = response.exchange_filters.as_deref();
         let symbols = response.symbols.unwrap_or_default();
         let target_symbol = symbol.to_uppercase();
         
         for s in symbols {
             if let Some(s_name) = &s.symbol {
-                if s_name == &target_symbol {
-                    let mut filter_info = crate::models::market_info::MarketFilter::default();
-                    if let Some(filters) = s.filters {
-                        for f in filters {
-                            if let Some(t) = f.filter_type {
-                                match t.as_str() {
-                                    "PRICE_FILTER" => {
-                                        if let Some(tick) = f.tick_size {
-                                            filter_info.tick_size = tick.parse().unwrap_or(0.1);
-                                        }
-                                    }
-                                    "LOT_SIZE" => {
-                                        if let Some(step) = f.step_size {
-                                            filter_info.step_size = step.parse().unwrap_or(0.001);
-                                        }
-                                        if let Some(min) = f.min_qty {
-                                            filter_info.min_qty = min.parse().unwrap_or(0.001);
-                                        }
-                                        if let Some(max) = f.max_qty {
-                                            filter_info.max_qty = max.parse().unwrap_or(1000000.0);
-                                        }
-                                    }
-                                    "MIN_NOTIONAL" => {
-                                        if let Some(notional) = f.notional {
-                                            filter_info.min_notional = notional.parse().unwrap_or(5.0);
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
-                    }
-                    return Ok(filter_info);
+                if s_name.eq_ignore_ascii_case(&target_symbol) {
+                    return Ok(parse_symbol_market_filter(&s, exchange_filters));
                 }
             }
         }
@@ -405,5 +529,119 @@ mod tests {
         let c3 = parse_rest_kline_row("ETHUSDT", &row_overflow).unwrap();
         assert_eq!(c3.extras.taker_buy_volume, Some(10.0));
         assert_eq!(c3.extras.trade_count, Some(40));
+    }
+
+    #[test]
+    fn test_parse_symbol_market_filter_full() {
+        use binance_sdk::derivatives_trading_usds_futures::rest_api::ExchangeInformationResponseSymbolsInnerFiltersInner as FilterInner;
+
+        let symbol = ExchangeInformationResponseSymbolsInner {
+            symbol: Some("BTCUSDT".to_string()),
+            status: Some("TRADING".to_string()),
+            filters: Some(vec![
+                FilterInner {
+                    filter_type: Some("PRICE_FILTER".to_string()),
+                    tick_size: Some("0.10".to_string()),
+                    ..Default::default()
+                },
+                FilterInner {
+                    filter_type: Some("LOT_SIZE".to_string()),
+                    step_size: Some("0.001".to_string()),
+                    min_qty: Some("0.001".to_string()),
+                    max_qty: Some("1000".to_string()),
+                    ..Default::default()
+                },
+                FilterInner {
+                    filter_type: Some("MARKET_LOT_SIZE".to_string()),
+                    step_size: Some("0.005".to_string()),
+                    ..Default::default()
+                },
+                FilterInner {
+                    filter_type: Some("MIN_NOTIONAL".to_string()),
+                    notional: Some("5.0".to_string()),
+                    ..Default::default()
+                },
+                FilterInner {
+                    filter_type: Some("PERCENT_PRICE".to_string()),
+                    multiplier_up: Some("1.0500".to_string()),
+                    multiplier_down: Some("0.9500".to_string()),
+                    ..Default::default()
+                },
+                FilterInner {
+                    filter_type: Some("MAX_NUM_ALGO_ORDERS".to_string()),
+                    limit: Some(10),
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+
+        let mf = parse_symbol_market_filter(&symbol, None);
+        assert!(mf.is_trading_active);
+        assert_eq!(mf.tick_size, 0.1);
+        assert_eq!(mf.step_size, 0.001);
+        assert_eq!(mf.min_qty, 0.001);
+        assert_eq!(mf.max_qty, 1000.0);
+        assert_eq!(mf.min_notional, 5.0);
+        assert_eq!(mf.market_step_size, Some(0.005));
+        assert_eq!(mf.percent_price_multiplier_up, Some(1.05));
+        assert_eq!(mf.percent_price_multiplier_down, Some(0.95));
+        assert_eq!(mf.max_num_algo_orders, Some(10));
+    }
+
+    #[test]
+    fn test_parse_symbol_market_filter_inactive_and_exchange_filter_fallback() {
+        let symbol = ExchangeInformationResponseSymbolsInner {
+            symbol: Some("DELISTUSDT".to_string()),
+            status: Some("SETTLING".to_string()),
+            filters: None,
+            ..Default::default()
+        };
+        let ef = vec![r#"{"filterType":"MAX_NUM_ALGO_ORDERS","limit":20}"#.to_string()];
+
+        let mf = parse_symbol_market_filter(&symbol, Some(&ef));
+        assert!(!mf.is_trading_active);
+        assert_eq!(mf.market_step_size, None);
+        assert_eq!(mf.percent_price_multiplier_up, None);
+        assert_eq!(mf.percent_price_multiplier_down, None);
+        assert_eq!(mf.max_num_algo_orders, Some(20));
+    }
+
+    #[test]
+    fn test_extract_used_weight_1m_consistency() {
+        let limits = vec![
+            RestApiRateLimit {
+                rate_limit_type: RateLimitType::Orders,
+                interval: BinanceInterval::Minute,
+                interval_num: 1,
+                count: 5,
+                retry_after: None,
+            },
+            RestApiRateLimit {
+                rate_limit_type: RateLimitType::RequestWeight,
+                interval: BinanceInterval::Minute,
+                interval_num: 1,
+                count: 42,
+                retry_after: None,
+            },
+        ];
+        let mut headers = HashMap::new();
+        headers.insert("X-MBX-USED-WEIGHT-1M".to_string(), "99".to_string());
+
+        // Ưu tiên rate_limits của SDK khi có
+        assert_eq!(extract_used_weight_1m(Some(&limits), &headers), Some(42));
+        // Fallback sang HTTP header (không phân biệt hoa/thường) khi rate_limits vắng mặt
+        assert_eq!(extract_used_weight_1m(None, &headers), Some(99));
+
+        let mut lower_headers = HashMap::new();
+        lower_headers.insert("x-mbx-used-weight-1m".to_string(), "17".to_string());
+        assert_eq!(extract_used_weight_1m(None, &lower_headers), Some(17));
+        assert_eq!(extract_used_weight_1m(None, &HashMap::new()), None);
+    }
+
+    #[test]
+    fn test_compute_server_time_offset_ms() {
+        assert_eq!(compute_server_time_offset_ms(1_700_000_005_000, 1_700_000_000_000), 5_000);
+        assert_eq!(compute_server_time_offset_ms(1_699_999_998_500, 1_700_000_000_000), -1_500);
     }
 }

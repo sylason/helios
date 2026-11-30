@@ -40,620 +40,628 @@
       "_reserved_u32": 0
     },
     "dna": [
-      0.33604827595039316,
-      14.499378828799935,
-      28.554601319010033,
-      16.227419274538192,
-      21.733640971323048,
-      14.379750585853024,
-      36.64410596852164,
-      2.275453926825425,
-      1.616307262844524,
-      49.015971941993314,
-      1.548600252751236,
-      2.015639120758437,
-      23.009282350521524,
-      2.4394583639328853,
-      9.549654183563309,
+      0.0,
+      16.0,
+      60.62267916731582,
+      14.0,
+      48.0,
+      10.0,
+      18.0,
+      1.75,
+      0.8592735507166405,
+      14.0,
+      3.0,
       1.0,
-      20.965003602012427,
-      5.692109673970489,
-      116.18839797836948,
-      175.5695583826207,
-      106.88221686180368,
-      0.18500446528754624,
-      2.7125930866419172,
-      0.8468863284546257,
-      2.41472311448036,
-      0.832259576560756,
-      2.365266011121048,
-      2.2614685482750905,
-      2.4141176623778624,
+      41.139862132550334,
+      2.0,
+      53.259260507589325,
+      0.0,
+      56.0,
+      5.947216599640706,
+      15.0,
+      145.36101612689245,
+      73.99668660406383,
+      0.09717187072412375,
+      1.0195522936067465,
+      0.41591465153652807,
+      1.9,
+      0.7884430846077612,
+      1.7000000000000002,
+      1.118809322662885,
+      1.5938084398158487,
+      0.55,
+      0.15033885328354774,
+      0.85,
+      2.8,
+      0.45,
+      0.7053574383520544,
+      0.053374770928214986,
+      140.0,
+      3.4404272948446586,
+      0.4790710294486796,
       0.45000000000000007,
-      0.1805042209333889,
-      0.2047666392182524,
-      5.387006525663518,
-      0.5598294621350788,
-      1.0449103179397858,
-      0.3151173485724577,
-      107.71221571757692,
-      4.0,
-      0.3447320760081177,
-      0.16457896477276945,
-      2.034654513265969,
-      9.405861382037813,
-      3.9540912657217184,
-      2.6131313498643913,
-      1.211692311543274,
-      1.0,
-      1.8527883012470872,
-      0.6026438239688594,
-      0.016329693345405575,
-      1.2000000000000002,
-      0.4131717931010809,
-      1.0296052982702646,
-      0.26456611358562054,
-      0.018893092442785697,
-      0.8182973566794381,
-      0.15850424435881855,
-      0.7046409734258638,
+      2.6481394828013056,
+      8.75,
+      3.45,
+      1.25,
+      2.765518035923315,
+      2.25,
+      0.30000000000000004,
+      0.4,
+      0.13117497638754644,
+      2.4290818178648137,
+      0.10869723524859456,
+      3.35,
+      1.9619057520667151,
+      0.07500000000000001,
+      0.2,
+      0.12236636100494346,
       0.75,
-      0.9036265183595116,
-      2.1800716236278315,
-      0.6694105270522868,
-      0.4546191104128522,
-      0.05,
-      504.7443261229486,
-      0.34120553991243335,
-      22.86683932952619,
-      0.8385756155924629,
-      2.2214640877920195
+      2.2773352909694067,
+      1.05,
+      9.0,
+      1.2000000000000002,
+      0.75,
+      0.45,
+      0.30000000000000004,
+      390.0,
+      0.2,
+      24.66455847078462,
+      0.36016996992576483,
+      1.248493223735036
     ]
   },
   {
     "params": {
-      "indicators.bbands.timeframe": {
-        "String": "1h"
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.45
       },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.7046409734258638
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 9.0
+      },
+      "indicators.bbands.timeframe": {
+        "String": "15m"
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 2.6481394828013056
+      },
+      "indicators.adx.period": {
+        "Float": 10.0
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 1.5938084398158487
+      },
+      "indicators.atr_signal.period": {
+        "Float": 53.259260507589325
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 3.35
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 48.0
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 8.75
       },
       "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 0.9036265183595116
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.8385756155924629
-      },
-      "indicators.vol_z_score.lookback": {
-        "Float": 106.88221686180368
+        "Float": 1.05
       },
       "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.3447320760081177
+        "Float": 0.4790710294486796
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.13117497638754644
+      },
+      "indicators.macro_timeframe": {
+        "String": "15m"
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 73.99668660406383
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 14.0
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.4
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 1.9
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 2.8
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 3.45
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.36016996992576483
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 2.765518035923315
+      },
+      "indicators.bbands.period": {
+        "Float": 18.0
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.41591465153652807
+      },
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.7884430846077612
+      },
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 1.7000000000000002
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 2.4290818178648137
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 1.248493223735036
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.75
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 60.62267916731582
+      },
+      "indicators.micro_chaos.period": {
+        "Float": 5.947216599640706
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.55
+      },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.85
+      },
+      "macro_regime.min_trending_adx": {
+        "Float": 24.66455847078462
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 1.9619057520667151
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.053374770928214986
+      },
+      "indicators.natr.period": {
+        "Float": 56.0
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 2.2773352909694067
+      },
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 0.7053574383520544
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 25.989081340188353
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 3.0
+      },
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 1.118809322662885
       },
       "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.8527883012470872
+        "Float": 0.30000000000000004
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 1.2000000000000002
+      },
+      "indicators.bbands.nbdev": {
+        "Float": 1.75
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.07500000000000001
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.45
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.2
+      },
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.12236636100494346
+      },
+      "indicators.kama_reversal.short_period": {
+        "Float": 14.0
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.09717187072412375
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.15033885328354774
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.75
+      },
+      "indicators.price_z_reversal.lookback": {
+        "Float": 145.36101612689245
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 390.0
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 1.0195522936067465
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.10869723524859456
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 1.25
+      },
+      "indicators.bbands_momentum.timeframe": {
+        "String": "3m"
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.2
       },
       "indicators.atr_sl.timeframe": {
         "String": "5m"
       },
-      "indicators.natr.period": {
-        "Float": 20.965003602012427
-      },
       "indicators.kama_trend.short_period": {
-        "Float": 14.499378828799935
+        "Float": 16.0
       },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.5598294621350788
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.45000000000000007
       },
-      "indicators.price_z_trend.lookback": {
-        "Float": 116.18839797836948
+      "indicators.atr_sl.period": {
+        "Float": 41.139862132550334
       },
-      "indicators.bbands_momentum.timeframe": {
-        "String": "5m"
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.30000000000000004
       },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 2.2214640877920195
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.1805042209333889
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.26456611358562054
-      },
-      "indicators.bbands.period": {
-        "Float": 36.64410596852164
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 28.554601319010033
+      "tactical_sniper.range.box_lookback": {
+        "Float": 140.0
       },
       "tactical_sniper.range.min_box_atr": {
+        "Float": 3.4404272948446586
+      }
+    },
+    "fitness": 9.372,
+    "stats": {
+      "return_pct": 95.11953780533858,
+      "return_ann_pct": 52328.23476488478,
+      "buy_and_hold_return_pct": -30.539493245815443,
+      "volatility_ann_pct": 43296.91654769228,
+      "sharpe_ratio": 1.2085903324603808,
+      "sortino_ratio": 3285.6224716818306,
+      "calmar_ratio": null,
+      "max_drawdown_pct": -8.149063194801643,
+      "avg_drawdown_pct": 0.0,
+      "exposure_time_pct": 0.0,
+      "equity_final": 117.07172268320315,
+      "equity_peak": 0.0,
+      "win_rate_pct": 56.03448275862068,
+      "best_trade_pct": 7.294362780924532,
+      "worst_trade_pct": -1.4273495147637076,
+      "avg_trade_pct": 0.0,
+      "profit_factor": 2.171040248943749,
+      "expectancy": 0.3062903010817114,
+      "sqn": 2.2557842939916193,
+      "kelly_criterion": null,
+      "commissions": 0.0,
+      "cagr": null,
+      "alpha": null,
+      "beta": null,
+      "custom_1": null,
+      "custom_2": null,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
+      "duration_secs": 3196560,
+      "total_trades": 116,
+      "max_drawdown_duration_secs": 0,
+      "avg_drawdown_duration_secs": 0,
+      "max_trade_duration_secs": 0,
+      "avg_trade_duration_secs": 0,
+      "_reserved_u32": 0
+    },
+    "dna": [
+      0.0,
+      16.0,
+      60.62267916731582,
+      14.0,
+      48.0,
+      10.0,
+      18.0,
+      1.75,
+      0.8592735507166405,
+      14.0,
+      3.0,
+      1.0,
+      41.139862132550334,
+      2.0,
+      53.259260507589325,
+      0.0,
+      56.0,
+      5.947216599640706,
+      25.989081340188353,
+      145.36101612689245,
+      73.99668660406383,
+      0.09717187072412375,
+      1.0195522936067465,
+      0.41591465153652807,
+      1.9,
+      0.7884430846077612,
+      1.7000000000000002,
+      1.118809322662885,
+      1.5938084398158487,
+      0.55,
+      0.15033885328354774,
+      0.85,
+      2.8,
+      0.45,
+      0.7053574383520544,
+      0.053374770928214986,
+      140.0,
+      3.4404272948446586,
+      0.4790710294486796,
+      0.45000000000000007,
+      2.6481394828013056,
+      8.75,
+      3.45,
+      1.25,
+      2.765518035923315,
+      2.25,
+      0.30000000000000004,
+      0.4,
+      0.13117497638754644,
+      2.4290818178648137,
+      0.10869723524859456,
+      3.35,
+      1.9619057520667151,
+      0.07500000000000001,
+      0.2,
+      0.12236636100494346,
+      0.75,
+      2.2773352909694067,
+      1.05,
+      9.0,
+      1.2000000000000002,
+      0.75,
+      0.45,
+      0.30000000000000004,
+      390.0,
+      0.2,
+      24.66455847078462,
+      0.36016996992576483,
+      1.248493223735036
+    ]
+  },
+  {
+    "params": {
+      "indicators.micro_chaos.period": {
         "Float": 4.0
       },
-      "indicators.atr_signal.period": {
-        "Float": 9.549654183563309
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.034654513265969
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 22.86683932952619
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 1.0
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.05
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 1.211692311543274
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.8468863284546257
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 0.6694105270522868
-      },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 2.7125930866419172
-      },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 107.71221571757692
-      },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.365266011121048
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.16457896477276945
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 1.0296052982702646
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.45000000000000007
-      },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 504.7443261229486
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.4141176623778624
-      },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.18500446528754624
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 3.9540912657217184
-      },
-      "macro_regime.min_trending_er": {
-        "Float": 0.34120553991243335
-      },
-      "indicators.atr_sl.period": {
-        "Float": 23.009282350521524
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.4546191104128522
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 0.9000000000000001
       },
       "risk_management.stop_management.trend_lock_r": {
-        "Float": 2.1800716236278315
+        "Float": 10.0
       },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 2.6131313498643913
-      },
-      "indicators.bbands_momentum.period": {
-        "Float": 19.31162081013308
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.016329693345405575
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.6026438239688594
-      },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 1.548600252751236
-      },
-      "indicators.macro_timeframe": {
-        "String": "15m"
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.4131717931010809
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 5.387006525663518
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 21.733640971323048
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.3151173485724577
-      },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 2.2614685482750905
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 1.2000000000000002
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 9.405861382037813
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 0.75
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 5.692109673970489
-      },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.8182973566794381
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.018893092442785697
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 16.227419274538192
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.41472311448036
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 1.0449103179397858
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 175.5695583826207
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.832259576560756
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.15850424435881855
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "3m"
-      },
-      "indicators.adx.period": {
-        "Float": 14.379750585853024
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 2.275453926825425
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.2047666392182524
-      }
-    },
-    "fitness": 4.83,
-    "stats": {
-      "return_pct": 79.36155727721292,
-      "return_ann_pct": 28200.31540301677,
-      "buy_and_hold_return_pct": -30.264871372761,
-      "volatility_ann_pct": 23732.05225081094,
-      "sharpe_ratio": 1.1882796778375182,
-      "sortino_ratio": 1339.937578228941,
-      "calmar_ratio": null,
-      "max_drawdown_pct": -14.425620907564207,
-      "avg_drawdown_pct": 0.0,
-      "exposure_time_pct": 0.0,
-      "equity_final": 107.61693436632775,
-      "equity_peak": 0.0,
-      "win_rate_pct": 75.0,
-      "best_trade_pct": 29.547763966162695,
-      "worst_trade_pct": -0.8723806152456942,
-      "avg_trade_pct": 0.0,
-      "profit_factor": 8.029594515776116,
-      "expectancy": 1.1230795069057058,
-      "sqn": 1.1808089824314398,
-      "kelly_criterion": null,
-      "commissions": 0.0,
-      "cagr": null,
-      "alpha": null,
-      "beta": null,
-      "custom_1": null,
-      "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
-      "duration_secs": 3196560,
-      "total_trades": 32,
-      "max_drawdown_duration_secs": 0,
-      "avg_drawdown_duration_secs": 0,
-      "max_trade_duration_secs": 0,
-      "avg_trade_duration_secs": 0,
-      "_reserved_u32": 0
-    },
-    "dna": [
-      0.33604827595039316,
-      14.499378828799935,
-      28.554601319010033,
-      16.227419274538192,
-      21.733640971323048,
-      14.379750585853024,
-      36.64410596852164,
-      2.275453926825425,
-      1.616307262844524,
-      19.31162081013308,
-      1.548600252751236,
-      2.015639120758437,
-      23.009282350521524,
-      2.4394583639328853,
-      9.549654183563309,
-      1.0,
-      20.965003602012427,
-      5.692109673970489,
-      116.18839797836948,
-      175.5695583826207,
-      106.88221686180368,
-      0.18500446528754624,
-      2.7125930866419172,
-      0.8468863284546257,
-      2.41472311448036,
-      0.832259576560756,
-      2.365266011121048,
-      2.2614685482750905,
-      2.4141176623778624,
-      0.45000000000000007,
-      0.1805042209333889,
-      0.2047666392182524,
-      5.387006525663518,
-      0.5598294621350788,
-      1.0449103179397858,
-      0.3151173485724577,
-      107.71221571757692,
-      4.0,
-      0.3447320760081177,
-      0.16457896477276945,
-      2.034654513265969,
-      9.405861382037813,
-      3.9540912657217184,
-      2.6131313498643913,
-      1.211692311543274,
-      1.0,
-      1.8527883012470872,
-      0.6026438239688594,
-      0.016329693345405575,
-      1.2000000000000002,
-      0.4131717931010809,
-      1.0296052982702646,
-      0.26456611358562054,
-      0.018893092442785697,
-      0.8182973566794381,
-      0.15850424435881855,
-      0.7046409734258638,
-      0.75,
-      0.9036265183595116,
-      2.1800716236278315,
-      0.6694105270522868,
-      0.4546191104128522,
-      0.05,
-      504.7443261229486,
-      0.34120553991243335,
-      22.86683932952619,
-      0.8385756155924629,
-      2.2214640877920195
-    ]
-  },
-  {
-    "params": {
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.45000000000000007
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.1805042209333889
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 1.0296052982702646
-      },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 504.7443261229486
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.4141176623778624
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 0.75
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 28.554601319010033
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.016329693345405575
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 1.0449103179397858
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 1.2000000000000002
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.018893092442785697
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.16457896477276945
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.8385756155924629
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.4131717931010809
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 175.5695583826207
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.15850424435881855
-      },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 2.2614685482750905
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 21.733640971323048
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.3151173485724577
-      },
-      "indicators.atr_sl.period": {
-        "Float": 23.009282350521524
-      },
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.3447320760081177
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.034654513265969
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.6026438239688594
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.41472311448036
-      },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.365266011121048
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 3.9540912657217184
-      },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 1.548600252751236
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 5.387006525663518
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.4546191104128522
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 22.86683932952619
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 2.1800716236278315
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.8468863284546257
-      },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 2.6131313498643913
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.8527883012470872
-      },
-      "indicators.natr.period": {
-        "Float": 20.965003602012427
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 5.692109673970489
+      "indicators.kama_trend.short_period": {
+        "Float": 8.0
       },
       "indicators.bbands_momentum.timeframe": {
         "String": "5m"
       },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 2.2214640877920195
+      "indicators.kama_reversal.short_period": {
+        "Float": 12.0
       },
-      "indicators.macro_timeframe": {
-        "String": "15m"
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.8167009611430169
       },
-      "indicators.atr_signal.timeframe": {
-        "String": "3m"
+      "indicators.kama_reversal.long_period": {
+        "Float": 56.0
       },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.26456611358562054
-      },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.7046409734258638
-      },
-      "indicators.bbands.timeframe": {
-        "String": "1h"
-      },
-      "indicators.bbands.period": {
-        "Float": 36.64410596852164
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 9.405861382037813
-      },
-      "indicators.atr_signal.period": {
-        "Float": 9.549654183563309
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 2.3000000000000003
       },
       "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 1.0
+        "Float": 3.75
       },
-      "indicators.bbands_momentum.period": {
-        "Float": 19.31162081013308
+      "indicators.kama_trend.long_period": {
+        "Float": 24.0
       },
-      "indicators.price_z_trend.lookback": {
-        "Float": 116.18839797836948
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 3.5679864230033207
       },
-      "indicators.adx.period": {
-        "Float": 14.379750585853024
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 0.9036265183595116
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.05
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 16.227419274538192
-      },
-      "indicators.kama_trend.short_period": {
-        "Float": 14.499378828799935
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.2047666392182524
-      },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.5598294621350788
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.832259576560756
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 2.275453926825425
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 6.75
       },
       "risk_management.stop_management.reversion_lock_r": {
-        "Float": 0.6694105270522868
+        "Float": 0.7000000000000001
       },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.8182973566794381
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 2.6
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.4
+      },
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.5
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 1.3
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 1.2002993363567493
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 2.25
+      },
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 1.7000000000000002
+      },
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.7878661803336998
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 1.2000000000000002
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 1.6
+      },
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.15000000000000002
       },
       "tactical_sniper.range.box_lookback": {
-        "Float": 107.71221571757692
+        "Float": 240.0
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.7000000000000001
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.8
+      },
+      "indicators.bbands.nbdev": {
+        "Float": 2.25
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 0.8702643467934608
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 360.0
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.8500000000000001
+      },
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 2.75
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 1.6
+      },
+      "indicators.price_z_reversal.lookback": {
+        "Float": 300.0
+      },
+      "indicators.atr_sl.period": {
+        "Float": 56.0
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 14.0
+      },
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.65
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.35
+      },
+      "indicators.macro_timeframe": {
+        "String": "30m"
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 2.0
+      },
+      "macro_regime.min_trending_adx": {
+        "Float": 27.5
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.4
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.65
+      },
+      "indicators.natr.period": {
+        "Float": 32.0
+      },
+      "indicators.bbands.period": {
+        "Float": 56.0
+      },
+      "indicators.atr_signal.period": {
+        "Float": 32.0
+      },
+      "indicators.adx.period": {
+        "Float": 34.0
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 180.0
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.42500000000000004
       },
       "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.1314819208670811
+        "Float": 0.07500000000000001
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.1705811075130358
+      },
+      "indicators.bbands.timeframe": {
+        "String": "5m"
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.17500000000000002
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 195.0
       },
       "indicators.atr_sl.timeframe": {
         "String": "5m"
       },
-      "indicators.vol_z_score.lookback": {
-        "Float": 106.88221686180368
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 3.0
       },
-      "macro_regime.min_trending_er": {
-        "Float": 0.34120553991243335
-      },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 4.688962067521224
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 0.30000000000000004
       },
       "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 1.211692311543274
+        "Float": 2.05
       },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 2.7125930866419172
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.225
+      },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.75
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.4
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.85
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 2.49065738562384
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 1.85
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.4
       }
     },
-    "fitness": 5.252,
+    "fitness": 3.18,
     "stats": {
-      "return_pct": 88.53269110221437,
-      "return_ann_pct": 45589.38878171717,
-      "buy_and_hold_return_pct": -30.264871372761,
-      "volatility_ann_pct": 35055.837180217095,
-      "sharpe_ratio": 1.3004792482161696,
-      "sortino_ratio": 2148.4333518760754,
+      "return_pct": 45.619823978579106,
+      "return_ann_pct": 3596.3737046829897,
+      "buy_and_hold_return_pct": -27.83957504204618,
+      "volatility_ann_pct": 3477.0467325646564,
+      "sharpe_ratio": 1.0343184838445696,
+      "sortino_ratio": 134.1566239482328,
       "calmar_ratio": null,
-      "max_drawdown_pct": -14.841878501323958,
+      "max_drawdown_pct": -12.346327576254277,
       "avg_drawdown_pct": 0.0,
       "exposure_time_pct": 0.0,
-      "equity_final": 113.11961466132863,
+      "equity_final": 87.37189438714746,
       "equity_peak": 0.0,
-      "win_rate_pct": 78.57142857142857,
-      "best_trade_pct": 28.42327512660488,
-      "worst_trade_pct": -0.8723806152456942,
+      "win_rate_pct": 58.44155844155844,
+      "best_trade_pct": 8.346629708833674,
+      "worst_trade_pct": -1.874401166513222,
       "avg_trade_pct": 0.0,
-      "profit_factor": 9.721687711094885,
-      "expectancy": 1.3601272466891527,
-      "sqn": 1.2871689972173646,
+      "profit_factor": 1.4051547368697577,
+      "expectancy": 0.12250745389583119,
+      "sqn": 1.4854138044653389,
       "kelly_criterion": null,
       "commissions": 0.0,
       "cagr": null,
@@ -661,10 +669,10 @@
       "beta": null,
       "custom_1": null,
       "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
       "duration_secs": 3196560,
-      "total_trades": 28,
+      "total_trades": 154,
       "max_drawdown_duration_secs": 0,
       "avg_drawdown_duration_secs": 0,
       "max_trade_duration_secs": 0,
@@ -672,620 +680,308 @@
       "_reserved_u32": 0
     },
     "dna": [
-      0.33604827595039316,
-      14.499378828799935,
-      28.554601319010033,
-      16.227419274538192,
-      21.733640971323048,
-      14.379750585853024,
-      36.64410596852164,
-      2.275453926825425,
-      1.616307262844524,
-      19.31162081013308,
-      1.548600252751236,
-      2.015639120758437,
-      23.009282350521524,
-      2.4394583639328853,
-      9.549654183563309,
       1.0,
-      20.965003602012427,
-      5.692109673970489,
-      116.18839797836948,
-      175.5695583826207,
-      106.88221686180368,
-      0.1314819208670811,
-      2.7125930866419172,
-      0.8468863284546257,
-      2.41472311448036,
-      0.832259576560756,
-      2.365266011121048,
-      2.2614685482750905,
-      2.4141176623778624,
-      0.45000000000000007,
-      0.1805042209333889,
-      0.2047666392182524,
-      5.387006525663518,
-      0.5598294621350788,
-      1.0449103179397858,
-      0.3151173485724577,
-      107.71221571757692,
-      4.688962067521224,
-      0.3447320760081177,
-      0.16457896477276945,
-      2.034654513265969,
-      9.405861382037813,
-      3.9540912657217184,
-      2.6131313498643913,
-      1.211692311543274,
-      1.0,
-      1.8527883012470872,
-      0.6026438239688594,
-      0.016329693345405575,
-      1.2000000000000002,
-      0.4131717931010809,
-      1.0296052982702646,
-      0.26456611358562054,
-      0.018893092442785697,
-      0.8182973566794381,
-      0.15850424435881855,
-      0.7046409734258638,
+      8.0,
+      24.0,
+      12.0,
+      56.0,
+      34.0,
+      56.0,
+      2.25,
+      0.0,
+      14.0,
+      2.0,
+      2.0,
+      56.0,
+      2.0,
+      32.0,
+      0.0,
+      32.0,
+      4.0,
+      195.0,
+      300.0,
+      180.0,
+      0.07500000000000001,
+      2.25,
+      0.8167009611430169,
+      0.8702643467934608,
+      0.7000000000000001,
+      2.3000000000000003,
+      2.75,
+      1.3,
+      0.7000000000000001,
+      0.225,
       0.75,
-      0.9036265183595116,
-      2.1800716236278315,
-      0.6694105270522868,
-      0.4546191104128522,
-      0.05,
-      504.7443261229486,
-      0.34120553991243335,
-      22.86683932952619,
-      0.8385756155924629,
-      2.2214640877920195
+      2.49065738562384,
+      0.4,
+      1.7000000000000002,
+      0.42500000000000004,
+      240.0,
+      3.5679864230033207,
+      0.35,
+      0.7878661803336998,
+      1.6,
+      6.75,
+      2.25,
+      1.2002993363567493,
+      2.05,
+      3.75,
+      0.30000000000000004,
+      0.65,
+      0.17500000000000002,
+      1.2000000000000002,
+      0.1705811075130358,
+      2.6,
+      1.6,
+      0.5,
+      0.85,
+      0.15000000000000002,
+      0.4,
+      1.85,
+      0.9000000000000001,
+      10.0,
+      0.7000000000000001,
+      0.4,
+      0.8,
+      0.65,
+      360.0,
+      0.4,
+      27.5,
+      0.8500000000000001,
+      3.0
     ]
   },
   {
     "params": {
-      "indicators.vol_z_score.lookback": {
-        "Float": 48.423948227787804
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 2.1
       },
-      "indicators.kama_trend.short_period": {
-        "Float": 12.0
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 0.7
       },
-      "indicators.bbands.timeframe": {
-        "String": "1h"
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.6
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 1.3000000000000003
       },
       "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 1.5
+        "Float": 1.75
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.85
+      },
+      "indicators.atr_sl.timeframe": {
+        "String": "10m"
       },
       "indicators.bbands_momentum.timeframe": {
-        "String": "3m"
+        "String": "5m"
       },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 585.0
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 0.5499999999999999
       },
-      "indicators.natr.period": {
-        "Float": 44.0
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 2.2
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.3
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.30000000000000004
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 60.0
+      },
+      "indicators.atr_signal.period": {
+        "Float": 58.0
+      },
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 3.25
       },
       "indicators.price_z_reversal.lookback": {
         "Float": 285.0
       },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.2388667388280158
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.2
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.1
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.35
       },
       "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 2.3499999999999996
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 2.5
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 0.7000000000000001
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 3.0
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.7000000000000001
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 2.8000000000000003
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 130.60247774416825
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 2.1
-      },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 5.0
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 1.8
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 18.0
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.7600976785667403
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.6000000000000001
-      },
-      "macro_regime.min_trending_er": {
-        "Float": 0.35
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.4
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 2.293414045558744
-      },
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.325
-      },
-      "indicators.atr_signal.period": {
-        "Float": 48.0
-      },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.4
-      },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.55
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 3.1999999999999997
-      },
-      "indicators.atr_sl.period": {
-        "Float": 30.0
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "5m"
-      },
-      "indicators.adx.period": {
-        "Float": 19.890824908375507
-      },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 1.25
-      },
-      "indicators.bbands.period": {
-        "Float": 30.0
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 4.0
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 3.4000000000000004
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.0
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.4
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.47500000000000003
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.35
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 4.0
-      },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 3.25
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.8386814597999366
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 2.0
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.1
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 2.05
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 0.5109688007192732
-      },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.2501289339478845
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "5m"
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 17.5
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.1
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.6
-      },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 0.5843392938454988
-      },
-      "indicators.bbands_momentum.period": {
-        "Float": 30.0
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.05
-      },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 230.0
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.45
-      },
-      "indicators.macro_timeframe": {
-        "String": "15m"
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 28.0
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 2.85
-      },
-      "indicators.bbands_momentum.nbdev": {
         "Float": 1.75
       },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.6
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 2.45
       },
-      "indicators.kama_trend.long_period": {
-        "Float": 72.0
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.025
-      }
-    },
-    "fitness": 6.667,
-    "stats": {
-      "return_pct": 71.66822531859542,
-      "return_ann_pct": 17789.064913583286,
-      "buy_and_hold_return_pct": -30.13985239398253,
-      "volatility_ann_pct": 15034.5855927059,
-      "sharpe_ratio": 1.1832095273855592,
-      "sortino_ratio": 706.3355824931658,
-      "calmar_ratio": null,
-      "max_drawdown_pct": -8.74922665586382,
-      "avg_drawdown_pct": 0.0,
-      "exposure_time_pct": 0.0,
-      "equity_final": 103.00093519115725,
-      "equity_peak": 0.0,
-      "win_rate_pct": 65.78947368421053,
-      "best_trade_pct": 4.304877880292945,
-      "worst_trade_pct": -1.8209352939513954,
-      "avg_trade_pct": 0.0,
-      "profit_factor": 1.9648233814559817,
-      "expectancy": 0.2761674383060304,
-      "sqn": 2.3640983365923334,
-      "kelly_criterion": null,
-      "commissions": 0.0,
-      "cagr": null,
-      "alpha": null,
-      "beta": null,
-      "custom_1": null,
-      "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
-      "duration_secs": 3196560,
-      "total_trades": 114,
-      "max_drawdown_duration_secs": 0,
-      "avg_drawdown_duration_secs": 0,
-      "max_trade_duration_secs": 0,
-      "avg_trade_duration_secs": 0,
-      "_reserved_u32": 0
-    },
-    "dna": [
-      0.0,
-      12.0,
-      72.0,
-      18.0,
-      28.0,
-      19.890824908375507,
-      30.0,
-      2.0,
-      2.0,
-      30.0,
-      1.75,
-      1.0,
-      30.0,
-      1.635829509454624,
-      48.0,
-      2.0,
-      44.0,
-      4.0,
-      130.60247774416825,
-      285.0,
-      48.423948227787804,
-      0.2388667388280158,
-      1.25,
-      0.6000000000000001,
-      2.4,
-      0.2,
-      2.2501289339478845,
-      0.5843392938454988,
-      2.05,
-      0.7600976785667403,
-      0.1,
-      0.35,
-      3.4000000000000004,
-      0.55,
-      2.1,
-      0.4,
-      230.0,
-      5.0,
-      0.325,
-      0.6,
-      2.1,
-      4.0,
-      2.85,
-      1.5,
-      2.3499999999999996,
-      2.5,
-      0.7000000000000001,
-      0.6,
-      0.47500000000000003,
-      2.293414045558744,
-      0.7000000000000001,
-      3.1999999999999997,
-      2.05,
-      0.025,
-      0.6,
-      0.1,
-      0.4,
-      1.8,
-      0.5109688007192732,
-      3.0,
-      2.8000000000000003,
-      0.8386814597999366,
-      0.0,
-      585.0,
-      0.35,
-      17.5,
-      0.45,
-      3.25
-    ]
-  },
-  {
-    "params": {
-      "indicators.atr_sl.period": {
-        "Float": 52.0
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 3.25
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.8
       },
       "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.5
+        "Float": 0.30000000000000004
       },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 2.25
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.8
       },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.15113645838099327
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 4.6000000000000005
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.07500000000000001
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 17.5
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 2.6
       },
       "indicators.macro_timeframe": {
-        "String": "15m"
+        "String": "2h"
       },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.35429647881363546
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.425
       },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 2.1500000000000004
+      "indicators.micro_chaos.period": {
+        "Float": 6.162715529312637
       },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.05
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.4572238603704621
       },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 2.25
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 3.8
+      },
+      "macro_regime.min_trending_adx": {
+        "Float": 32.5
       },
       "tactical_sniper.pullback.min_clv": {
-        "Float": 0.55
-      },
-      "indicators.bbands.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.7373881350347719
-      },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 593.7260220050232
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.35000000000000003
-      },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.8500000000000001
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 10.0
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 15.0
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.9
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 1.3219339157069776
-      },
-      "indicators.bbands.period": {
-        "Float": 20.0
-      },
-      "indicators.atr_signal.period": {
-        "Float": 22.0
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
         "Float": 0.35
       },
-      "indicators.bbands_momentum.period": {
-        "Float": 24.0
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 4.35
       },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 8.0
+      "tactical_sniper.range.box_lookback": {
+        "Float": 220.0
       },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.4779300546154728
+      "indicators.bbands.period": {
+        "Float": 22.0
       },
-      "indicators.kama_trend.short_period": {
-        "Float": 8.0
+      "indicators.bbands.nbdev": {
+        "Float": 2.2253551813934513
       },
-      "indicators.kama_trend.long_period": {
-        "Float": 64.0
-      },
-      "indicators.adx.period": {
+      "indicators.atr_sl.period": {
         "Float": 14.0
       },
       "macro_regime.min_natr_friction_mult": {
-        "Float": 1.0
-      },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.65
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 3.11685738864359
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 1.8
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "10m"
-      },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.07826007386913532
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.4
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 1.75
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.45
-      },
-      "indicators.natr.period": {
-        "Float": 22.472375793743552
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 8.0
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.7
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 34.58244817742781
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.1
-      },
-      "indicators.bbands_momentum.timeframe": {
-        "String": "10m"
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "5m"
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 1.1323741924865476
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.9099128617868428
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 4.337675954735479
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.4374622216520663
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 60.0
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.0031813690608273335
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 2.0182152802330484
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.17500000000000002
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.2150788640067143
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 3.5
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.5499999999999999
+        "Float": 1.4440508338631761
       },
       "macro_regime.min_trending_er": {
-        "Float": 0.30000000000000004
+        "Float": 0.35
       },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.4
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
+      "tactical_sniper.momentum.min_clv": {
         "Float": 0.5
       },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 112.88034689189237
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 9.75
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 3.75
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 675.0
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.5
+      },
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 1.7
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 1.5
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 14.0
+      },
+      "indicators.kama_reversal.short_period": {
+        "Float": 14.0
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.275
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.30000000000000004
+      },
+      "indicators.natr.period": {
+        "Float": 60.0
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 1.2000000000000002
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.0
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.5
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 120.0
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 1.634165207196228
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 32.0
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.5
+      },
+      "indicators.bbands.timeframe": {
+        "String": "15m"
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.025
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 1.5000000000000002
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 2.0
       },
       "tactical_sniper.pullback.max_pullback_dist_atr": {
         "Float": 3.0500000000000003
       },
-      "indicators.vol_z_score.lookback": {
-        "Float": 225.0
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 2.9000000000000004
       },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 2.75
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.55
       },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 2.0
+      "indicators.adx.period": {
+        "Float": 20.0
       },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 3.5
+      "indicators.price_z_trend.lookback": {
+        "Float": 180.0
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.5
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 14.0
       }
     },
-    "fitness": 3.634,
+    "fitness": 2.219,
     "stats": {
-      "return_pct": 61.64017499889999,
-      "return_ann_pct": 13678.301997875882,
-      "buy_and_hold_return_pct": -30.264871372761,
-      "volatility_ann_pct": 10907.031817851634,
-      "sharpe_ratio": 1.2540810576428765,
-      "sortino_ratio": 626.5466432912013,
+      "return_pct": 23.298814132283685,
+      "return_ann_pct": 647.6256063065061,
+      "buy_and_hold_return_pct": -25.539217581435697,
+      "volatility_ann_pct": 250.63979942702548,
+      "sharpe_ratio": 2.583889740524087,
+      "sortino_ratio": 51.422592693231216,
       "calmar_ratio": null,
-      "max_drawdown_pct": -14.95857761544145,
+      "max_drawdown_pct": -8.500999003089712,
       "avg_drawdown_pct": 0.0,
       "exposure_time_pct": 0.0,
-      "equity_final": 96.98410499933999,
+      "equity_final": 73.97928847937021,
       "equity_peak": 0.0,
-      "win_rate_pct": 50.0,
-      "best_trade_pct": 28.07251604838165,
-      "worst_trade_pct": -1.0264587419288695,
+      "win_rate_pct": 59.64912280701754,
+      "best_trade_pct": 3.159753121648735,
+      "worst_trade_pct": -1.9133916866911196,
       "avg_trade_pct": 0.0,
-      "profit_factor": 4.079478462193011,
-      "expectancy": 0.9575372050578944,
-      "sqn": 1.0426827959164715,
+      "profit_factor": 1.4394384969527279,
+      "expectancy": 0.17594611211120634,
+      "sqn": 1.3907076081932297,
       "kelly_criterion": null,
       "commissions": 0.0,
       "cagr": null,
@@ -1293,10 +989,10 @@
       "beta": null,
       "custom_1": null,
       "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
       "duration_secs": 3196560,
-      "total_trades": 32,
+      "total_trades": 57,
       "max_drawdown_duration_secs": 0,
       "avg_drawdown_duration_secs": 0,
       "max_trade_duration_secs": 0,
@@ -1304,304 +1000,308 @@
       "_reserved_u32": 0
     },
     "dna": [
-      0.07291903644727073,
-      8.0,
-      64.0,
-      10.0,
-      34.58244817742781,
+      3.3226734687153368,
       14.0,
-      20.0,
-      1.75,
-      0.20963462374124792,
-      24.0,
-      2.25,
-      2.532012084875145,
-      52.0,
-      2.0,
-      22.0,
-      2.758640425113712,
-      22.472375793743552,
-      8.0,
       60.0,
-      15.0,
-      225.0,
-      0.07826007386913532,
-      3.0500000000000003,
-      0.0031813690608273335,
-      2.4,
-      0.55,
-      2.4779300546154728,
-      3.5,
-      2.05,
-      0.35429647881363546,
-      0.35000000000000003,
-      0.5,
-      4.6000000000000005,
-      0.8500000000000001,
-      2.0182152802330484,
-      0.17500000000000002,
-      112.88034689189237,
-      2.75,
-      0.7373881350347719,
-      0.9,
-      2.7,
-      8.0,
-      1.8,
-      2.25,
-      3.25,
-      4.337675954735479,
-      1.2150788640067143,
-      0.35,
-      0.07500000000000001,
+      14.0,
+      32.0,
+      20.0,
+      22.0,
+      2.2253551813934513,
+      1.0,
+      14.0,
       2.0,
-      0.4,
-      3.11685738864359,
+      2.0,
+      14.0,
+      3.0,
+      58.0,
+      0.0,
+      60.0,
+      6.162715529312637,
+      180.0,
+      285.0,
+      120.0,
+      0.025,
+      3.0500000000000003,
+      0.5,
+      2.2,
+      0.35,
+      1.3000000000000003,
+      2.6,
       0.5499999999999999,
       0.5,
-      0.15113645838099327,
-      0.4374622216520663,
-      0.65,
-      2.1500000000000004,
-      1.1323741924865476,
-      3.5,
-      1.3219339157069776,
-      0.45,
-      0.1,
-      593.7260220050232,
+      0.275,
+      0.8,
+      3.8,
+      0.5,
+      2.1,
       0.30000000000000004,
-      17.5,
-      0.9099128617868428,
-      1.0
+      220.0,
+      3.25,
+      0.3,
+      0.35,
+      2.9000000000000004,
+      3.75,
+      4.35,
+      1.75,
+      1.75,
+      2.25,
+      1.5000000000000002,
+      0.30000000000000004,
+      0.0,
+      1.2000000000000002,
+      0.7000000000000001,
+      2.45,
+      0.7,
+      0.30000000000000004,
+      0.5,
+      0.425,
+      0.85,
+      1.634165207196228,
+      1.7,
+      9.75,
+      1.5,
+      0.4572238603704621,
+      0.55,
+      0.8,
+      675.0,
+      0.35,
+      32.5,
+      0.5,
+      1.4440508338631761
     ]
   },
   {
     "params": {
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.65
+      },
       "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 3.5
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 15.0
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.2150788640067143
+        "Float": 2.45
       },
       "indicators.bbands.nbdev": {
-        "Float": 1.75
-      },
-      "indicators.vol_z_score.lookback": {
-        "Float": 225.0
-      },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 593.7260220050232
-      },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.07826007386913532
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 1.1323741924865476
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 2.0182152802330484
-      },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.8500000000000001
-      },
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.7373881350347719
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 3.11685738864359
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 60.0
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.0853736864164705
-      },
-      "indicators.bbands.timeframe": {
-        "String": "15m"
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.7610066457363199
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.07500000000000001
-      },
-      "indicators.atr_signal.period": {
-        "Float": 22.0
-      },
-      "indicators.adx.period": {
-        "Float": 17.495030612564037
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.17500000000000002
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 1.3219339157069776
-      },
-      "indicators.bbands_momentum.period": {
-        "Float": 24.0
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.45
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.5042895296888252
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.4
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
         "Float": 2.0
       },
-      "macro_regime.min_trending_er": {
-        "Float": 0.30000000000000004
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 5.25
       },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.0192729956696693
-      },
-      "indicators.macro_timeframe": {
-        "String": "15m"
-      },
-      "indicators.kama_trend.short_period": {
-        "Float": 8.0
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 3.25
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.543648896784847
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 64.0
-      },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 3.0044448499068364
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 8.0
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.38145397840508577
-      },
-      "indicators.bbands_momentum.timeframe": {
-        "String": "10m"
-      },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 3.1742980851981315
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 3.5
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 4.337675954735479
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.06681410988263588
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 4.6000000000000005
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.35429647881363546
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 1.8
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.5
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.7
       },
       "indicators.kama_reversal.short_period": {
         "Float": 10.0
       },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.4
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.375
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 2.25
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 2.8000000000000003
+      },
       "macro_regime.min_trending_adx": {
-        "Float": 15.69400539953983
+        "Float": 30.0
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 36.0
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 60.0
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 2.6500000000000004
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 52.0
+      },
+      "indicators.macro_timeframe": {
+        "String": "4h"
+      },
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 1.1
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.5
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 24.0
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.18964069256230198
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.1
+      },
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 0.75
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 2.3000000000000003
+      },
+      "indicators.bbands.timeframe": {
+        "String": "15m"
+      },
+      "indicators.atr_signal.period": {
+        "Float": 34.0
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 1.2043499296585927
+      },
+      "indicators.natr.period": {
+        "Float": 8.0
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.65
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 14.0
+      },
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 1.3000000000000003
+      },
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.6
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.5
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 1.0
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.2
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.3
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 1.7000000000000002
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.45
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.4
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 3.8
+      },
+      "indicators.adx.period": {
+        "Float": 28.0
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 3.0
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.7000000000000001
+      },
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 3.75
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 2.0
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.6000000000000001
+      },
+      "indicators.micro_chaos.period": {
+        "Float": 10.0
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 2.0
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 1.6
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 2.2
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.5
+      },
+      "indicators.bbands.period": {
+        "Float": 30.0
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 3.35
+      },
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.6000000000000001
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 2.0
+      },
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 2.5
+      },
+      "indicators.atr_sl.period": {
+        "Float": 12.0
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 4.2
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.25
       },
       "indicators.atr_signal.timeframe": {
         "String": "10m"
       },
-      "indicators.bbands.period": {
-        "Float": 20.0
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 300.0
       },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.65
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 2.1500000000000004
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.478854724637622
+      "indicators.price_z_reversal.lookback": {
+        "Float": 75.0
       },
       "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.4426079131276126
+        "Float": 0.05
       },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.4617133142175884
+      "indicators.bbands_momentum.timeframe": {
+        "String": "5m"
       },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.17465493838033774
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.6
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 2.3499999999999996
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 60.0
+      },
+      "indicators.atr_sl.timeframe": {
+        "String": "10m"
       },
       "tactical_sniper.range.box_lookback": {
-        "Float": 112.88034689189237
-      },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 2.25
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.35000000000000003
-      },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 3.115440078433049
-      },
-      "indicators.atr_sl.period": {
-        "Float": 59.4714972503328
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 8.0
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 41.621214869229775
-      },
-      "indicators.natr.period": {
-        "Float": 22.472375793743552
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.5499999999999999
-      },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.15113645838099327
-      },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 1.9335544747927058
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.9099128617868428
+        "Float": 150.0
       }
     },
-    "fitness": 4.614,
+    "fitness": 5.032,
     "stats": {
-      "return_pct": 78.3229059782829,
-      "return_ann_pct": 25776.80292376297,
-      "buy_and_hold_return_pct": -30.444887389411257,
-      "volatility_ann_pct": 20084.156493141207,
-      "sharpe_ratio": 1.2834396571529314,
-      "sortino_ratio": 1195.9275078448004,
+      "return_pct": 62.45690373840967,
+      "return_ann_pct": 10472.935852097697,
+      "buy_and_hold_return_pct": -22.38376909195932,
+      "volatility_ann_pct": 13542.638034810529,
+      "sharpe_ratio": 0.773330559760783,
+      "sortino_ratio": 376.62355324562657,
       "calmar_ratio": null,
-      "max_drawdown_pct": -14.956636264652253,
+      "max_drawdown_pct": -10.411135173097103,
       "avg_drawdown_pct": 0.0,
       "exposure_time_pct": 0.0,
-      "equity_final": 106.99374358696974,
+      "equity_final": 97.4741422430458,
       "equity_peak": 0.0,
-      "win_rate_pct": 59.25925925925925,
-      "best_trade_pct": 28.07251604838165,
-      "worst_trade_pct": -0.8331063005531408,
+      "win_rate_pct": 59.210526315789465,
+      "best_trade_pct": 6.5268258712242,
+      "worst_trade_pct": -1.9466295416274209,
       "avg_trade_pct": 0.0,
-      "profit_factor": 7.122664986763402,
-      "expectancy": 1.3109578590879816,
-      "sqn": 1.211689029105349,
+      "profit_factor": 2.1617498014813763,
+      "expectancy": 0.3546683904689074,
+      "sqn": 2.0677753711905345,
       "kelly_criterion": null,
       "commissions": 0.0,
       "cagr": null,
@@ -1609,10 +1309,10 @@
       "beta": null,
       "custom_1": null,
       "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
       "duration_secs": 3196560,
-      "total_trades": 27,
+      "total_trades": 76,
       "max_drawdown_duration_secs": 0,
       "avg_drawdown_duration_secs": 0,
       "max_trade_duration_secs": 0,
@@ -1620,304 +1320,308 @@
       "_reserved_u32": 0
     },
     "dna": [
-      0.07291903644727073,
-      8.0,
-      64.0,
-      10.0,
-      41.621214869229775,
-      17.495030612564037,
-      20.0,
-      1.75,
-      1.415618158169426,
+      4.0,
+      14.0,
       24.0,
-      2.25,
-      2.532012084875145,
-      59.4714972503328,
+      10.0,
+      52.0,
+      28.0,
+      30.0,
       2.0,
-      22.0,
-      2.758640425113712,
-      22.472375793743552,
+      1.0,
+      36.0,
+      2.0,
+      2.0,
+      12.0,
+      3.0,
+      34.0,
+      3.0,
       8.0,
+      10.0,
       60.0,
-      15.0,
-      225.0,
-      0.07826007386913532,
-      3.0044448499068364,
-      0.06681410988263588,
-      2.4,
-      0.478854724637622,
-      2.0192729956696693,
-      3.5,
-      2.0853736864164705,
-      0.35429647881363546,
-      0.35000000000000003,
-      0.5042895296888252,
-      4.6000000000000005,
-      0.8500000000000001,
-      2.0182152802330484,
-      0.17500000000000002,
-      112.88034689189237,
-      3.1742980851981315,
-      0.7373881350347719,
-      0.7610066457363199,
-      2.543648896784847,
-      8.0,
-      1.8,
-      3.115440078433049,
-      3.25,
-      4.337675954735479,
-      1.2150788640067143,
-      0.38145397840508577,
-      0.07500000000000001,
-      2.0,
-      0.4617133142175884,
-      3.11685738864359,
-      0.5499999999999999,
-      0.5,
-      0.15113645838099327,
-      0.4426079131276126,
+      75.0,
+      60.0,
+      0.18964069256230198,
+      2.6500000000000004,
+      1.0,
+      1.7000000000000002,
       0.65,
-      2.1500000000000004,
-      1.1323741924865476,
-      3.5,
-      1.3219339157069776,
+      1.3000000000000003,
+      2.45,
+      1.2043499296585927,
+      0.5,
+      0.5,
+      0.4,
+      3.8,
+      0.6000000000000001,
+      1.1,
+      0.375,
+      150.0,
+      2.5,
+      0.7,
+      0.6,
+      1.6,
+      5.25,
+      4.2,
+      2.25,
+      2.3499999999999996,
+      2.25,
+      2.3000000000000003,
+      0.6,
+      0.4,
+      2.0,
+      0.1,
+      3.35,
+      2.2,
+      0.2,
+      0.65,
+      0.05,
+      0.7000000000000001,
+      2.0,
+      0.75,
+      3.75,
+      2.8000000000000003,
+      0.3,
+      0.5,
+      0.6000000000000001,
+      300.0,
+      0.25,
+      30.0,
       0.45,
-      0.17465493838033774,
-      593.7260220050232,
-      0.30000000000000004,
-      15.69400539953983,
-      0.9099128617868428,
-      1.9335544747927058
+      3.0
     ]
   },
   {
     "params": {
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.325
-      },
-      "indicators.natr.period": {
-        "Float": 44.0
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 2.1
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 5.0
-      },
-      "macro_regime.min_trending_er": {
-        "Float": 0.2996682921564639
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 17.5
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.4
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 130.60247774416825
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 3.0
-      },
-      "indicators.bbands_momentum.period": {
-        "Float": 30.0
-      },
-      "indicators.bbands.timeframe": {
-        "String": "1h"
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 0.7000000000000001
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.6
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 4.0
-      },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 1.25
-      },
-      "indicators.atr_signal.period": {
-        "Float": 48.0
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 2.05
-      },
-      "indicators.atr_sl.period": {
-        "Float": 30.0
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 4.0
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.4
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 2.85
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 28.0
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.025
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.6000000000000001
-      },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 3.25
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 72.0
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 2.8000000000000003
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.1
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.2
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 2.0
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.05
-      },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.2501289339478845
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.8863694428691435
-      },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.6
-      },
-      "indicators.kama_trend.short_period": {
-        "Float": 12.0
-      },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.2388667388280158
-      },
-      "indicators.macro_timeframe": {
-        "String": "15m"
+      "indicators.vol_z_score.lookback": {
+        "Float": 120.0
       },
       "indicators.bbands_momentum.timeframe": {
-        "String": "3m"
+        "String": "5m"
       },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 0.5843392938454988
+      "indicators.natr.period": {
+        "Float": 60.0
       },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 3.4000000000000004
-      },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 230.0
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 2.3499999999999996
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 2.5
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 18.0
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.47500000000000003
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 0.5109688007192732
-      },
-      "indicators.adx.period": {
-        "Float": 19.890824908375507
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.7600976785667403
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.8386814597999366
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 1.8
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 285.0
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 2.293414045558744
-      },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.605198921334627
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 3.1999999999999997
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.45
-      },
-      "indicators.vol_z_score.lookback": {
-        "Float": 48.423948227787804
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.35
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.1
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.0
-      },
-      "indicators.bbands.period": {
-        "Float": 30.0
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.6
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 2.2239990962510894
       },
       "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 1.5
+        "Float": 0.7161021932018934
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.5
+      },
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.35
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 32.0
+      },
+      "indicators.atr_sl.period": {
+        "Float": 14.0
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 180.0
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.3
+      },
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.35
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.4023212164285985
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.5
+      },
+      "indicators.price_z_reversal.lookback": {
+        "Float": 253.54722330710243
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.40481205227538203
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 5.133239193554673
+      },
+      "indicators.macro_timeframe": {
+        "String": "2h"
+      },
+      "indicators.adx.period": {
+        "Float": 20.0
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 14.0
+      },
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 9.75
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 0.7
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.3527445335096966
+      },
+      "indicators.atr_sl.timeframe": {
+        "String": "10m"
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 2.035714087225745
+      },
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 1.5936074469981367
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 0.5499999999999999
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.28152708393912373
       },
       "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.1
+        "Float": 0.425
       },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 1.75
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 1.634165207196228
       },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 585.0
+      "macro_regime.min_trending_adx": {
+        "Float": 32.5
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 3.8
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 1.4440508338631761
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 3.3017308059705166
+      },
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 1.7
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.4572238603704621
+      },
+      "tactical_sniper.range.box_lookback": {
+        "Float": 220.0
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.55
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.025
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.30000000000000004
+      },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.8
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 2.8537982632546255
+      },
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.8
+      },
+      "indicators.bbands.nbdev": {
+        "Float": 2.2253551813934513
+      },
+      "indicators.bbands.timeframe": {
+        "String": "15m"
+      },
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 3.25
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 1.4773336166942854
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 1.5000000000000002
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 2.2
+      },
+      "indicators.micro_chaos.period": {
+        "Float": 6.162715529312637
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.3036828933983429
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 1.2000000000000002
       },
       "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.4
+        "Float": 0.8234947619276412
+      },
+      "indicators.atr_signal.period": {
+        "Float": 58.0
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 2.45
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 3.8700137931188485
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.30000000000000004
+      },
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 2.6
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 675.0
+      },
+      "indicators.bbands.period": {
+        "Float": 22.0
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.30000000000000004
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.0
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 60.0
+      },
+      "indicators.kama_reversal.short_period": {
+        "Float": 13.980270591153822
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 12.124657156800856
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 2.0
       }
     },
-    "fitness": 7.93,
+    "fitness": 4.789,
     "stats": {
-      "return_pct": 81.54002429370095,
-      "return_ann_pct": 30507.451579701705,
-      "buy_and_hold_return_pct": -30.13985239398253,
-      "volatility_ann_pct": 24605.524685639495,
-      "sharpe_ratio": 1.2398618590526032,
-      "sortino_ratio": 1413.3197114367015,
+      "return_pct": 48.81723929877076,
+      "return_ann_pct": 4453.861739641234,
+      "buy_and_hold_return_pct": -25.539217581435697,
+      "volatility_ann_pct": 4046.8772286602884,
+      "sharpe_ratio": 1.1005675457853406,
+      "sortino_ratio": 160.4915725519944,
       "calmar_ratio": null,
-      "max_drawdown_pct": -8.282888320705217,
+      "max_drawdown_pct": -8.192838665046176,
       "avg_drawdown_pct": 0.0,
       "exposure_time_pct": 0.0,
-      "equity_final": 108.92401457622057,
+      "equity_final": 89.29034357926245,
       "equity_peak": 0.0,
-      "win_rate_pct": 67.54385964912281,
-      "best_trade_pct": 4.304877880292945,
-      "worst_trade_pct": -1.8209352939513954,
+      "win_rate_pct": 52.63157894736842,
+      "best_trade_pct": 8.00103997367989,
+      "worst_trade_pct": -2.129373601403869,
       "avg_trade_pct": 0.0,
-      "profit_factor": 2.1025607491390508,
-      "expectancy": 0.3008560484610325,
-      "sqn": 2.5673623435169146,
+      "profit_factor": 1.7502954529342025,
+      "expectancy": 0.34741355961259524,
+      "sqn": 1.83256095051836,
       "kelly_criterion": null,
       "commissions": 0.0,
       "cagr": null,
@@ -1925,8 +1629,968 @@
       "beta": null,
       "custom_1": null,
       "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
+      "duration_secs": 3196560,
+      "total_trades": 57,
+      "max_drawdown_duration_secs": 0,
+      "avg_drawdown_duration_secs": 0,
+      "max_trade_duration_secs": 0,
+      "avg_trade_duration_secs": 0,
+      "_reserved_u32": 0
+    },
+    "dna": [
+      3.3226734687153368,
+      12.124657156800856,
+      60.0,
+      13.980270591153822,
+      32.0,
+      20.0,
+      22.0,
+      2.2253551813934513,
+      1.0,
+      14.0,
+      2.0,
+      2.0,
+      14.0,
+      3.0,
+      58.0,
+      0.0,
+      60.0,
+      6.162715529312637,
+      180.0,
+      253.54722330710243,
+      120.0,
+      0.025,
+      2.8537982632546255,
+      0.3527445335096966,
+      2.2,
+      0.35,
+      1.5936074469981367,
+      2.6,
+      0.5499999999999999,
+      0.5,
+      0.28152708393912373,
+      0.8,
+      3.8,
+      0.5,
+      2.2239990962510894,
+      0.30000000000000004,
+      220.0,
+      3.25,
+      0.3,
+      0.35,
+      3.3017308059705166,
+      5.133239193554673,
+      3.8700137931188485,
+      0.7161021932018934,
+      1.4773336166942854,
+      2.25,
+      1.5000000000000002,
+      0.30000000000000004,
+      0.0,
+      1.2000000000000002,
+      0.7000000000000001,
+      2.45,
+      0.7,
+      0.30000000000000004,
+      0.3036828933983429,
+      0.425,
+      0.8234947619276412,
+      1.634165207196228,
+      1.7,
+      9.75,
+      2.035714087225745,
+      0.4572238603704621,
+      0.55,
+      0.8,
+      675.0,
+      0.4023212164285985,
+      32.5,
+      0.40481205227538203,
+      1.4440508338631761
+    ]
+  },
+  {
+    "params": {
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.45
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 3.0
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.25
+      },
+      "indicators.natr.period": {
+        "Float": 20.682296704208298
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 1.7000000000000002
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.5
+      },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.4556176592014365
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.65
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 2.0
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 60.0
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 14.0
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "10m"
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 24.0
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 2.3660872537405035
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 5.25
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 52.0
+      },
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 2.5
+      },
+      "indicators.bbands.nbdev": {
+        "Float": 2.0
+      },
+      "indicators.kama_reversal.short_period": {
+        "Float": 10.0
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.6000000000000001
+      },
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 1.1353883700004714
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 36.0
+      },
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.05
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 1.0
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.18964069256230198
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.3
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 2.3499999999999996
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.4
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 2.0
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 60.0
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 2.0
+      },
+      "indicators.atr_signal.period": {
+        "Float": 34.0
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.7
+      },
+      "indicators.bbands.timeframe": {
+        "String": "15m"
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 2.25
+      },
+      "indicators.adx.period": {
+        "Float": 28.0
+      },
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 1.1
+      },
+      "indicators.atr_sl.period": {
+        "Float": 12.0
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 2.2
+      },
+      "indicators.bbands.period": {
+        "Float": 30.0
+      },
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 2.45
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.2
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 2.6500000000000004
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.375
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.1
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 1.6
+      },
+      "indicators.macro_timeframe": {
+        "String": "4h"
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.7531879575255719
+      },
+      "indicators.bbands_momentum.timeframe": {
+        "String": "5m"
+      },
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 5.763627536371653
+      },
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 1.3000000000000003
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 3.35
+      },
+      "macro_regime.min_trending_adx": {
+        "Float": 30.0
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.65
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 3.8
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.4796586785215688
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.5
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 1.7066303501530826
+      },
+      "indicators.price_z_reversal.lookback": {
+        "Float": 75.0
+      },
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.42925379574576583
+      },
+      "indicators.atr_sl.timeframe": {
+        "String": "10m"
+      },
+      "tactical_sniper.range.box_lookback": {
+        "Float": 150.0
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 2.8000000000000003
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 4.2
+      },
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.6000000000000001
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 300.0
+      },
+      "indicators.micro_chaos.period": {
+        "Float": 10.0
+      }
+    },
+    "fitness": 6.355,
+    "stats": {
+      "return_pct": 79.23843670736997,
+      "return_ann_pct": 27081.465187383958,
+      "buy_and_hold_return_pct": -22.38376909195932,
+      "volatility_ann_pct": 29487.323691557765,
+      "sharpe_ratio": 0.9184104149518796,
+      "sortino_ratio": 1004.0992643269134,
+      "calmar_ratio": null,
+      "max_drawdown_pct": -10.469365530864287,
+      "avg_drawdown_pct": 0.0,
+      "exposure_time_pct": 0.0,
+      "equity_final": 107.54306202442199,
+      "equity_peak": 0.0,
+      "win_rate_pct": 58.44155844155844,
+      "best_trade_pct": 6.5268258712242,
+      "worst_trade_pct": -2.1589151000684934,
+      "avg_trade_pct": 0.0,
+      "profit_factor": 2.24734787242101,
+      "expectancy": 0.3727508015720205,
+      "sqn": 2.511488920913526,
+      "kelly_criterion": null,
+      "commissions": 0.0,
+      "cagr": null,
+      "alpha": null,
+      "beta": null,
+      "custom_1": null,
+      "custom_2": null,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
+      "duration_secs": 3196560,
+      "total_trades": 77,
+      "max_drawdown_duration_secs": 0,
+      "avg_drawdown_duration_secs": 0,
+      "max_trade_duration_secs": 0,
+      "avg_trade_duration_secs": 0,
+      "_reserved_u32": 0
+    },
+    "dna": [
+      4.0,
+      14.0,
+      24.0,
+      10.0,
+      52.0,
+      28.0,
+      30.0,
+      2.0,
+      1.0,
+      36.0,
+      2.0,
+      2.0,
+      12.0,
+      3.0,
+      34.0,
+      3.0,
+      20.682296704208298,
+      10.0,
+      60.0,
+      75.0,
+      60.0,
+      0.18964069256230198,
+      2.6500000000000004,
+      1.0,
+      1.7000000000000002,
+      0.65,
+      1.3000000000000003,
+      2.45,
+      1.7066303501530826,
+      0.4796586785215688,
+      0.5,
+      0.4556176592014365,
+      3.8,
+      0.6000000000000001,
+      1.1,
+      0.375,
+      150.0,
+      2.5,
+      0.7,
+      0.42925379574576583,
+      1.6,
+      5.25,
+      4.2,
+      2.25,
+      2.3499999999999996,
+      2.25,
+      2.3660872537405035,
+      0.7531879575255719,
+      0.4,
+      2.0,
+      0.1,
+      3.35,
+      2.2,
+      0.2,
+      0.65,
+      0.05,
+      0.7000000000000001,
+      2.0,
+      1.1353883700004714,
+      5.763627536371653,
+      2.8000000000000003,
+      0.3,
+      0.5,
+      0.6000000000000001,
+      300.0,
+      0.25,
+      30.0,
+      0.45,
+      3.0
+    ]
+  },
+  {
+    "params": {
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.65
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 56.0
+      },
+      "indicators.atr_signal.period": {
+        "Float": 32.0
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 2.49065738562384
+      },
+      "indicators.atr_sl.timeframe": {
+        "String": "5m"
+      },
+      "indicators.macro_timeframe": {
+        "String": "30m"
+      },
+      "indicators.kama_reversal.short_period": {
+        "Float": 12.0
+      },
+      "indicators.adx.period": {
+        "Float": 34.0
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 24.0
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.07500000000000001
+      },
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.7878661803336998
+      },
+      "indicators.price_z_reversal.lookback": {
+        "Float": 300.0
+      },
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 2.25
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 0.30000000000000004
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 1.6
+      },
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 0.9000000000000001
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.8
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.35
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 180.0
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 1.3
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.8167009611430169
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.49074151525473575
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 1.6
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 6.75
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.65
+      },
+      "indicators.micro_chaos.period": {
+        "Float": 4.0
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 14.0
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 0.8702643467934608
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 2.0
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.225
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.1705811075130358
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.8885359346930726
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.4
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 195.0
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 1.85
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 1.2000000000000002
+      },
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.15000000000000002
+      },
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 3.5679864230033207
+      },
+      "indicators.bbands.timeframe": {
+        "String": "5m"
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.8500000000000001
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.42500000000000004
+      },
+      "indicators.atr_sl.period": {
+        "Float": 56.0
+      },
+      "indicators.bbands.period": {
+        "Float": 56.0
+      },
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 2.75
+      },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.75
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 3.75
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 2.25
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 360.0
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 8.0
+      },
+      "indicators.bbands_momentum.timeframe": {
+        "String": "5m"
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 2.0797614625783503
+      },
+      "macro_regime.min_trending_adx": {
+        "Float": 27.5
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 2.6
+      },
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 10.0
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 2.1625843891266103
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.17500000000000002
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 3.0
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 0.7000000000000001
+      },
+      "tactical_sniper.range.box_lookback": {
+        "Float": 240.0
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.5
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.4
+      },
+      "indicators.natr.period": {
+        "Float": 32.0
+      },
+      "indicators.bbands.nbdev": {
+        "Float": 2.25
+      },
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 2.3000000000000003
+      },
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 1.7000000000000002
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.4
+      }
+    },
+    "fitness": 6.211,
+    "stats": {
+      "return_pct": 72.55098046699646,
+      "return_ann_pct": 18764.88990745349,
+      "buy_and_hold_return_pct": -27.83957504204618,
+      "volatility_ann_pct": 16594.668450669444,
+      "sharpe_ratio": 1.1307782353853835,
+      "sortino_ratio": 936.3830176544749,
+      "calmar_ratio": null,
+      "max_drawdown_pct": -9.680338134375292,
+      "avg_drawdown_pct": 0.0,
+      "exposure_time_pct": 0.0,
+      "equity_final": 103.53058828019788,
+      "equity_peak": 0.0,
+      "win_rate_pct": 65.24822695035462,
+      "best_trade_pct": 8.346629708833674,
+      "worst_trade_pct": -1.874401166513222,
+      "avg_trade_pct": 0.0,
+      "profit_factor": 1.6857254074670804,
+      "expectancy": 0.19377514007007837,
+      "sqn": 2.1508004187693217,
+      "kelly_criterion": null,
+      "commissions": 0.0,
+      "cagr": null,
+      "alpha": null,
+      "beta": null,
+      "custom_1": null,
+      "custom_2": null,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
+      "duration_secs": 3196560,
+      "total_trades": 141,
+      "max_drawdown_duration_secs": 0,
+      "avg_drawdown_duration_secs": 0,
+      "max_trade_duration_secs": 0,
+      "avg_trade_duration_secs": 0,
+      "_reserved_u32": 0
+    },
+    "dna": [
+      1.0,
+      8.0,
+      24.0,
+      12.0,
+      56.0,
+      34.0,
+      56.0,
+      2.25,
+      0.0,
+      14.0,
+      2.0,
+      2.0,
+      56.0,
+      2.0,
+      32.0,
+      0.0,
+      32.0,
+      4.0,
+      195.0,
+      300.0,
+      180.0,
+      0.07500000000000001,
+      2.25,
+      0.8167009611430169,
+      0.8702643467934608,
+      0.7000000000000001,
+      2.3000000000000003,
+      2.75,
+      1.3,
+      0.7000000000000001,
+      0.225,
+      0.75,
+      2.49065738562384,
+      0.49074151525473575,
+      1.7000000000000002,
+      0.42500000000000004,
+      240.0,
+      3.5679864230033207,
+      0.35,
+      0.7878661803336998,
+      1.6,
+      6.75,
+      2.25,
+      2.1625843891266103,
+      2.0797614625783503,
+      3.75,
+      0.30000000000000004,
+      0.65,
+      0.17500000000000002,
+      1.2000000000000002,
+      0.1705811075130358,
+      2.6,
+      1.6,
+      0.5,
+      0.8885359346930726,
+      0.15000000000000002,
+      0.4,
+      1.85,
+      0.9000000000000001,
+      10.0,
+      0.7000000000000001,
+      0.4,
+      0.8,
+      0.65,
+      360.0,
+      0.4,
+      27.5,
+      0.8500000000000001,
+      3.0
+    ]
+  },
+  {
+    "params": {
+      "indicators.bbands_momentum.timeframe": {
+        "String": "3m"
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 73.99668660406383
+      },
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.09717187072412375
+      },
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.45000000000000007
+      },
+      "indicators.natr.period": {
+        "Float": 56.0
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 1.9619057520667151
+      },
+      "indicators.bbands_momentum.period": {
+        "Float": 14.0
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
+      },
+      "indicators.price_z_reversal.lookback": {
+        "Float": 145.36101612689245
+      },
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.053374770928214986
+      },
+      "indicators.bbands.timeframe": {
+        "String": "15m"
+      },
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.75
+      },
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.058581321781462005
+      },
+      "tactical_sniper.pullback.struct_sl_buffer_atr": {
+        "Float": 1.7000000000000002
+      },
+      "tactical_sniper.pullback.min_clv": {
+        "Float": 0.7884430846077612
+      },
+      "tactical_sniper.momentum.struct_sl_buffer_atr": {
+        "Float": 1.5938084398158487
+      },
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 3.4404272948446586
+      },
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.45
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 3.35
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 2.765518035923315
+      },
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 0.7053574383520544
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.07500000000000001
+      },
+      "macro_regime.chaos_veto_threshold": {
+        "Float": 0.36016996992576483
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 8.75
+      },
+      "indicators.micro_chaos.period": {
+        "Float": 5.947216599640706
+      },
+      "tactical_sniper.range.box_lookback": {
+        "Float": 140.0
+      },
+      "macro_regime.min_trending_adx": {
+        "Float": 24.66455847078462
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.15033885328354774
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 1.0195522936067465
+      },
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.85
+      },
+      "indicators.atr_signal.period": {
+        "Float": 53.259260507589325
+      },
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
+        "Float": 2.25
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 390.0
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 16.0
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 2.4290818178648137
+      },
+      "indicators.bbands.period": {
+        "Float": 18.0
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
+        "Float": 0.75
+      },
+      "indicators.adx.period": {
+        "Float": 10.0
+      },
+      "risk_management.stop_management.reversion_be_trigger_r": {
+        "Float": 1.05
+      },
+      "indicators.atr_sl.period": {
+        "Float": 41.139862132550334
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.55
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 1.25
+      },
+      "tactical_sniper.range.max_squeeze_intensity": {
+        "Float": 0.45
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 0.30000000000000004
+      },
+      "indicators.atr_sl.timeframe": {
+        "String": "5m"
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 3.45
+      },
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.10869723524859456
+      },
+      "macro_regime.min_trending_er": {
+        "Float": 0.2
+      },
+      "indicators.bbands.nbdev": {
+        "Float": 1.75
+      },
+      "indicators.price_z_trend.lookback": {
+        "Float": 25.989081340188353
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 1.9
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 2.6481394828013056
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.2
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 2.2773352909694067
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 1.248493223735036
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 60.62267916731582
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.4790710294486796
+      },
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.41591465153652807
+      },
+      "risk_management.stop_management.chaos_tighten_strength": {
+        "Float": 0.30000000000000004
+      },
+      "indicators.macro_timeframe": {
+        "String": "15m"
+      },
+      "indicators.kama_reversal.short_period": {
+        "Float": 14.0
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 48.0
+      },
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 1.118809322662885
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 3.0
+      },
+      "tactical_sniper.reversal.min_reversal_clv": {
+        "Float": 0.4
+      },
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 9.0
+      },
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 2.8
+      },
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 1.2000000000000002
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.13117497638754644
+      }
+    },
+    "fitness": 9.689,
+    "stats": {
+      "return_pct": 98.34133045106488,
+      "return_ann_pct": 61259.57170087114,
+      "buy_and_hold_return_pct": -30.539493245815443,
+      "volatility_ann_pct": 50299.64878108018,
+      "sharpe_ratio": 1.2178926331571813,
+      "sortino_ratio": 3903.9079041321843,
+      "calmar_ratio": null,
+      "max_drawdown_pct": -8.150074379228963,
+      "avg_drawdown_pct": 0.0,
+      "exposure_time_pct": 0.0,
+      "equity_final": 119.00479827063893,
+      "equity_peak": 0.0,
+      "win_rate_pct": 56.14035087719298,
+      "best_trade_pct": 7.294362780924532,
+      "worst_trade_pct": -1.4273495147637076,
+      "avg_trade_pct": 0.0,
+      "profit_factor": 2.2457133967070657,
+      "expectancy": 0.31962848994668586,
+      "sqn": 2.3529506608048467,
+      "kelly_criterion": null,
+      "commissions": 0.0,
+      "cagr": null,
+      "alpha": null,
+      "beta": null,
+      "custom_1": null,
+      "custom_2": null,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
       "duration_secs": 3196560,
       "total_trades": 114,
       "max_drawdown_duration_secs": 0,
@@ -1937,935 +2601,307 @@
     },
     "dna": [
       0.0,
-      12.0,
-      72.0,
-      18.0,
-      28.0,
-      19.890824908375507,
-      30.0,
-      2.0,
-      2.0,
-      30.0,
-      1.75,
-      1.0,
-      30.0,
-      1.635829509454624,
+      16.0,
+      60.62267916731582,
+      14.0,
       48.0,
-      2.0,
-      44.0,
-      4.0,
-      130.60247774416825,
-      285.0,
-      48.423948227787804,
-      0.2388667388280158,
-      1.25,
-      0.6000000000000001,
-      2.4,
-      0.2,
-      2.2501289339478845,
-      0.5843392938454988,
-      2.05,
-      0.7600976785667403,
-      0.1,
-      0.35,
-      3.4000000000000004,
-      0.605198921334627,
-      2.1,
-      0.4,
-      230.0,
-      5.0,
-      0.325,
-      0.6,
-      2.1,
-      4.0,
-      2.85,
-      1.5,
-      2.3499999999999996,
-      2.5,
-      0.7000000000000001,
-      0.6,
-      0.47500000000000003,
-      2.293414045558744,
-      0.8863694428691435,
-      3.1999999999999997,
-      2.05,
-      0.025,
-      0.6,
-      0.1,
-      0.4,
-      1.8,
-      0.5109688007192732,
+      10.0,
+      18.0,
+      1.75,
+      0.8592735507166405,
+      14.0,
       3.0,
-      2.8000000000000003,
-      0.8386814597999366,
+      1.0,
+      41.139862132550334,
+      2.0,
+      53.259260507589325,
       0.0,
-      585.0,
-      0.2996682921564639,
-      17.5,
+      56.0,
+      5.947216599640706,
+      25.989081340188353,
+      145.36101612689245,
+      73.99668660406383,
+      0.09717187072412375,
+      1.0195522936067465,
+      0.41591465153652807,
+      1.9,
+      0.7884430846077612,
+      1.7000000000000002,
+      1.118809322662885,
+      1.5938084398158487,
+      0.55,
+      0.15033885328354774,
+      0.85,
+      2.8,
       0.45,
-      3.25
+      0.7053574383520544,
+      0.053374770928214986,
+      140.0,
+      3.4404272948446586,
+      0.4790710294486796,
+      0.45000000000000007,
+      2.6481394828013056,
+      8.75,
+      3.45,
+      1.25,
+      2.765518035923315,
+      2.25,
+      0.30000000000000004,
+      0.4,
+      0.13117497638754644,
+      2.4290818178648137,
+      0.10869723524859456,
+      3.35,
+      1.9619057520667151,
+      0.07500000000000001,
+      0.2,
+      0.058581321781462005,
+      0.75,
+      2.2773352909694067,
+      1.05,
+      9.0,
+      1.2000000000000002,
+      0.75,
+      0.45,
+      0.30000000000000004,
+      390.0,
+      0.2,
+      24.66455847078462,
+      0.36016996992576483,
+      1.248493223735036
     ]
   },
   {
     "params": {
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 0.65
+      "indicators.bbands.nbdev": {
+        "Float": 1.75
       },
-      "indicators.adx.period": {
-        "Float": 20.72781822132599
-      },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 150.0
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.2
-      },
-      "indicators.atr_sl.period": {
-        "Float": 30.0
-      },
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.6973689856461844
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 2.2
-      },
-      "indicators.bbands.timeframe": {
-        "String": "15m"
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 5.0
-      },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.839440742139566
+      "tactical_sniper.pullback.invalidation_buffer_atr": {
+        "Float": 0.41591465153652807
       },
       "tactical_sniper.range.max_squeeze_intensity": {
         "Float": 0.45
       },
-      "indicators.kama_reversal.long_period": {
-        "Float": 24.0
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 1.75
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 12.0
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 0.25
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 1.5
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 21.06469947351267
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 1.1
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 115.72449811488804
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.75
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 1.5
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.45000000000000007
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 3.25
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 20.0
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 3.236607203906823
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.275
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.1
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.9000000000000001
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.37115370911063666
-      },
-      "macro_regime.min_trending_er": {
-        "Float": 0.35
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 28.0
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 3.948256072952209
-      },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 514.9919091950578
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.3343527829850164
-      },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 2.25
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.425
-      },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 0.65
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.75
-      },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.125
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 5.0
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 1.3
-      },
-      "indicators.kama_trend.short_period": {
-        "Float": 12.0
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.15000000000000002
-      },
-      "indicators.vol_z_score.lookback": {
-        "Float": 60.0
-      },
-      "indicators.macro_timeframe": {
-        "String": "15m"
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 0.7
-      },
-      "indicators.atr_signal.period": {
-        "Float": 22.0
-      },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 1.7000000000000002
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.6000000000000001
-      },
-      "indicators.bbands.period": {
-        "Float": 28.0
-      },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.8
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 2.048061851362056
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 3.15
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.4
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.47369039134189383
-      },
-      "indicators.natr.period": {
-        "Float": 24.0
-      },
-      "indicators.bbands_momentum.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.6
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 8.25
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.25
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.95
-      },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 2.75
-      },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 3.25
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 1.4
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "1m"
-      },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 4.070969781554445
-      },
       "indicators.bbands_momentum.period": {
         "Float": 14.0
-      }
-    },
-    "fitness": 4.206,
-    "stats": {
-      "return_pct": 68.88467003146226,
-      "return_ann_pct": 17336.139625680975,
-      "buy_and_hold_return_pct": -30.13068006975074,
-      "volatility_ann_pct": 15868.398317154135,
-      "sharpe_ratio": 1.0924946096758974,
-      "sortino_ratio": 658.7403084329429,
-      "calmar_ratio": null,
-      "max_drawdown_pct": -14.290261886411674,
-      "avg_drawdown_pct": 0.0,
-      "exposure_time_pct": 0.0,
-      "equity_final": 101.33080201887736,
-      "equity_peak": 0.0,
-      "win_rate_pct": 42.857142857142854,
-      "best_trade_pct": 29.957507813785156,
-      "worst_trade_pct": -0.5379110708997724,
-      "avg_trade_pct": 0.0,
-      "profit_factor": 11.962303265085199,
-      "expectancy": 1.576444299315563,
-      "sqn": 1.0765693730747963,
-      "kelly_criterion": null,
-      "commissions": 0.0,
-      "cagr": null,
-      "alpha": null,
-      "beta": null,
-      "custom_1": null,
-      "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
-      "duration_secs": 3196560,
-      "total_trades": 21,
-      "max_drawdown_duration_secs": 0,
-      "avg_drawdown_duration_secs": 0,
-      "max_trade_duration_secs": 0,
-      "avg_trade_duration_secs": 0,
-      "_reserved_u32": 0
-    },
-    "dna": [
-      0.0,
-      12.0,
-      28.0,
-      12.0,
-      24.0,
-      20.72781822132599,
-      28.0,
-      1.5,
-      1.0,
-      14.0,
-      2.75,
-      2.0,
-      30.0,
-      0.0,
-      22.0,
-      2.0,
-      24.0,
-      5.0,
-      21.06469947351267,
-      115.72449811488804,
-      60.0,
-      0.125,
-      0.65,
-      0.6000000000000001,
-      0.7,
-      0.75,
-      1.7000000000000002,
-      0.65,
-      0.25,
-      0.4,
-      0.275,
-      0.1,
-      5.0,
-      0.45,
-      2.048061851362056,
-      0.37115370911063666,
-      150.0,
-      3.25,
-      0.6973689856461844,
-      0.6,
-      3.236607203906823,
-      3.948256072952209,
-      3.15,
-      4.070969781554445,
-      3.25,
-      1.75,
-      1.9000000000000001,
-      0.75,
-      0.47369039134189383,
-      1.5,
-      0.45000000000000007,
-      1.1,
-      0.25,
-      0.2,
-      0.8,
-      0.425,
-      0.839440742139566,
-      2.2,
-      1.3,
-      8.25,
-      1.4,
-      0.3343527829850164,
-      0.15000000000000002,
-      514.9919091950578,
-      0.35,
-      20.0,
-      0.95,
-      2.25
-    ]
-  },
-  {
-    "params": {
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.3447320760081177
-      },
-      "indicators.atr_sl.period": {
-        "Float": 23.009282350521524
-      },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 1.0296052982702646
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.8468863284546257
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.8527883012470872
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "3m"
-      },
-      "macro_regime.chaos_veto_threshold": {
-        "Float": 0.8385756155924629
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 5.387006525663518
-      },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 107.71221571757692
-      },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.5598294621350788
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.08504229863526183
-      },
-      "indicators.kama_reversal.long_period": {
-        "Float": 66.30681038254858
-      },
-      "indicators.bbands.timeframe": {
-        "String": "1h"
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.22057380576643842
-      },
-      "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 0.9036265183595116
-      },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 2.1800716236278315
-      },
-      "indicators.price_z_reversal.lookback": {
-        "Float": 266.36282295097016
-      },
-      "indicators.bbands.nbdev": {
-        "Float": 2.5204869148984503
-      },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 2.41472311448036
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.2047666392182524
-      },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.18500446528754624
-      },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 1.0
-      },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.29109741573073816
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 0.6694105270522868
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 16.227419274538192
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 2.2614685482750905
-      },
-      "indicators.macro_timeframe": {
-        "String": "15m"
-      },
-      "indicators.bbands_momentum.period": {
-        "Float": 49.015971941993314
-      },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 2.6131313498643913
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 23.730196968029183
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 1.0449103179397858
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 9.405861382037813
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.4546191104128522
-      },
-      "indicators.adx.period": {
-        "Float": 14.379750585853024
-      },
-      "indicators.bbands.period": {
-        "Float": 28.921509713002475
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 3.9540912657217184
-      },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 1.1325515525540393
-      },
-      "indicators.kama_trend.short_period": {
-        "Float": 14.499378828799935
-      },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.26456611358562054
-      },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 1.548600252751236
-      },
-      "indicators.atr_signal.period": {
-        "Float": 9.549654183563309
-      },
-      "indicators.bbands_momentum.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.16457896477276945
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 1.211692311543274
-      },
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 0.75
       },
       "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.6026438239688594
-      },
-      "indicators.natr.period": {
-        "Float": 20.965003602012427
-      },
-      "tactical_sniper.pullback.struct_sl_buffer_atr": {
-        "Float": 2.3019335546550983
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
-        "Float": 0.018893092442785697
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 22.86683932952619
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 116.18839797836948
-      },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 2.7125930866419172
-      },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.7046409734258638
-      },
-      "tactical_sniper.pullback.min_clv": {
-        "Float": 0.832259576560756
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 2.034654513265969
-      },
-      "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.05
-      },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 504.7443261229486
-      },
-      "macro_regime.min_natr_friction_mult": {
-        "Float": 2.2214640877920195
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.3237999846794197
-      },
-      "macro_regime.min_trending_er": {
-        "Float": 0.34120553991243335
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.3151173485724577
-      },
-      "indicators.vol_z_score.lookback": {
-        "Float": 68.399322709432
-      },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.016329693345405575
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.45000000000000007
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 5.692109673970489
-      },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 4.0
+        "Float": 0.4
       },
       "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 2.186194376362129
-      }
-    },
-    "fitness": 4.795,
-    "stats": {
-      "return_pct": 79.31487713599932,
-      "return_ann_pct": 27594.83578864368,
-      "buy_and_hold_return_pct": -30.264871372761,
-      "volatility_ann_pct": 24765.56965560749,
-      "sharpe_ratio": 1.114241916191723,
-      "sortino_ratio": 1135.6372630421306,
-      "calmar_ratio": null,
-      "max_drawdown_pct": -14.429086400645405,
-      "avg_drawdown_pct": 0.0,
-      "exposure_time_pct": 0.0,
-      "equity_final": 107.5889262815996,
-      "equity_peak": 0.0,
-      "win_rate_pct": 65.0,
-      "best_trade_pct": 29.547763966162695,
-      "worst_trade_pct": -0.4489059288665501,
-      "avg_trade_pct": 0.0,
-      "profit_factor": 16.13897719114446,
-      "expectancy": 1.7952322860104608,
-      "sqn": 1.183013492320159,
-      "kelly_criterion": null,
-      "commissions": 0.0,
-      "cagr": null,
-      "alpha": null,
-      "beta": null,
-      "custom_1": null,
-      "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
-      "duration_secs": 3196560,
-      "total_trades": 20,
-      "max_drawdown_duration_secs": 0,
-      "avg_drawdown_duration_secs": 0,
-      "max_trade_duration_secs": 0,
-      "avg_trade_duration_secs": 0,
-      "_reserved_u32": 0
-    },
-    "dna": [
-      0.33604827595039316,
-      14.499378828799935,
-      23.730196968029183,
-      16.227419274538192,
-      66.30681038254858,
-      14.379750585853024,
-      28.921509713002475,
-      2.5204869148984503,
-      1.616307262844524,
-      49.015971941993314,
-      1.548600252751236,
-      2.015639120758437,
-      23.009282350521524,
-      2.4394583639328853,
-      9.549654183563309,
-      1.0,
-      20.965003602012427,
-      5.692109673970489,
-      116.18839797836948,
-      266.36282295097016,
-      68.399322709432,
-      0.18500446528754624,
-      2.7125930866419172,
-      0.8468863284546257,
-      2.41472311448036,
-      0.832259576560756,
-      2.3019335546550983,
-      2.2614685482750905,
-      2.186194376362129,
-      0.45000000000000007,
-      0.3237999846794197,
-      0.2047666392182524,
-      5.387006525663518,
-      0.5598294621350788,
-      1.0449103179397858,
-      0.3151173485724577,
-      107.71221571757692,
-      4.0,
-      0.3447320760081177,
-      0.16457896477276945,
-      2.034654513265969,
-      9.405861382037813,
-      3.9540912657217184,
-      2.6131313498643913,
-      1.211692311543274,
-      1.0,
-      1.8527883012470872,
-      0.6026438239688594,
-      0.016329693345405575,
-      1.1325515525540393,
-      0.22057380576643842,
-      1.0296052982702646,
-      0.26456611358562054,
-      0.018893092442785697,
-      0.29109741573073816,
-      0.08504229863526183,
-      0.7046409734258638,
-      0.75,
-      0.9036265183595116,
-      2.1800716236278315,
-      0.6694105270522868,
-      0.4546191104128522,
-      0.05,
-      504.7443261229486,
-      0.34120553991243335,
-      22.86683932952619,
-      0.8385756155924629,
-      2.2214640877920195
-    ]
-  },
-  {
-    "params": {
-      "risk_management.stop_management.trend_be_trigger_r": {
-        "Float": 2.2
+        "Float": 1.5938084398158487
       },
-      "indicators.atr_signal.period": {
-        "Float": 22.0
-      },
-      "indicators.micro_chaos.period": {
-        "Float": 5.0
-      },
-      "tactical_sniper.pullback.invalidation_buffer_atr": {
-        "Float": 0.6000000000000001
-      },
-      "tactical_sniper.range.box_lookback": {
-        "Float": 108.16210574392407
-      },
-      "indicators.atr_sl.timeframe": {
-        "String": "1m"
-      },
-      "tactical_sniper.absorption.max_boundary_pct_b": {
-        "Float": 0.425
-      },
-      "indicators.atr_sl.period": {
-        "Float": 30.0
-      },
-      "risk_management.stop_management.max_profit_lock_ratio": {
-        "Float": 0.33023848989540866
-      },
-      "tactical_sniper.range.box_shock_atr_threshold": {
-        "Float": 3.948256072952209
-      },
-      "tactical_sniper.reversal.wick_sl_buffer_atr": {
-        "Float": 1.9000000000000001
-      },
-      "tactical_sniper.absorption.squeeze_weight": {
-        "Float": 0.6762978236213764
-      },
-      "macro_regime.min_trending_adx": {
-        "Float": 20.0
-      },
-      "tactical_sniper.absorption.max_adverse_force": {
+      "macro_regime.min_trending_er": {
         "Float": 0.2
       },
+      "indicators.atr_sl.timeframe": {
+        "String": "5m"
+      },
       "macro_regime.chaos_veto_threshold": {
-        "Float": 0.95
+        "Float": 0.36016996992576483
       },
-      "tactical_sniper.range.max_squeeze_intensity": {
-        "Float": 0.45
+      "tactical_sniper.range.max_adverse_force": {
+        "Float": 0.053374770928214986
       },
-      "tactical_sniper.absorption.min_clv": {
-        "Float": 0.8
+      "tactical_sniper.range.min_clv": {
+        "Float": 0.45000000000000007
+      },
+      "indicators.atr_sl.period": {
+        "Float": 41.139862132550334
+      },
+      "tactical_sniper.absorption.max_boundary_pct_b": {
+        "Float": 0.19061544074031073
       },
       "indicators.price_z_reversal.lookback": {
-        "Float": 115.72449811488804
+        "Float": 145.36101612689245
       },
-      "risk_management.stop_management.max_stagnant_hold_mins": {
-        "Float": 514.9919091950578
+      "indicators.kama_reversal.short_period": {
+        "Float": 14.0
+      },
+      "indicators.natr.period": {
+        "Float": 56.0
+      },
+      "indicators.vol_z_score.lookback": {
+        "Float": 73.99668660406383
+      },
+      "indicators.adx.period": {
+        "Float": 10.0
+      },
+      "indicators.kama_reversal.long_period": {
+        "Float": 48.0
       },
       "indicators.bbands_momentum.timeframe": {
         "String": "3m"
       },
-      "tactical_sniper.pullback.max_boundary_z": {
-        "Float": 0.7
+      "tactical_sniper.momentum.vol_z_threshold": {
+        "Float": 1.118809322662885
       },
-      "tactical_sniper.reversal.min_rr_ratio": {
-        "Float": 1.5
+      "tactical_sniper.momentum.squeeze_threshold": {
+        "Float": 0.85
       },
-      "indicators.kama_reversal.long_period": {
-        "Float": 24.0
+      "tactical_sniper.momentum.max_breakout_extension_atr": {
+        "Float": 2.8
       },
-      "macro_regime.min_trending_er": {
-        "Float": 0.35
+      "tactical_sniper.range.struct_sl_buffer_atr": {
+        "Float": 0.7053574383520544
       },
-      "indicators.bbands_momentum.period": {
-        "Float": 14.0
+      "macro_regime.min_trending_adx": {
+        "Float": 24.66455847078462
       },
-      "tactical_sniper.pullback.min_directional_force": {
-        "Float": 0.125
+      "tactical_sniper.range.box_lookback": {
+        "Float": 140.0
       },
-      "tactical_sniper.reversal.max_adverse_force": {
-        "Float": 0.47369039134189383
-      },
-      "indicators.bbands_momentum.nbdev": {
-        "Float": 2.75
-      },
-      "risk_management.stop_management.reversion_lock_r": {
-        "Float": 1.4
-      },
-      "tactical_sniper.range.min_clv": {
-        "Float": 0.6
-      },
-      "tactical_sniper.range.breakout_vol_z": {
-        "Float": 3.236607203906823
-      },
-      "macro_regime.min_natr_friction_mult": {
+      "tactical_sniper.reversal.climax_vol_z_threshold": {
         "Float": 2.25
       },
-      "tactical_sniper.pullback.max_pullback_dist_atr": {
-        "Float": 0.65
+      "indicators.atr_signal.period": {
+        "Float": 53.259260507589325
       },
       "risk_management.stop_management.reversion_be_trigger_r": {
-        "Float": 1.3
+        "Float": 1.05
+      },
+      "macro_regime.min_natr_friction_mult": {
+        "Float": 1.248493223735036
       },
       "tactical_sniper.pullback.struct_sl_buffer_atr": {
         "Float": 1.7000000000000002
       },
-      "indicators.kama_trend.short_period": {
-        "Float": 12.0
-      },
-      "tactical_sniper.reversal.min_reversal_displacement": {
-        "Float": 4.070969781554445
-      },
-      "tactical_sniper.reversal.min_reversal_clv": {
-        "Float": 0.75
+      "risk_management.stop_management.reversion_max_lock_ratio": {
+        "Float": 0.45
       },
       "indicators.bbands.timeframe": {
         "String": "15m"
       },
-      "tactical_sniper.range.min_box_atr": {
-        "Float": 3.5190026257672997
-      },
-      "indicators.vol_z_score.lookback": {
-        "Float": 60.0
-      },
-      "tactical_sniper.momentum.vol_z_threshold": {
-        "Float": 0.65
-      },
-      "indicators.bbands.period": {
-        "Float": 28.0
+      "tactical_sniper.absorption.squeeze_threshold": {
+        "Float": 0.10869723524859456
       },
       "indicators.macro_timeframe": {
         "String": "15m"
       },
-      "indicators.bbands.nbdev": {
-        "Float": 1.799364949177578
-      },
-      "tactical_sniper.range.dead_zone_ratio": {
-        "Float": 0.6973689856461844
-      },
-      "tactical_sniper.reversal.min_climax_range_atr": {
-        "Float": 3.25
-      },
-      "indicators.kama_reversal.short_period": {
-        "Float": 12.0
-      },
-      "tactical_sniper.momentum.struct_sl_buffer_atr": {
-        "Float": 0.25
-      },
-      "indicators.price_z_trend.lookback": {
-        "Float": 69.90789917998762
-      },
-      "tactical_sniper.momentum.min_clv": {
-        "Float": 0.4
-      },
-      "tactical_sniper.absorption.squeeze_threshold": {
-        "Float": 0.3093054326880963
-      },
-      "indicators.kama_trend.long_period": {
-        "Float": 20.254920438423138
-      },
-      "tactical_sniper.range.struct_sl_buffer_atr": {
-        "Float": 2.048061851362056
-      },
-      "indicators.adx.period": {
-        "Float": 20.72781822132599
-      },
-      "tactical_sniper.momentum.max_adverse_force": {
-        "Float": 0.275
-      },
-      "tactical_sniper.momentum.squeeze_threshold": {
-        "Float": 0.17445125148391716
-      },
-      "tactical_sniper.momentum.max_breakout_extension_atr": {
-        "Float": 5.0
-      },
-      "indicators.atr_signal.timeframe": {
-        "String": "5m"
-      },
-      "tactical_sniper.reversal.z_score_threshold": {
-        "Float": 3.15
-      },
-      "tactical_sniper.range.max_adverse_force": {
-        "Float": 0.4930889213165468
+      "risk_management.stop_management.reversion_lock_r": {
+        "Float": 1.2000000000000002
       },
       "risk_management.stop_management.chaos_tighten_strength": {
-        "Float": 0.15000000000000002
+        "Float": 0.30000000000000004
       },
-      "tactical_sniper.absorption.struct_sl_buffer_atr": {
-        "Float": 0.25
+      "tactical_sniper.absorption.squeeze_weight": {
+        "Float": 0.75
       },
-      "indicators.natr.period": {
-        "Float": 16.098379804235528
+      "tactical_sniper.range.min_box_atr": {
+        "Float": 3.4404272948446586
       },
-      "tactical_sniper.reversal.climax_vol_z_threshold": {
-        "Float": 1.75
+      "indicators.micro_chaos.period": {
+        "Float": 5.947216599640706
       },
-      "tactical_sniper.absorption.vol_z_threshold": {
-        "Float": 1.1
+      "indicators.price_z_trend.lookback": {
+        "Float": 15.0
       },
-      "risk_management.stop_management.trend_lock_r": {
-        "Float": 8.25
+      "tactical_sniper.pullback.min_directional_force": {
+        "Float": 0.09717187072412375
+      },
+      "tactical_sniper.pullback.max_boundary_z": {
+        "Float": 1.9
+      },
+      "tactical_sniper.pullback.max_pullback_dist_atr": {
+        "Float": 1.0195522936067465
+      },
+      "tactical_sniper.momentum.min_clv": {
+        "Float": 0.55
+      },
+      "tactical_sniper.range.box_shock_atr_threshold": {
+        "Float": 8.75
+      },
+      "risk_management.stop_management.max_stagnant_hold_mins": {
+        "Float": 390.0
+      },
+      "tactical_sniper.absorption.max_adverse_force": {
+        "Float": 0.07500000000000001
+      },
+      "tactical_sniper.reversal.min_rr_ratio": {
+        "Float": 2.4290818178648137
+      },
+      "tactical_sniper.range.breakout_vol_z": {
+        "Float": 3.21090850593313
+      },
+      "tactical_sniper.momentum.max_adverse_force": {
+        "Float": 0.15033885328354774
+      },
+      "tactical_sniper.absorption.min_clv": {
+        "Float": 0.2
+      },
+      "tactical_sniper.reversal.max_adverse_force": {
+        "Float": 0.13117497638754644
+      },
+      "tactical_sniper.reversal.wick_sl_buffer_atr": {
+        "Float": 0.30000000000000004
+      },
+      "risk_management.stop_management.trend_be_trigger_r": {
+        "Float": 2.2773352909694067
+      },
+      "tactical_sniper.reversal.min_reversal_displacement": {
+        "Float": 1.25
       },
       "tactical_sniper.pullback.min_clv": {
+        "Float": 0.7884430846077612
+      },
+      "indicators.kama_trend.long_period": {
+        "Float": 60.62267916731582
+      },
+      "risk_management.stop_management.trend_max_lock_ratio": {
         "Float": 0.75
+      },
+      "indicators.kama_trend.short_period": {
+        "Float": 16.0
+      },
+      "tactical_sniper.reversal.min_climax_range_atr": {
+        "Float": 2.765518035923315
+      },
+      "indicators.bbands.period": {
+        "Float": 18.0
+      },
+      "indicators.bbands_momentum.nbdev": {
+        "Float": 3.0
+      },
+      "tactical_sniper.range.dead_zone_ratio": {
+        "Float": 0.4790710294486796
+      },
+      "tactical_sniper.absorption.struct_sl_buffer_atr": {
+        "Float": 1.9619057520667151
+      },
+      "tactical_sniper.reversal.z_score_threshold": {
+        "Float": 3.45
+      },
+      "risk_management.stop_management.trend_lock_r": {
+        "Float": 9.0
+      },
+      "tactical_sniper.absorption.vol_z_threshold": {
+        "Float": 3.35
+      },
+      "indicators.atr_signal.timeframe": {
+        "String": "1m"
       }
     },
-    "fitness": 4.422,
+    "fitness": 11.095,
     "stats": {
-      "return_pct": 72.61531738024516,
-      "return_ann_pct": 16550.35468003396,
-      "buy_and_hold_return_pct": -30.13068006975074,
-      "volatility_ann_pct": 14931.864324434442,
-      "sharpe_ratio": 1.1083917132136694,
-      "sortino_ratio": 644.7835760962861,
+      "return_pct": 112.62278058710329,
+      "return_ann_pct": 119554.30619967196,
+      "buy_and_hold_return_pct": -30.539493245815443,
+      "volatility_ann_pct": 101845.75875266074,
+      "sharpe_ratio": 1.1738761403900737,
+      "sortino_ratio": 8028.361663287352,
       "calmar_ratio": null,
-      "max_drawdown_pct": -14.277649609220457,
+      "max_drawdown_pct": -8.150391466197227,
       "avg_drawdown_pct": 0.0,
       "exposure_time_pct": 0.0,
-      "equity_final": 103.5691904281471,
+      "equity_final": 127.57366835226198,
       "equity_peak": 0.0,
-      "win_rate_pct": 57.89473684210527,
-      "best_trade_pct": 29.957507813785156,
-      "worst_trade_pct": -0.5379110708997724,
+      "win_rate_pct": 56.19834710743802,
+      "best_trade_pct": 7.294362780924532,
+      "worst_trade_pct": -1.4273495147637076,
       "avg_trade_pct": 0.0,
-      "profit_factor": 15.71771323017236,
-      "expectancy": 1.7998772825640361,
-      "sqn": 1.1154072259948367,
+      "profit_factor": 2.318873551106324,
+      "expectancy": 0.3327470463512005,
+      "sqn": 2.49443615654009,
       "kelly_criterion": null,
       "commissions": 0.0,
       "cagr": null,
@@ -2873,10 +2909,10 @@
       "beta": null,
       "custom_1": null,
       "custom_2": null,
-      "start_timestamp_secs": 1792487460,
-      "end_timestamp_secs": 1795684020,
+      "start_timestamp_secs": 1792558500,
+      "end_timestamp_secs": 1795755060,
       "duration_secs": 3196560,
-      "total_trades": 19,
+      "total_trades": 121,
       "max_drawdown_duration_secs": 0,
       "avg_drawdown_duration_secs": 0,
       "max_trade_duration_secs": 0,
@@ -2885,73 +2921,74 @@
     },
     "dna": [
       0.0,
-      12.0,
-      20.254920438423138,
-      12.0,
-      24.0,
-      20.72781822132599,
-      28.0,
-      1.799364949177578,
-      1.0,
+      16.0,
+      60.62267916731582,
       14.0,
-      2.75,
-      1.2733259039033138,
-      30.0,
-      0.0,
-      22.0,
-      2.0,
-      16.098379804235528,
-      5.0,
-      69.90789917998762,
-      115.72449811488804,
-      60.0,
-      0.125,
-      0.65,
-      0.6000000000000001,
-      0.7,
-      0.75,
-      1.7000000000000002,
-      0.65,
-      0.25,
-      0.4,
-      0.275,
-      0.17445125148391716,
-      5.0,
-      0.45,
-      2.048061851362056,
-      0.4930889213165468,
-      108.16210574392407,
-      3.5190026257672997,
-      0.6973689856461844,
-      0.6,
-      3.236607203906823,
-      3.948256072952209,
-      3.15,
-      4.070969781554445,
-      3.25,
+      48.0,
+      10.0,
+      18.0,
       1.75,
-      1.9000000000000001,
-      0.75,
-      0.47369039134189383,
-      1.5,
-      0.3093054326880963,
-      1.1,
-      0.25,
+      0.8592735507166405,
+      14.0,
+      3.0,
+      1.0,
+      41.139862132550334,
+      2.0,
+      53.259260507589325,
+      0.0,
+      56.0,
+      5.947216599640706,
+      15.0,
+      145.36101612689245,
+      73.99668660406383,
+      0.09717187072412375,
+      1.0195522936067465,
+      0.41591465153652807,
+      1.9,
+      0.7884430846077612,
+      1.7000000000000002,
+      1.118809322662885,
+      1.5938084398158487,
+      0.55,
+      0.15033885328354774,
+      0.85,
+      2.8,
+      0.45,
+      0.7053574383520544,
+      0.053374770928214986,
+      140.0,
+      3.4404272948446586,
+      0.4790710294486796,
+      0.45000000000000007,
+      3.21090850593313,
+      8.75,
+      3.45,
+      1.25,
+      2.765518035923315,
+      2.25,
+      0.30000000000000004,
+      0.4,
+      0.13117497638754644,
+      2.4290818178648137,
+      0.10869723524859456,
+      3.35,
+      1.9619057520667151,
+      0.07500000000000001,
       0.2,
-      0.8,
-      0.425,
-      0.6762978236213764,
-      2.2,
-      1.3,
-      8.25,
-      1.4,
-      0.33023848989540866,
-      0.15000000000000002,
-      514.9919091950578,
-      0.35,
-      20.0,
-      0.95,
-      2.25
+      0.19061544074031073,
+      0.75,
+      2.2773352909694067,
+      1.05,
+      9.0,
+      1.2000000000000002,
+      0.75,
+      0.45,
+      0.30000000000000004,
+      390.0,
+      0.2,
+      24.66455847078462,
+      0.36016996992576483,
+      1.248493223735036
     ]
   }
 ]

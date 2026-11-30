@@ -729,12 +729,13 @@ impl AssetActor {
             self.symbol, context, fitness, dna_slice.len()
         );
         info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock: {:.0}% | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
+            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock(Trend:{:.0}%/Rev:{:.0}%) | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
             stop.trend_be_trigger_r,
             stop.reversion_be_trigger_r,
             stop.trend_lock_r,
             stop.reversion_lock_r,
-            stop.max_profit_lock_ratio * 100.0,
+            stop.trend_max_lock_ratio * 100.0,
+            stop.reversion_max_lock_ratio * 100.0,
             stop.chaos_tighten_strength * 100.0,
             stop.max_stagnant_hold_mins,
             mr.min_trending_er,
@@ -1081,14 +1082,10 @@ impl AssetActor {
                         if let Err(e) = self.execution_engine.execute_action_ctx(&action, current_close, candle.timestamp, current_bar_idx).await {
                             error!("❌ [{}] Lỗi thực thi action {:?}: {:?}", self.symbol, action, e);
                         } else {
-                            // 🎯 QUANT DECISION TELEMETRY: Xuất thẻ kiểm toán quyết định ra target quant_telemetry
-                            match action {
-                                Action::Buy { .. } | Action::Sell { .. } => {
-                                    if let Some(card) = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry()) {
-                                        info!(target: "quant_telemetry", "\n{}", card);
-                                    }
-                                }
-                                _ => {}
+                            // 🎯 QUANT DECISION TELEMETRY: Xuất thẻ kiểm toán quyết định / cảnh báo Gatekeeper / Heartbeat
+                            // cho mọi action thành công (bao gồm cả UpdateSlTp và Close để không làm rơi cảnh báo trùng nến kéo TSL).
+                            if let Some(card) = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry()) {
+                                info!(target: "quant_telemetry", "\n{}", card);
                             }
                         }
                     }

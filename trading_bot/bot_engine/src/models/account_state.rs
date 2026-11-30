@@ -56,6 +56,17 @@ pub enum AccountEvent {
         order_id: i64,
         realized_pnl: f64,
     },
+    SlTpSynced {
+        symbol: String,
+        sl_price: Option<f64>,
+        tp_price: Option<f64>,
+        sl_algo_id: Option<i64>,
+        tp_algo_id: Option<i64>,
+    },
+    SlUpdateRejected {
+        symbol: String,
+        reason: String,
+    },
 }
 
 /// Hàm trợ giúp kiểm tra số dư an toàn trước khi mở lệnh
@@ -78,5 +89,50 @@ mod tests {
         
         // Vừa đúng 95
         assert_eq!(can_open_position(100.0, 95.0), true);
+    }
+
+    #[test]
+    fn test_account_event_sl_tp_synced_and_rejected_serde_roundtrip() {
+        let synced = AccountEvent::SlTpSynced {
+            symbol: "BTCUSDT".to_string(),
+            sl_price: Some(95000.5),
+            tp_price: Some(105000.0),
+            sl_algo_id: Some(123456),
+            tp_algo_id: None,
+        };
+        let synced_json = serde_json::to_string(&synced).expect("serialize SlTpSynced");
+        let synced_back: AccountEvent =
+            serde_json::from_str(&synced_json).expect("deserialize SlTpSynced");
+        match synced_back {
+            AccountEvent::SlTpSynced {
+                symbol,
+                sl_price,
+                tp_price,
+                sl_algo_id,
+                tp_algo_id,
+            } => {
+                assert_eq!(symbol, "BTCUSDT");
+                assert_eq!(sl_price, Some(95000.5));
+                assert_eq!(tp_price, Some(105000.0));
+                assert_eq!(sl_algo_id, Some(123456));
+                assert_eq!(tp_algo_id, None);
+            }
+            other => panic!("Expected SlTpSynced, got {:?}", other),
+        }
+
+        let rejected = AccountEvent::SlUpdateRejected {
+            symbol: "ETHUSDT".to_string(),
+            reason: "Trigger price would immediately trigger".to_string(),
+        };
+        let rejected_json = serde_json::to_string(&rejected).expect("serialize SlUpdateRejected");
+        let rejected_back: AccountEvent =
+            serde_json::from_str(&rejected_json).expect("deserialize SlUpdateRejected");
+        match rejected_back {
+            AccountEvent::SlUpdateRejected { symbol, reason } => {
+                assert_eq!(symbol, "ETHUSDT");
+                assert_eq!(reason, "Trigger price would immediately trigger");
+            }
+            other => panic!("Expected SlUpdateRejected, got {:?}", other),
+        }
     }
 }
