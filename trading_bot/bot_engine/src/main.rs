@@ -6,6 +6,10 @@ pub mod controller;
 pub mod interface;
 pub mod strategy_runner;
 pub mod error;
+pub mod telemetry;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::sync::Arc;
 use models::bus::EventBus;
@@ -20,7 +24,6 @@ use execution::ws_manager::WsManager;
 use helios::strategy::HeliosStrategyV3;
 use ferro_trade::strategy::Strategy;
 use tracing::{info, warn};
-use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 
 
@@ -29,16 +32,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // KHAI BÁO STRATEGY ID ĐANG DÙNG (Dùng để định danh log và db)
     let strategy_id = "helios_v3";
 
-    // 1. Khởi tạo Logger (Console + File)
-    let log_filename = format!("{}_bot.log", strategy_id);
-    let file_appender = tracing_appender::rolling::daily("logs", &log_filename);
-    let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
-
-    tracing_subscriber::registry()
-        .with(EnvFilter::from_default_env().add_directive(tracing::Level::DEBUG.into()))
-        .with(fmt::layer().with_writer(std::io::stdout)) // Ghi ra console
-        .with(fmt::layer().with_writer(non_blocking).with_ansi(false)) // Ghi ra file
-        .init();
+    // 1. Khởi tạo Dual-Logging 3 lớp (Stdout + system.log + trades.log)
+    let _log_guards = telemetry::logging::init_dual_logging("logs", strategy_id, &["bot_engine"])
+        .map_err(|e| e as Box<dyn std::error::Error>)?;
 
     info!("🚀 Khởi động Trading Bot Demo (ETHUSDT)...");
 

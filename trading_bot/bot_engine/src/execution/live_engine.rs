@@ -140,8 +140,14 @@ impl BinanceLiveExecutionEngine {
             };
 
             info!(
-                "🎯 [BINANCE LIVE CLOSED TRADE ASSEMBLED] Symbol: {} | Side: {:?} | Entry: {:.2} | Exit: {:.2} | Net PnL: {:+.2} USDT ({:+.2}%) | Reason: {:?}",
-                self.core.symbol, pos_type, entry_price, exit_p, r_pnl, pnl_pct, exit_reason
+                "🎯 [BINANCE LIVE CLOSED TRADE ASSEMBLED] Symbol: {} | Side: {:?} | Entry: {} | Exit: {} | Net PnL: {:+.2} USDT ({:+.2}%) | Reason: {:?}",
+                self.core.symbol,
+                pos_type,
+                helios::telemetry::format_adaptive_price(entry_price),
+                helios::telemetry::format_adaptive_price(exit_p),
+                r_pnl,
+                pnl_pct,
+                exit_reason
             );
 
             self.recently_closed_trade = Some(trade_record);

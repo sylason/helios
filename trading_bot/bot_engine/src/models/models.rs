@@ -14,6 +14,16 @@ pub struct CandleExtras {
     pub trade_count: Option<u64>,
 }
 
+/// Mở rộng vi cấu trúc nến bổ sung (tách khỏi `CandleExtras` để bảo toàn tương thích ngược 100%
+/// cho các struct-literal caller; hợp nhất trực tiếp vào `CandleExtras` ở Stage 3 hậu-WIP).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CandleMicrostructureExt {
+    #[serde(default)]
+    pub taker_buy_quote_vol: Option<f64>,
+    #[serde(default)]
+    pub spread_avg: Option<f64>,
+}
+
 /// Chuẩn hóa và kẹp dữ liệu Taker Buy Volume theo định luật bảo toàn khối lượng: `0.0 <= tbv <= volume`.
 /// Trả về `None` nếu giá trị đầu vào thiếu, `NaN`, hoặc âm.
 #[inline]
@@ -113,7 +123,7 @@ pub struct StatusUpdate {
 }
 
 /// Dữ liệu DNA đã được tối ưu hóa cho một cặp tiền và chiến lược cụ thể
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct OptimizedDna {
     pub symbol: String,
     pub strategy_id: String,
@@ -122,6 +132,28 @@ pub struct OptimizedDna {
     pub fitness: f64,
     pub stats: HashMap<String, f64>,
     pub updated_at: i64,
+}
+
+/// Siêu dữ liệu kiểm định toàn vẹn DNA (FNV-1a signature, độ rộng gen, map tham số đọc được và TTL).
+/// Tách khỏi `OptimizedDna` để bảo toàn tương thích ngược cho các caller WIP hiện hữu; hợp nhất trực tiếp ở Stage 3 hậu-WIP.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DnaIntegrityMeta {
+    #[serde(default)]
+    pub dna_signature: Option<u64>,
+    #[serde(default)]
+    pub dna_width: Option<usize>,
+    #[serde(default)]
+    pub named_params: HashMap<String, f64>,
+    #[serde(default)]
+    pub expires_at_ms: Option<i64>,
+}
+
+/// Bản ghi DNA đầy đủ kết hợp `OptimizedDna` gốc và `DnaIntegrityMeta` cho tầng lưu trữ SQLite.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct OptimizedDnaRecord {
+    pub dna: OptimizedDna,
+    #[serde(default)]
+    pub meta: DnaIntegrityMeta,
 }
 
 /// 🛡️ [E-V2-05 / Guard 9]: Trạng thái kênh truyền DNA 3 trạng thái giữa ProspectorRunner và AssetActor.
@@ -322,6 +354,53 @@ mod tests {
         assert_eq!(parsed.extras, CandleExtras::default());
         assert_eq!(parsed.taker_sell_volume(), None);
         assert_eq!(parsed.volume_delta(), None);
+    }
+
+    #[test]
+    fn test_companion_extension_structs_serde_defaults() {
+        // 1. CandleMicrostructureExt từ JSON rỗng -> mặc định None
+        let empty_ext: CandleMicrostructureExt = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty_ext, CandleMicrostructureExt::default());
+        assert_eq!(empty_ext.taker_buy_quote_vol, None);
+        assert_eq!(empty_ext.spread_avg, None);
+
+        let full_ext = CandleMicrostructureExt {
+            taker_buy_quote_vol: Some(50_000.25),
+            spread_avg: Some(0.02),
+        };
+        let ext_json = serde_json::to_string(&full_ext).unwrap();
+        let parsed_ext: CandleMicrostructureExt = serde_json::from_str(&ext_json).unwrap();
+        assert_eq!(parsed_ext, full_ext);
+
+        // 2. DnaIntegrityMeta từ JSON rỗng -> mặc định hợp lệ
+        let empty_meta: DnaIntegrityMeta = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty_meta, DnaIntegrityMeta::default());
+        assert_eq!(empty_meta.dna_signature, None);
+        assert_eq!(empty_meta.dna_width, None);
+        assert!(empty_meta.named_params.is_empty());
+        assert_eq!(empty_meta.expires_at_ms, None);
+
+        // 3. OptimizedDnaRecord thiếu `meta` trong JSON -> #[serde(default)] tự điền DnaIntegrityMeta::default()
+        let legacy_record_json = r#"{"dna":{"symbol":"BTCUSDT","strategy_id":"HELIOS_V3","dna":[1.0,2.0],"mapping":{},"fitness":10.5,"stats":{},"updated_at":1700000000000}}"#;
+        let legacy_record: OptimizedDnaRecord = serde_json::from_str(legacy_record_json).unwrap();
+        assert_eq!(legacy_record.dna.symbol, "BTCUSDT");
+        assert_eq!(legacy_record.dna.dna, vec![1.0, 2.0]);
+        assert_eq!(legacy_record.meta, DnaIntegrityMeta::default());
+
+        let mut named = HashMap::new();
+        named.insert("atr_period".to_string(), 14.0);
+        let full_record = OptimizedDnaRecord {
+            dna: legacy_record.dna.clone(),
+            meta: DnaIntegrityMeta {
+                dna_signature: Some(0xDEAD_BEEF_CAFE_BABEu64),
+                dna_width: Some(2),
+                named_params: named,
+                expires_at_ms: Some(1_700_000_900_000),
+            },
+        };
+        let record_json = serde_json::to_string(&full_record).unwrap();
+        let parsed_record: OptimizedDnaRecord = serde_json::from_str(&record_json).unwrap();
+        assert_eq!(parsed_record, full_record);
     }
 }
 

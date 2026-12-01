@@ -156,8 +156,18 @@ impl PaperTrader {
             0.0
         };
         let pos_str = match self.position_type {
-            PositionType::Long => format!("LONG {:.4} @ {:.2} (uPnL: ${:+.2})", self.position_size, self.entry_price, self.get_unrealized_pnl(current_price)),
-            PositionType::Short => format!("SHORT {:.4} @ {:.2} (uPnL: ${:+.2})", self.position_size, self.entry_price, self.get_unrealized_pnl(current_price)),
+            PositionType::Long => format!(
+                "LONG {:.4} @ {} (uPnL: ${:+.2})",
+                self.position_size,
+                helios::telemetry::format_adaptive_price(self.entry_price),
+                self.get_unrealized_pnl(current_price)
+            ),
+            PositionType::Short => format!(
+                "SHORT {:.4} @ {} (uPnL: ${:+.2})",
+                self.position_size,
+                helios::telemetry::format_adaptive_price(self.entry_price),
+                self.get_unrealized_pnl(current_price)
+            ),
             PositionType::None => "NONE (Đang chờ tín hiệu)".to_string(),
         };
 
@@ -229,17 +239,7 @@ impl PaperTrader {
             self.losing_trades += 1;
         }
         
-        let bar_diff = exit_bar_index.saturating_sub(self.entry_bar_index);
-        let duration = exit_timestamp.saturating_sub(self.entry_timestamp);
-        let bars_held = if bar_diff > 0 {
-            bar_diff
-        } else if duration >= 60_000 {
-            (duration / 60_000) as usize
-        } else if duration >= 60 {
-            (duration / 60) as usize
-        } else {
-            1
-        };
+        let bars_held = self.compute_bars_held(exit_timestamp, exit_bar_index);
 
         let (mfe_pct, mae_pct) = match old_position {
             PositionType::Long => {
@@ -292,8 +292,22 @@ impl PaperTrader {
         let tag_str = self.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
 
         info!(
-            "{} #{:03} [{}] [{}] Entry: {:.2} -> Exit: {:.2} [{}] | {} PnL: ${:+.2} ({:+.1}% ROE) | MFE: {:+.1}% | MAE: {:+.1}% | Held: {} bars | Fee: ${:.2} | Balance: ${:.2}",
-            icon, self.total_trades, side_str, tag_str, self.entry_price, current_price, exit_reason.as_str(), pnl_icon, net_pnl_trade, pnl_pct, mfe_pct, mae_pct, bars_held, total_commission, self.equity
+            "{} #{:03} [{}] [{}] Entry: {} -> Exit: {} [{}] | {} PnL: ${:+.2} ({:+.1}% ROE) | MFE: {:+.1}% | MAE: {:+.1}% | Held: {} bars | Fee: ${:.2} | Balance: ${:.2}",
+            icon,
+            self.total_trades,
+            side_str,
+            tag_str,
+            helios::telemetry::format_adaptive_price(self.entry_price),
+            helios::telemetry::format_adaptive_price(current_price),
+            exit_reason.as_str(),
+            pnl_icon,
+            net_pnl_trade,
+            pnl_pct,
+            mfe_pct,
+            mae_pct,
+            bars_held,
+            total_commission,
+            self.equity
         );
 
         self.position_type = PositionType::None;
@@ -317,6 +331,84 @@ impl PaperTrader {
         self.last_closed_trade.take()
     }
 
+    /// Định dạng các dòng lệnh trong bảng lịch sử giao dịch với giá thích ứng, giữ căn lề cột 10 ký tự.
+    fn log_trade_table_rows(trades: &[PaperTradeRecord]) {
+        for t in trades {
+            let icon = if t.net_pnl >= 0.0 { "🟢" } else { "🔴" };
+            let side = match t.pos_type {
+                PositionType::Long => "LONG ",
+                PositionType::Short => "SHORT",
+                PositionType::None => "NONE ",
+            };
+            let tag = t.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
+            let open_time = chrono::DateTime::from_timestamp_millis(t.entry_timestamp)
+                .map(|dt| dt.format("%m-%d %H:%M").to_string())
+                .unwrap_or_else(|| "--".to_string());
+            let close_time = chrono::DateTime::from_timestamp_millis(t.exit_timestamp)
+                .map(|dt| dt.format("%m-%d %H:%M").to_string())
+                .unwrap_or_else(|| "--".to_string());
+            let held_str = format!("{} bars", t.bars_held);
+            let entry_str = helios::telemetry::format_adaptive_price(t.entry_price);
+            let exit_str = helios::telemetry::format_adaptive_price(t.exit_price);
+            info!(
+                "║ {:04} ║ {}{} ║ {:<12} ║ {:<12} ║ {:<12} ║ {:>8} ║ {:>10} ║ {:>10} ║ {:>+10.2} ║ {:>+7.1}% ║ {:>+7.1}% ║ {:>+7.1}% ║ {:<18} ║",
+                t.id,
+                icon,
+                side,
+                tag,
+                open_time,
+                close_time,
+                held_str,
+                entry_str,
+                exit_str,
+                t.net_pnl,
+                t.pnl_pct,
+                t.mfe_pct,
+                t.mae_pct,
+                t.exit_reason.as_str()
+            );
+        }
+    }
+
+    /// Ghi log trạng thái vị thế đang mở với giá thích ứng.
+    fn log_open_position(&self, label: &str, current_price: f64) {
+        if self.position_type == PositionType::None {
+            return;
+        }
+        let u_pnl = self.get_unrealized_pnl(current_price);
+        let margin_used = (self.entry_price * self.position_size) / self.leverage;
+        let u_pnl_pct = if margin_used > 0.0 { (u_pnl / margin_used) * 100.0 } else { 0.0 };
+        let pos_str = match self.position_type {
+            PositionType::Long => "LONG ",
+            PositionType::Short => "SHORT",
+            PositionType::None => "NONE ",
+        };
+        let sl_str = self
+            .current_sl_price
+            .map(helios::telemetry::format_adaptive_price)
+            .unwrap_or_else(|| "None".to_string());
+        let tp_str = self
+            .current_tp_price
+            .map(helios::telemetry::format_adaptive_price)
+            .unwrap_or_else(|| "None".to_string());
+        let tag_str = self.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
+        let icon = if u_pnl >= 0.0 { "🟢" } else { "🔴" };
+        info!(
+            "📌 [{}] {} {} [{}] Entry: {} | Now: {} | Size: {:.4} | SL: {} | TP: {} | uPnL: ${:+.2} ({:+.1}% ROE)",
+            label,
+            icon,
+            pos_str,
+            tag_str,
+            helios::telemetry::format_adaptive_price(self.entry_price),
+            helios::telemetry::format_adaptive_price(current_price),
+            self.position_size,
+            sl_str,
+            tp_str,
+            u_pnl,
+            u_pnl_pct
+        );
+    }
+
     /// In ra bảng log tóm tắt các lệnh MỚI đóng kể từ lần in trước (Chống quadratic log spam)
     pub fn log_all_trades(&self, current_price: f64) {
         let prev_idx = self.last_logged_trade_idx.swap(self.closed_trades.len(), Ordering::SeqCst);
@@ -333,43 +425,11 @@ impl PaperTrader {
             info!("╠══════╦═══════╦══════════════╦══════════════╦══════════════╦══════════╦════════════╦════════════╦════════════╦══════════╦══════════╦══════════╦════════════════════╣");
             info!("║  ID  ║ SIDE  ║ PLAYBOOK     ║  OPEN TIME   ║  CLOSE TIME  ║   HELD   ║   ENTRY    ║    EXIT    ║ NET PnL ($)║ ROE (%)  ║ MFE (%)  ║ MAE (%)  ║ EXIT REASON        ║");
             info!("╠══════╬═══════╬══════════════╬══════════════╬══════════════╬══════════╬════════════╬════════════╬════════════╬══════════╬══════════╬══════════╬════════════════════╣");
-            for t in new_trades {
-                let icon = if t.net_pnl >= 0.0 { "🟢" } else { "🔴" };
-                let side = match t.pos_type {
-                    PositionType::Long => "LONG ",
-                    PositionType::Short => "SHORT",
-                    PositionType::None => "NONE ",
-                };
-                let tag = t.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
-                let open_time = chrono::DateTime::from_timestamp_millis(t.entry_timestamp)
-                    .map(|dt| dt.format("%m-%d %H:%M").to_string())
-                    .unwrap_or_else(|| "--".to_string());
-                let close_time = chrono::DateTime::from_timestamp_millis(t.exit_timestamp)
-                    .map(|dt| dt.format("%m-%d %H:%M").to_string())
-                    .unwrap_or_else(|| "--".to_string());
-                let held_str = format!("{} bars", t.bars_held);
-                info!("║ {:04} ║ {}{} ║ {:<12} ║ {:<12} ║ {:<12} ║ {:>8} ║ {:>10.2} ║ {:>10.2} ║ {:>+10.2} ║ {:>+7.1}% ║ {:>+7.1}% ║ {:>+7.1}% ║ {:<18} ║",
-                    t.id, icon, side, tag, open_time, close_time, held_str, t.entry_price, t.exit_price, t.net_pnl, t.pnl_pct, t.mfe_pct, t.mae_pct, t.exit_reason.as_str());
-            }
+            Self::log_trade_table_rows(new_trades);
             info!("╚══════╩═══════╩══════════════╩══════════════╩══════════════╩══════════╩════════════╩════════════╩════════════╩══════════╩══════════╩══════════╩════════════════════╝");
         }
-        
-        if self.position_type != PositionType::None {
-            let u_pnl = self.get_unrealized_pnl(current_price);
-            let margin_used = (self.entry_price * self.position_size) / self.leverage;
-            let u_pnl_pct = if margin_used > 0.0 { (u_pnl / margin_used) * 100.0 } else { 0.0 };
-            let pos_str = match self.position_type {
-                PositionType::Long => "LONG ",
-                PositionType::Short => "SHORT",
-                PositionType::None => "NONE ",
-            };
-            let sl_str = self.current_sl_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
-            let tp_str = self.current_tp_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
-            let tag_str = self.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
-            let icon = if u_pnl >= 0.0 { "🟢" } else { "🔴" };
-            info!("📌 [OPEN POSITION] {} {} [{}] Entry: {:.2} | Now: {:.2} | Size: {:.4} | SL: {} | TP: {} | uPnL: ${:+.2} ({:+.1}% ROE)",
-                  icon, pos_str, tag_str, self.entry_price, current_price, self.position_size, sl_str, tp_str, u_pnl, u_pnl_pct);
-        }
+
+        self.log_open_position("OPEN POSITION", current_price);
     }
 
     /// In ra bảng log tổng kết toàn bộ 100% lịch sử giao dịch khi kết thúc bài test (Chỉ in 1 lần duy nhất)
@@ -384,42 +444,10 @@ impl PaperTrader {
         info!("╠══════╦═══════╦══════════════╦══════════════╦══════════════╦══════════╦════════════╦════════════╦════════════╦══════════╦══════════╦══════════╦════════════════════╣");
         info!("║  ID  ║ SIDE  ║ PLAYBOOK     ║  OPEN TIME   ║  CLOSE TIME  ║   HELD   ║   ENTRY    ║    EXIT    ║ NET PnL ($)║ ROE (%)  ║ MFE (%)  ║ MAE (%)  ║ EXIT REASON        ║");
         info!("╠══════╬═══════╬══════════════╬══════════════╬══════════════╬══════════╬════════════╬════════════╬════════════╬══════════╬══════════╬══════════╬════════════════════╣");
-        for t in &self.closed_trades {
-            let icon = if t.net_pnl >= 0.0 { "🟢" } else { "🔴" };
-            let side = match t.pos_type {
-                PositionType::Long => "LONG ",
-                PositionType::Short => "SHORT",
-                PositionType::None => "NONE ",
-            };
-            let tag = t.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
-            let open_time = chrono::DateTime::from_timestamp_millis(t.entry_timestamp)
-                .map(|dt| dt.format("%m-%d %H:%M").to_string())
-                .unwrap_or_else(|| "--".to_string());
-            let close_time = chrono::DateTime::from_timestamp_millis(t.exit_timestamp)
-                .map(|dt| dt.format("%m-%d %H:%M").to_string())
-                .unwrap_or_else(|| "--".to_string());
-            let held_str = format!("{} bars", t.bars_held);
-            info!("║ {:04} ║ {}{} ║ {:<12} ║ {:<12} ║ {:<12} ║ {:>8} ║ {:>10.2} ║ {:>10.2} ║ {:>+10.2} ║ {:>+7.1}% ║ {:>+7.1}% ║ {:>+7.1}% ║ {:<18} ║",
-                t.id, icon, side, tag, open_time, close_time, held_str, t.entry_price, t.exit_price, t.net_pnl, t.pnl_pct, t.mfe_pct, t.mae_pct, t.exit_reason.as_str());
-        }
+        Self::log_trade_table_rows(&self.closed_trades);
         info!("╚══════╩═══════╩══════════════╩══════════════╩══════════════╩══════════╩════════════╩════════════╩════════════╩══════════╩══════════╩══════════╩════════════════════╝");
-        
-        if self.position_type != PositionType::None {
-            let u_pnl = self.get_unrealized_pnl(current_price);
-            let margin_used = (self.entry_price * self.position_size) / self.leverage;
-            let u_pnl_pct = if margin_used > 0.0 { (u_pnl / margin_used) * 100.0 } else { 0.0 };
-            let pos_str = match self.position_type {
-                PositionType::Long => "LONG ",
-                PositionType::Short => "SHORT",
-                PositionType::None => "NONE ",
-            };
-            let sl_str = self.current_sl_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
-            let tp_str = self.current_tp_price.map(|p| format!("{:.2}", p)).unwrap_or_else(|| "None".to_string());
-            let tag_str = self.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
-            let icon = if u_pnl >= 0.0 { "🟢" } else { "🔴" };
-            info!("📌 [FINAL OPEN POSITION] {} {} [{}] Entry: {:.2} | Now: {:.2} | Size: {:.4} | SL: {} | TP: {} | uPnL: ${:+.2} ({:+.1}% ROE)",
-                  icon, pos_str, tag_str, self.entry_price, current_price, self.position_size, sl_str, tp_str, u_pnl, u_pnl_pct);
-        }
+
+        self.log_open_position("FINAL OPEN POSITION", current_price);
     }
 
     /// Mở vị thế mới (Tôn trọng size_pct & policy từ Action của Strategy)
@@ -502,6 +530,50 @@ impl PaperTrader {
         self.broadcast_account_events(account_tx);
     }
 
+    /// Tính số nến nắm giữ vị thế từ chỉ số bar hoặc chênh lệch thời gian.
+    fn compute_bars_held(&self, exit_timestamp: i64, exit_bar_index: usize) -> usize {
+        let bar_diff = exit_bar_index.saturating_sub(self.entry_bar_index);
+        let duration = exit_timestamp.saturating_sub(self.entry_timestamp);
+        if bar_diff > 0 {
+            bar_diff
+        } else if duration >= 60_000 {
+            (duration / 60_000) as usize
+        } else if duration >= 60 {
+            (duration / 60) as usize
+        } else {
+            1
+        }
+    }
+
+    /// Xác định giá khớp Stop Loss thực tế và ghi log cảnh báo nếu nến mở cửa nhảy gap vượt SL.
+    fn resolve_sl_execution_price(&self, sl: f64, candle_open: f64) -> f64 {
+        let (exec_sl, has_gap) = match self.position_type {
+            PositionType::Long => if candle_open < sl { (candle_open, true) } else { (sl, false) },
+            PositionType::Short => if candle_open > sl { (candle_open, true) } else { (sl, false) },
+            PositionType::None => (sl, false),
+        };
+        if has_gap {
+            let slip_diff = (candle_open - sl).abs();
+            let slip_pct = if self.entry_price > 0.0 {
+                (slip_diff / self.entry_price) * 100.0
+            } else {
+                0.0
+            };
+            warn!(
+                "⚠️ [GAP SLIPPAGE HIT] Symbol: {} | Side: {:?} | Target SL: {} | Candle Open: {} \
+                | Gap Slippage: {} ({:.2}%) | Executed at Open ({}) instead of SL price!",
+                self.symbol,
+                self.position_type,
+                helios::telemetry::format_adaptive_price(sl),
+                helios::telemetry::format_adaptive_price(candle_open),
+                helios::telemetry::format_adaptive_price(slip_diff),
+                slip_pct,
+                helios::telemetry::format_adaptive_price(exec_sl)
+            );
+        }
+        exec_sl
+    }
+
     /// Quét nến real-time xem giá High/Low có chạm Trailing SL hay TP hay không
     pub fn on_candle(
         &mut self, 
@@ -552,48 +624,30 @@ impl PaperTrader {
             let sl = sl_opt.unwrap();
             let tp = tp_opt.unwrap();
             info!(
-                "🛡️ [PESSIMISTIC DUAL-HIT MATCHED] Symbol: {} | Candle: {} | O: {:.2}, H: {:.2}, L: {:.2}, C: {:.2} \
-                | Pos: {:?} @ {:.2} | Both SL: {:.2} and TP: {:.2} hit -> EXECUTED STOP LOSS (1:1 with Backtest Broker)!",
-                self.symbol, candle.timestamp, candle.open, candle.high, candle.low, candle.close,
-                self.position_type, self.entry_price, sl, tp
+                "🛡️ [PESSIMISTIC DUAL-HIT MATCHED] Symbol: {} | Candle: {} | O: {}, H: {}, L: {}, C: {} \
+                | Pos: {:?} @ {} | Both SL: {} and TP: {} hit -> EXECUTED STOP LOSS (1:1 with Backtest Broker)!",
+                self.symbol,
+                candle.timestamp,
+                helios::telemetry::format_adaptive_price(candle.open),
+                helios::telemetry::format_adaptive_price(candle.high),
+                helios::telemetry::format_adaptive_price(candle.low),
+                helios::telemetry::format_adaptive_price(candle.close),
+                self.position_type,
+                helios::telemetry::format_adaptive_price(self.entry_price),
+                helios::telemetry::format_adaptive_price(sl),
+                helios::telemetry::format_adaptive_price(tp)
             );
 
             let is_tsl = self.check_is_tsl(sl);
             let reason = if is_tsl { ExitReason::TrailingStopLoss } else { ExitReason::HardStopLoss };
-            let (exec_sl, has_gap) = match self.position_type {
-                PositionType::Long => if candle.open < sl { (candle.open, true) } else { (sl, false) },
-                PositionType::Short => if candle.open > sl { (candle.open, true) } else { (sl, false) },
-                PositionType::None => (sl, false),
-            };
-            if has_gap {
-                let slip_diff = (candle.open - sl).abs();
-                let slip_pct = (slip_diff / self.entry_price) * 100.0;
-                warn!(
-                    "⚠️ [GAP SLIPPAGE HIT] Symbol: {} | Side: {:?} | Target SL: {:.2} | Candle Open: {:.2} \
-                    | Gap Slippage: {:.2} USDT ({:.2}%) | Executed at Open ({:.2}) instead of SL price!",
-                    self.symbol, self.position_type, sl, candle.open, slip_diff, slip_pct, exec_sl
-                );
-            }
+            let exec_sl = self.resolve_sl_execution_price(sl, candle.open);
             self.close_position(exec_sl, reason, candle.timestamp, bar_index, account_tx);
             return true;
         } else if is_sl_hit {
             let sl = sl_opt.unwrap();
             let is_tsl = self.check_is_tsl(sl);
             let reason = if is_tsl { ExitReason::TrailingStopLoss } else { ExitReason::HardStopLoss };
-            let (exec_sl, has_gap) = match self.position_type {
-                PositionType::Long => if candle.open < sl { (candle.open, true) } else { (sl, false) },
-                PositionType::Short => if candle.open > sl { (candle.open, true) } else { (sl, false) },
-                PositionType::None => (sl, false),
-            };
-            if has_gap {
-                let slip_diff = (candle.open - sl).abs();
-                let slip_pct = (slip_diff / self.entry_price) * 100.0;
-                warn!(
-                    "⚠️ [GAP SLIPPAGE HIT] Symbol: {} | Side: {:?} | Target SL: {:.2} | Candle Open: {:.2} \
-                    | Gap Slippage: {:.2} USDT ({:.2}%) | Executed at Open ({:.2}) instead of SL price!",
-                    self.symbol, self.position_type, sl, candle.open, slip_diff, slip_pct, exec_sl
-                );
-            }
+            let exec_sl = self.resolve_sl_execution_price(sl, candle.open);
             self.close_position(exec_sl, reason, candle.timestamp, bar_index, account_tx);
             return true;
         } else if is_tp_hit {
@@ -651,32 +705,18 @@ impl PaperTrader {
                 }
             }
             Action::ClosePosition { .. } => {
-                let pnl = self.get_unrealized_pnl(current_price);
-                let bar_diff = bar_index.saturating_sub(self.entry_bar_index);
-                let duration = timestamp.saturating_sub(self.entry_timestamp);
-                let bars_held = if bar_diff > 0 {
-                    bar_diff
-                } else if duration >= 60_000 {
-                    (duration / 60_000) as usize
-                } else if duration >= 60 {
-                    (duration / 60) as usize
-                } else {
-                    1
-                };
-                let exit_reason = if pnl > 0.0 {
+                if self.position_type != PositionType::None {
+                    let pnl = self.get_unrealized_pnl(current_price);
+                    let bars_held = self.compute_bars_held(timestamp, bar_index);
                     info!(
-                        "🏆 [TTP TELEMETRY] Strategy signaled ClosePosition with Profit! Held: {} bars | Entry: {:.2} | Current: {:.2} | uPnL: ${:+.2} -> Trailing Take Profit locked",
-                        bars_held, self.entry_price, current_price, pnl
+                        "📤 [STRATEGY SIGNAL CLOSE] StrategySignalClose | Held: {} bars | Entry: {} | Current: {} | uPnL: ${:+.2}",
+                        bars_held,
+                        helios::telemetry::format_adaptive_price(self.entry_price),
+                        helios::telemetry::format_adaptive_price(current_price),
+                        pnl
                     );
-                    ExitReason::TrailingTakeProfit
-                } else {
-                    info!(
-                        "🚨 [STAGNANT TELEMETRY] Strategy signaled ClosePosition! Held: {} bars | Entry: {:.2} | Current: {:.2} | uPnL: ${:+.2}",
-                        bars_held, self.entry_price, current_price, pnl
-                    );
-                    ExitReason::StagnantDecay
-                };
-                self.close_position(current_price, exit_reason, timestamp, bar_index, account_tx);
+                    self.close_position(current_price, ExitReason::StrategySignalClose, timestamp, bar_index, account_tx);
+                }
             }
             Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } => {
                 if new_sl_price.is_some() || new_tp_price.is_some() || self.current_sl_price.is_some() || self.current_tp_price.is_some() {
@@ -1202,6 +1242,95 @@ mod tests {
             "Ngưỡng tương đối phải chặn đứng hành vi lùi SL trên Memecoin mệnh giá $0.00001!"
         );
         assert!(trader.check_is_tsl(0.00000980), "check_is_tsl phải nhận diện đúng TSL trên Memecoin!");
+    }
+
+    #[test]
+    fn test_action_close_position_records_strategy_signal_close_for_profit_and_loss() {
+        let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
+
+        // 1. Trường hợp pnl > 0.0: PHẢI ghi nhận StrategySignalClose (không đoán mò TrailingTakeProfit)
+        trader.process_action(
+            Action::Buy { size: 1.0, limit: None, stop: None, policy: None, tag: Some("TREND_PB".to_string()) },
+            2000.0,
+            1600000000,
+            0,
+            None,
+        );
+        trader.process_action(
+            Action::ClosePosition { portion: 1.0 },
+            2100.0,
+            1600000300,
+            5,
+            None,
+        );
+        assert_eq!(trader.closed_trades.len(), 1);
+        assert!(trader.closed_trades[0].net_pnl > 0.0);
+        assert_eq!(trader.closed_trades[0].exit_reason, ExitReason::StrategySignalClose);
+        assert_ne!(trader.closed_trades[0].exit_reason, ExitReason::TrailingTakeProfit);
+
+        // 2. Trường hợp pnl <= 0.0: PHẢI ghi nhận StrategySignalClose (không đoán mò StagnantDecay)
+        trader.process_action(
+            Action::Sell { size: 1.0, limit: None, stop: None, policy: None, tag: Some("RANGE_OSC".to_string()) },
+            2100.0,
+            1600000600,
+            10,
+            None,
+        );
+        trader.process_action(
+            Action::ClosePosition { portion: 1.0 },
+            2150.0,
+            1600000900,
+            15,
+            None,
+        );
+        assert_eq!(trader.closed_trades.len(), 2);
+        assert!(trader.closed_trades[1].net_pnl <= 0.0);
+        assert_eq!(trader.closed_trades[1].exit_reason, ExitReason::StrategySignalClose);
+        assert_ne!(trader.closed_trades[1].exit_reason, ExitReason::StagnantDecay);
+    }
+
+    #[test]
+    fn test_sub_cent_memecoin_adaptive_price_formatting_no_zero_truncation() {
+        // Xác minh format_adaptive_price bảo toàn độ chính xác cho Memecoin sub-cent < 0.01 (không bị 0.00)
+        let pepe_entry = 0.00001045;
+        let pepe_exit = 0.00001120;
+        let nano_price = 1.23e-9;
+
+        let entry_fmt = helios::telemetry::format_adaptive_price(pepe_entry);
+        let exit_fmt = helios::telemetry::format_adaptive_price(pepe_exit);
+        let nano_fmt = helios::telemetry::format_adaptive_price(nano_price);
+
+        assert_eq!(entry_fmt, "0.00001045");
+        assert_eq!(exit_fmt, "0.00001120");
+        assert_eq!(nano_fmt, "1.230e-9");
+        assert_ne!(entry_fmt, "0.00");
+        assert_ne!(exit_fmt, "0.00");
+
+        // Chạy đầy đủ luồng PaperTrader trên giá Memecoin sub-cent để đảm bảo các hàm log không panic/mất dữ liệu
+        let mut trader = PaperTrader::new("1000PEPEUSDT".to_string(), 1000.0, 0.0);
+        trader.process_action(
+            Action::Buy { size: 1.0, limit: None, stop: None, policy: None, tag: Some("MOM_IGN".to_string()) },
+            pepe_entry,
+            1600000000,
+            0,
+            None,
+        );
+        trader.log_cumulative_report(pepe_exit, "1m");
+        trader.log_all_trades(pepe_exit);
+        trader.process_action(Action::ClosePosition { portion: 1.0 }, pepe_exit, 1600000060, 1, None);
+        trader.log_all_trades(pepe_exit);
+        trader.log_final_summary(pepe_exit);
+
+        assert_eq!(trader.closed_trades.len(), 1);
+        assert_eq!(trader.closed_trades[0].exit_reason, ExitReason::StrategySignalClose);
+        assert_eq!(
+            helios::telemetry::format_adaptive_price(trader.closed_trades[0].entry_price),
+            "0.00001045"
+        );
+        assert_eq!(
+            helios::telemetry::format_adaptive_price(trader.closed_trades[0].exit_price),
+            "0.00001120"
+        );
     }
 }
 

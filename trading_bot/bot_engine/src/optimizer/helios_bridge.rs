@@ -184,8 +184,11 @@ impl HeliosBridge {
                 let mapped_entry_bar = if pos.entry_timestamp > 0 {
                     if !candles.is_empty() && pos.entry_timestamp < candles[0].timestamp {
                         debug!(
-                            "🛡️ [BUFFER SLICED POSITION] Symbol: {} | Entry ts: {} is older than Buffer Start: {} | State Accumulator preserves True High Watermark: {:.2}!",
-                            _symbol, pos.entry_timestamp, candles[0].timestamp, pos.highest_favorable_price
+                            "🛡️ [BUFFER SLICED POSITION] Symbol: {} | Entry ts: {} is older than Buffer Start: {} | State Accumulator preserves True High Watermark: {}!",
+                            _symbol,
+                            pos.entry_timestamp,
+                            candles[0].timestamp,
+                            helios::telemetry::format_adaptive_price(pos.highest_favorable_price)
                         );
                     }
                     match candles.binary_search_by_key(&pos.entry_timestamp, |c| c.timestamp) {

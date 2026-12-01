@@ -1,6 +1,115 @@
 use std::env;
 use dotenv::dotenv;
 
+#[cfg(target_os = "windows")]
+fn read_os_memory_stats() -> Option<(f64, f64)> {
+    #[repr(C)]
+    struct MemoryStatusEx {
+        dw_length: u32,
+        dw_memory_load: u32,
+        ull_total_phys: u64,
+        ull_avail_phys: u64,
+        ull_total_page_file: u64,
+        ull_avail_page_file: u64,
+        ull_total_virtual: u64,
+        ull_avail_virtual: u64,
+        ull_avail_extended_virtual: u64,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+    }
+
+    let mut status = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+
+    // SAFETY: `status` is properly initialized with `dw_length` set to the exact struct size.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
+    if ok == 0 || status.ull_total_phys == 0 {
+        return None;
+    }
+
+    let used_bytes = status.ull_total_phys.saturating_sub(status.ull_avail_phys);
+    let used_pct = (used_bytes as f64 / status.ull_total_phys as f64) * 100.0;
+    let total_ram_gb = status.ull_total_phys as f64 / (1024.0 * 1024.0 * 1024.0);
+    Some((used_pct, total_ram_gb))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_meminfo(contents: &str) -> Option<(f64, f64)> {
+    let mut mem_total_kb: Option<u64> = None;
+    let mut mem_avail_kb: Option<u64> = None;
+    let mut mem_free_kb: Option<u64> = None;
+    let mut buffers_kb: u64 = 0;
+    let mut cached_kb: u64 = 0;
+
+    for line in contents.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(key) = parts.next() else { continue };
+        let Some(val_str) = parts.next() else { continue };
+        let Ok(val) = val_str.parse::<u64>() else { continue };
+        match key {
+            "MemTotal:" => mem_total_kb = Some(val),
+            "MemAvailable:" => mem_avail_kb = Some(val),
+            "MemFree:" => mem_free_kb = Some(val),
+            "Buffers:" => buffers_kb = val,
+            "Cached:" => cached_kb = val,
+            _ => {}
+        }
+    }
+
+    let total_kb = mem_total_kb?;
+    if total_kb == 0 {
+        return None;
+    }
+    let avail_kb = mem_avail_kb.or_else(|| mem_free_kb.map(|f| f + buffers_kb + cached_kb))?;
+    let used_kb = total_kb.saturating_sub(avail_kb);
+    let used_pct = (used_kb as f64 / total_kb as f64) * 100.0;
+    let total_ram_gb = total_kb as f64 / (1024.0 * 1024.0);
+    Some((used_pct, total_ram_gb))
+}
+
+#[cfg(target_os = "linux")]
+fn read_os_memory_stats() -> Option<(f64, f64)> {
+    let contents = std::fs::read_to_string("/proc/meminfo").ok()?;
+    parse_proc_meminfo(&contents)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn read_os_memory_stats() -> Option<(f64, f64)> {
+    None
+}
+
+/// Reads current host physical memory usage percentage in `[0.0, 100.0]`.
+pub fn read_system_memory_pct() -> Option<f64> {
+    read_os_memory_stats().map(|(used_pct, _)| used_pct.clamp(0.0, 100.0))
+}
+
+/// Detects host logical CPU count and physical RAM capacity in GiB.
+///
+/// Falls back to `(4, 16.0)` if OS queries are unavailable.
+pub fn detect_host_hardware() -> (usize, f64) {
+    let total_cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .max(1);
+    let total_ram_gb = read_os_memory_stats()
+        .map(|(_, total_gb)| total_gb)
+        .filter(|gb| gb.is_finite() && *gb > 0.0)
+        .unwrap_or(16.0);
+    (total_cpus, total_ram_gb)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
 pub enum ExecutionMode {
     Paper,       // Giả lập 100% qua PaperTrader ở máy local (Zero-delay hoặc real-time)
@@ -44,6 +153,145 @@ impl AppConfig {
                 .parse()
                 .unwrap_or(4),
         }
+    }
+}
+
+/// Cấu hình phân bổ tài nguyên động (RAM, CPU, Retention) cho Local và Cloud/VPS.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ResourceProfileConfig {
+    /// Số job tối ưu hóa GA được phép chạy đồng thời
+    pub max_concurrent_ga_jobs: usize,
+    /// Số luồng Rayon riêng cấp cho mỗi GA Optimizer pool (chừa luồng cho WS & OS)
+    pub ga_worker_threads: usize,
+    /// Ngưỡng % RAM hệ thống chuyển sang trạng thái Warning (hoãn job GA mới)
+    pub memory_warn_threshold_pct: f64,
+    /// Ngưỡng % RAM hệ thống chuyển sang trạng thái Critical (dừng hàng đợi GA, xả cache)
+    pub memory_critical_threshold_pct: f64,
+    /// Chu kỳ kiểm tra RAM hệ thống (giây)
+    pub memory_check_interval_secs: u64,
+    /// Số nến 1m tối thiểu giữ trong RAM cho mỗi AssetActor
+    pub live_window_min_candles: usize,
+    /// Số ngày lưu giữ dữ liệu nến trong SQLite trước khi dọn dẹp
+    pub db_candle_retention_days: u64,
+    /// Thời gian giữ file cache subtick 1s tạm (giờ)
+    pub subtick_cache_ttl_hours: u64,
+}
+
+impl Default for ResourceProfileConfig {
+    fn default() -> Self {
+        Self {
+            max_concurrent_ga_jobs: 1,
+            ga_worker_threads: 4,
+            memory_warn_threshold_pct: 80.0,
+            memory_critical_threshold_pct: 90.0,
+            memory_check_interval_secs: 15,
+            live_window_min_candles: 14_400,
+            db_candle_retention_days: 35,
+            subtick_cache_ttl_hours: 24,
+        }
+    }
+}
+
+impl ResourceProfileConfig {
+    /// Tự động tính toán cấu hình tài nguyên phù hợp theo số nhân CPU và dung lượng RAM (GiB).
+    ///
+    /// - Máy `<= 8 CPUs` / `<= 16GB`: `max_concurrent_ga_jobs = 1`, `ga_worker_threads = (total_cpus - 2).max(1)`
+    ///   (ví dụ `8 CPUs -> 6`, chừa 2 luồng cho Tokio WS & OS).
+    /// - Máy cấu hình lớn hơn (`16 CPUs / 64GB`...): mở rộng tuyến tính nhưng không vượt quá `total_cpus / 4`.
+    pub fn auto_detect(total_cpus: usize, total_ram_gb: f64) -> Self {
+        let ga_worker_threads = total_cpus.saturating_sub(2).max(1);
+
+        let ram_jobs = if !total_ram_gb.is_finite() || total_ram_gb <= 20.0 {
+            1
+        } else if total_ram_gb <= 40.0 {
+            2
+        } else {
+            (total_ram_gb / 16.0).floor().max(2.0) as usize
+        };
+
+        let max_concurrent_ga_jobs = if total_cpus <= 8 {
+            1
+        } else {
+            ram_jobs.min((total_cpus / 4).max(1)).max(1)
+        };
+
+        Self {
+            max_concurrent_ga_jobs,
+            ga_worker_threads,
+            ..Self::default()
+        }
+    }
+
+    /// Tự động nhận diện phần cứng host hiện tại rồi áp dụng ghi đè từ biến môi trường nếu có.
+    pub fn from_env_or_auto_detect() -> Self {
+        let (total_cpus, total_ram_gb) = detect_host_hardware();
+        Self::from_env_with(total_cpus, total_ram_gb, |key| env::var(key).ok())
+    }
+
+    /// Helper thuần khiết phục vụ cả runtime và unit test (không phụ thuộc state global `env`).
+    pub fn from_env_with<F>(total_cpus: usize, total_ram_gb: f64, lookup: F) -> Self
+    where
+        F: Fn(&str) -> Option<String>,
+    {
+        let mut cfg = Self::auto_detect(total_cpus, total_ram_gb);
+
+        fn parse_env<T: std::str::FromStr>(lookup: &impl Fn(&str) -> Option<String>, key: &str, dst: &mut T) {
+            if let Some(raw) = lookup(key) {
+                if let Ok(parsed) = raw.trim().parse::<T>() {
+                    *dst = parsed;
+                }
+            }
+        }
+
+        parse_env(&lookup, "BOT_MAX_CONCURRENT_GA", &mut cfg.max_concurrent_ga_jobs);
+        parse_env(&lookup, "BOT_GA_THREADS", &mut cfg.ga_worker_threads);
+        parse_env(&lookup, "BOT_MEMORY_WARN_PCT", &mut cfg.memory_warn_threshold_pct);
+        parse_env(&lookup, "BOT_MEMORY_CRITICAL_PCT", &mut cfg.memory_critical_threshold_pct);
+        parse_env(&lookup, "BOT_MEMORY_CHECK_INTERVAL_SECS", &mut cfg.memory_check_interval_secs);
+        parse_env(&lookup, "BOT_LIVE_WINDOW_MIN_CANDLES", &mut cfg.live_window_min_candles);
+        parse_env(&lookup, "BOT_DB_CANDLE_RETENTION_DAYS", &mut cfg.db_candle_retention_days);
+        parse_env(&lookup, "BOT_SUBTICK_CACHE_TTL_HOURS", &mut cfg.subtick_cache_ttl_hours);
+
+        cfg
+    }
+
+    /// Kiểm định tính hợp lệ của toàn bộ tham số tài nguyên.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.max_concurrent_ga_jobs == 0 {
+            return Err("max_concurrent_ga_jobs must be at least 1".to_string());
+        }
+        if self.ga_worker_threads == 0 {
+            return Err("ga_worker_threads must be at least 1".to_string());
+        }
+        if !self.memory_warn_threshold_pct.is_finite()
+            || self.memory_warn_threshold_pct <= 0.0
+            || self.memory_warn_threshold_pct >= 100.0
+        {
+            return Err("memory_warn_threshold_pct must be finite and in (0, 100)".to_string());
+        }
+        if !self.memory_critical_threshold_pct.is_finite()
+            || self.memory_critical_threshold_pct <= 0.0
+            || self.memory_critical_threshold_pct > 100.0
+        {
+            return Err("memory_critical_threshold_pct must be finite and in (0, 100]".to_string());
+        }
+        if self.memory_warn_threshold_pct >= self.memory_critical_threshold_pct {
+            return Err("memory_warn_threshold_pct must be strictly less than memory_critical_threshold_pct".to_string());
+        }
+        if self.memory_check_interval_secs == 0 {
+            return Err("memory_check_interval_secs must be at least 1".to_string());
+        }
+        if self.live_window_min_candles < 1000 {
+            return Err("live_window_min_candles must be at least 1000 for MTF warmup".to_string());
+        }
+        if self.db_candle_retention_days == 0 {
+            return Err("db_candle_retention_days must be at least 1".to_string());
+        }
+        if self.subtick_cache_ttl_hours == 0 {
+            return Err("subtick_cache_ttl_hours must be at least 1".to_string());
+        }
+        Ok(())
     }
 }
 
@@ -95,6 +343,12 @@ impl EngineConfig {
             max_live_mem_candles: candle_count.max(1000),
             ..Self::default()
         }
+    }
+
+    /// Phân giải `ResourceProfileConfig` theo phần cứng thực tế & biến môi trường
+    /// mà không phá vỡ tương thích struct-literal của `EngineConfig`.
+    pub fn resolve_resource_profile(&self) -> ResourceProfileConfig {
+        ResourceProfileConfig::from_env_or_auto_detect()
     }
 
     /// Kiểm định tính hợp lệ của cấu hình
@@ -194,5 +448,81 @@ mod tests {
         assert_eq!(cfg_0d.historical_sync_days, 0);
         assert_eq!(cfg_0d.max_live_mem_candles, 1000);
         assert!(cfg_0d.validate().is_ok());
+    }
+
+    #[test]
+    fn test_resource_profile_auto_detect_profiles() {
+        // 2 CPUs / 4 GB RAM
+        let low = ResourceProfileConfig::auto_detect(2, 4.0);
+        assert_eq!(low.max_concurrent_ga_jobs, 1);
+        assert_eq!(low.ga_worker_threads, 1);
+        assert!(low.validate().is_ok());
+
+        // 8 CPUs / 16 GB RAM (i7-3770)
+        let mid = ResourceProfileConfig::auto_detect(8, 16.0);
+        assert_eq!(mid.max_concurrent_ga_jobs, 1);
+        assert_eq!(mid.ga_worker_threads, 6);
+        assert!(mid.validate().is_ok());
+
+        // 16 CPUs / 64 GB RAM
+        let high = ResourceProfileConfig::auto_detect(16, 64.0);
+        assert_eq!(high.max_concurrent_ga_jobs, 4);
+        assert_eq!(high.ga_worker_threads, 14);
+        assert!(high.validate().is_ok());
+    }
+
+    #[test]
+    fn test_resource_profile_env_override_and_validate() {
+        let cfg = ResourceProfileConfig::from_env_with(8, 16.0, |key| match key {
+            "BOT_MAX_CONCURRENT_GA" => Some("2".to_string()),
+            "BOT_GA_THREADS" => Some("5".to_string()),
+            "BOT_MEMORY_WARN_PCT" => Some("75.5".to_string()),
+            "BOT_MEMORY_CRITICAL_PCT" => Some("88.0".to_string()),
+            "BOT_MEMORY_CHECK_INTERVAL_SECS" => Some("10".to_string()),
+            "BOT_LIVE_WINDOW_MIN_CANDLES" => Some("20000".to_string()),
+            "BOT_DB_CANDLE_RETENTION_DAYS" => Some("45".to_string()),
+            "BOT_SUBTICK_CACHE_TTL_HOURS" => Some("12".to_string()),
+            _ => None,
+        });
+        assert_eq!(cfg.max_concurrent_ga_jobs, 2);
+        assert_eq!(cfg.ga_worker_threads, 5);
+        assert_eq!(cfg.memory_warn_threshold_pct, 75.5);
+        assert_eq!(cfg.memory_critical_threshold_pct, 88.0);
+        assert_eq!(cfg.memory_check_interval_secs, 10);
+        assert_eq!(cfg.live_window_min_candles, 20_000);
+        assert_eq!(cfg.db_candle_retention_days, 45);
+        assert_eq!(cfg.subtick_cache_ttl_hours, 12);
+        assert!(cfg.validate().is_ok());
+
+        // Invalid threshold ordering
+        let mut bad = cfg.clone();
+        bad.memory_warn_threshold_pct = 90.0;
+        bad.memory_critical_threshold_pct = 90.0;
+        assert!(bad.validate().is_err());
+
+        // Invalid zero GA jobs
+        let mut bad_jobs = cfg.clone();
+        bad_jobs.max_concurrent_ga_jobs = 0;
+        assert!(bad_jobs.validate().is_err());
+
+        // Invalid NaN threshold
+        let mut bad_nan = cfg;
+        bad_nan.memory_warn_threshold_pct = f64::NAN;
+        assert!(bad_nan.validate().is_err());
+    }
+
+    #[test]
+    fn test_resource_profile_serde_defaults_and_engine_resolve() {
+        let partial_json = r#"{"max_concurrent_ga_jobs": 2, "ga_worker_threads": 6}"#;
+        let parsed: ResourceProfileConfig =
+            serde_json::from_str(partial_json).expect("partial ResourceProfileConfig JSON must deserialize");
+        assert_eq!(parsed.max_concurrent_ga_jobs, 2);
+        assert_eq!(parsed.ga_worker_threads, 6);
+        assert_eq!(parsed.memory_warn_threshold_pct, 80.0);
+        assert!(parsed.validate().is_ok());
+
+        let engine_cfg = EngineConfig::default();
+        let resolved = engine_cfg.resolve_resource_profile();
+        assert!(resolved.validate().is_ok());
     }
 }

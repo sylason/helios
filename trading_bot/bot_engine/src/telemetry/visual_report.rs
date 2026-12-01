@@ -207,71 +207,162 @@ impl VisualReportGenerator {
         markers.sort_by_key(|m| m.time);
         let markers_json = serde_json::to_string(&markers).unwrap_or_else(|_| "[]".to_string());
 
-        // 6. Chuẩn bị Regime Shading Data (Overlay Histogram — Đủ 4 lớp Gatekeeper Veto)
-        let mut regime_data_json = String::with_capacity(candles.len() * 75);
+        // 6. Chuẩn bị Regime Shading Data (Lớp Nền toàn chiều cao) & 5 Làn Nested-In Scanner Ribbons (Sparse)
+        // Dùng thuật toán gán theo mảng chỉ số O(N + Z) thay vì quét lồng O(N * Z).
+        let n_bars = candles.len();
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum BgKind {
+            None,
+            FlashCrash,
+            Chaos,
+            Flatline,
+            Anomaly,
+            Trending,
+            RangeBound,
+        }
+        impl BgKind {
+            fn priority(self) -> u8 {
+                match self {
+                    BgKind::FlashCrash => 6,
+                    BgKind::Chaos => 5,
+                    BgKind::Flatline => 4,
+                    BgKind::Anomaly => 3,
+                    BgKind::Trending => 2,
+                    BgKind::RangeBound => 2,
+                    BgKind::None => 0,
+                }
+            }
+        }
+
+        let mut bg_kinds = vec![BgKind::None; n_bars];
+        let mut scanner_active_bars: [Vec<bool>; 5] = [
+            vec![false; n_bars],
+            vec![false; n_bars],
+            vec![false; n_bars],
+            vec![false; n_bars],
+            vec![false; n_bars],
+        ];
+
+        for z in &zones {
+            let start_idx = candles.partition_point(|c| c.timestamp < z.start_ts);
+            let end_idx = candles.partition_point(|c| c.timestamp <= z.end_ts);
+            if start_idx >= end_idx || start_idx >= n_bars {
+                continue;
+            }
+            let r = z.reason.as_str();
+            if let Some(s_idx) = if r == "SCANNER_MOMENTUM_IGN" {
+                Some(0)
+            } else if r == "SCANNER_TREND_PB" {
+                Some(1)
+            } else if r == "SCANNER_RANGE_OSC" {
+                Some(2)
+            } else if r == "SCANNER_ABSORPTION" {
+                Some(3)
+            } else if r == "SCANNER_REVERSAL" {
+                Some(4)
+            } else {
+                None
+            } {
+                for flag in &mut scanner_active_bars[s_idx][start_idx..end_idx] {
+                    *flag = true;
+                }
+                continue;
+            }
+
+            let kind = if r.contains("FlashCrash") || r.contains("FLASH_CRASH") {
+                BgKind::FlashCrash
+            } else if r.contains("Chaos") || r.contains("CHAOS") {
+                BgKind::Chaos
+            } else if r.contains("Flatline") || r.contains("FLATLINE") {
+                BgKind::Flatline
+            } else if r.contains("Anomaly") || r.contains("ANOMALY") {
+                BgKind::Anomaly
+            } else if r == "REGIME_TRENDING" {
+                BgKind::Trending
+            } else if r == "REGIME_RANGE_BOUND" {
+                BgKind::RangeBound
+            } else {
+                BgKind::None
+            };
+
+            if kind != BgKind::None {
+                for slot in &mut bg_kinds[start_idx..end_idx] {
+                    if kind.priority() >= slot.priority() {
+                        *slot = kind;
+                    }
+                }
+            }
+        }
+
+        let mut regime_data_json = String::with_capacity(n_bars * 65);
         regime_data_json.push('[');
         let mut flatline_bar_count = 0usize;
         let mut chaos_bar_count = 0usize;
         let mut flash_crash_bar_count = 0usize;
         let mut anomaly_bar_count = 0usize;
+        let mut trending_bar_count = 0usize;
+        let mut range_bound_bar_count = 0usize;
 
         for (idx, c) in candles.iter().enumerate() {
             if idx > 0 {
                 regime_data_json.push(',');
             }
-            let in_flash_crash = zones.iter().any(|z| {
-                (z.reason.contains("FlashCrash") || z.reason.contains("FLASH_CRASH"))
-                    && c.timestamp >= z.start_ts
-                    && c.timestamp <= z.end_ts
-            });
-            let in_chaos = zones.iter().any(|z| {
-                (z.reason.contains("Chaos") || z.reason.contains("CHAOS"))
-                    && c.timestamp >= z.start_ts
-                    && c.timestamp <= z.end_ts
-            });
-            let in_flatline = zones.iter().any(|z| {
-                (z.reason.contains("Flatline") || z.reason.contains("FLATLINE"))
-                    && c.timestamp >= z.start_ts
-                    && c.timestamp <= z.end_ts
-            });
-            let in_anomaly = zones.iter().any(|z| {
-                (z.reason.contains("Anomaly") || z.reason.contains("ANOMALY"))
-                    && c.timestamp >= z.start_ts
-                    && c.timestamp <= z.end_ts
-            });
-
-            if in_flash_crash {
-                flash_crash_bar_count += 1;
-                regime_data_json.push_str(&format!(
-                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(245, 158, 11, 0.30)\"}}",
-                    c.timestamp / 1000
-                ));
-            } else if in_chaos {
-                chaos_bar_count += 1;
-                regime_data_json.push_str(&format!(
-                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(239, 68, 68, 0.28)\"}}",
-                    c.timestamp / 1000
-                ));
-            } else if in_flatline {
-                flatline_bar_count += 1;
-                regime_data_json.push_str(&format!(
-                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(100, 116, 139, 0.28)\"}}",
-                    c.timestamp / 1000
-                ));
-            } else if in_anomaly {
-                anomaly_bar_count += 1;
-                regime_data_json.push_str(&format!(
-                    "{{\"time\":{},\"value\":1,\"color\":\"rgba(168, 85, 247, 0.30)\"}}",
-                    c.timestamp / 1000
-                ));
-            } else {
-                regime_data_json.push_str(&format!(
-                    "{{\"time\":{},\"value\":0,\"color\":\"transparent\"}}",
-                    c.timestamp / 1000
-                ));
-            }
+            let (val, color) = match bg_kinds[idx] {
+                BgKind::FlashCrash => {
+                    flash_crash_bar_count += 1;
+                    (1, "rgba(245, 158, 11, 0.30)")
+                }
+                BgKind::Chaos => {
+                    chaos_bar_count += 1;
+                    (1, "rgba(249, 115, 22, 0.28)")
+                }
+                BgKind::Flatline => {
+                    flatline_bar_count += 1;
+                    (1, "rgba(100, 116, 139, 0.28)")
+                }
+                BgKind::Anomaly => {
+                    anomaly_bar_count += 1;
+                    (1, "rgba(168, 85, 247, 0.30)")
+                }
+                BgKind::Trending => {
+                    trending_bar_count += 1;
+                    (1, "rgba(34, 197, 94, 0.14)")
+                }
+                BgKind::RangeBound => {
+                    range_bound_bar_count += 1;
+                    (1, "rgba(239, 68, 68, 0.13)")
+                }
+                BgKind::None => (0, "transparent"),
+            };
+            regime_data_json.push_str(&format!(
+                "{{\"time\":{},\"value\":{},\"color\":\"{}\"}}",
+                c.timestamp / 1000,
+                val,
+                color
+            ));
         }
         regime_data_json.push(']');
+
+        let build_sparse_ribbon_json = |flags: &[bool]| -> String {
+            let mut s = String::from("[");
+            let mut first = true;
+            for (idx, c) in candles.iter().enumerate() {
+                if flags[idx] {
+                    if !first {
+                        s.push(',');
+                    }
+                    first = false;
+                    s.push_str(&format!("{{\"time\":{},\"value\":1}}", c.timestamp / 1000));
+                }
+            }
+            s.push(']');
+            s
+        };
+        let mom_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[0]);
+        let trend_pb_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[1]);
+        let range_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[2]);
+        let abs_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[3]);
+        let rev_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[4]);
 
         // 7. Chuẩn bị Equity Curve (Step-wise qua từng trade)
         #[derive(Serialize)]
@@ -398,11 +489,33 @@ r#"<!DOCTYPE html>
             font-size: 13px;
         }}
         .dot {{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }}
+        .dot-trending {{ background-color: #22c55e; }}
+        .dot-rangebound {{ background-color: #ef4444; }}
         .dot-flatline {{ background-color: #64748b; }}
-        .dot-chaos {{ background-color: #ef4444; }}
+        .dot-chaos {{ background-color: #f97316; }}
         .dot-flashcrash {{ background-color: #f59e0b; }}
         .dot-anomaly {{ background-color: #a855f7; }}
         .dot-trade {{ background-color: #22c55e; }}
+        .layer-toggles {{
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            align-items: center;
+            font-size: 12px;
+            color: #cbd5e1;
+            margin-bottom: 10px;
+            padding: 8px 12px;
+            background: #0f172a;
+            border-radius: 8px;
+            border: 1px solid #334155;
+        }}
+        .layer-toggles label {{
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+            user-select: none;
+        }}
 
         .stats-grid {{
             display: grid;
@@ -483,6 +596,8 @@ r#"<!DOCTYPE html>
             <div class="meta">Asset: <b>{symbol}</b> | OOS Span: <b>{start_time_str}</b> &rarr; <b>{end_time_str}</b> | Bars: <b>{candles_len}</b></div>
         </div>
         <div class="badge-regime">
+            <span><span class="dot dot-trending"></span>Trending ({trending_bar_count} bars / {trending_pct:.1}%)</span>
+            <span><span class="dot dot-rangebound"></span>RangeBound ({range_bound_bar_count} bars / {range_bound_pct:.1}%)</span>
             <span><span class="dot dot-flashcrash"></span>FlashCrash Frozen ({flash_crash_bar_count} bars / {flash_crash_hours:.1}h)</span>
             <span><span class="dot dot-flatline"></span>Flatline Protected ({flatline_bar_count} bars / {flatline_hours:.1}h)</span>
             <span><span class="dot dot-chaos"></span>Chaos Whipsaw ({chaos_bar_count} bars / {chaos_hours:.1}h)</span>
@@ -527,6 +642,15 @@ r#"<!DOCTYPE html>
             <span>📈 OOS CANDLESTICK CANVAS, REGIME SHADING & TRADE ORDERS</span>
             <span style="font-size:12px;color:#94a3b8;">Click vào dòng lệnh ở bảng bên dưới để Zoom nhanh đến lệnh</span>
         </div>
+        <div class="layer-toggles">
+            <span><b>Lớp màu:</b></span>
+            <label><input type="checkbox" checked onchange="regimeSeries.applyOptions({{visible: this.checked}})"> Nền Regime (Xanh=Trending, Đỏ=Range, Cam=Chaos)</label>
+            <label style="color:#38bdf8;"><input type="checkbox" checked onchange="momSeries.applyOptions({{visible: this.checked}})"> Momentum</label>
+            <label style="color:#2dd4bf;"><input type="checkbox" checked onchange="tpbSeries.applyOptions({{visible: this.checked}})"> TrendPB</label>
+            <label style="color:#f472b6;"><input type="checkbox" checked onchange="rngSeries.applyOptions({{visible: this.checked}})"> RangeOsc</label>
+            <label style="color:#a3e635;"><input type="checkbox" checked onchange="absSeries.applyOptions({{visible: this.checked}})"> Absorption</label>
+            <label style="color:#c084fc;"><input type="checkbox" checked onchange="revSeries.applyOptions({{visible: this.checked}})"> Reversal</label>
+        </div>
         <div id="candlestickChart"></div>
         <div class="chart-title" style="margin-top:16px;">
             <span>💰 SUBPLOT: COMPOUNDING EQUITY CURVE (${initial_cash:.2} &rarr; ${final_equity:.2})</span>
@@ -565,6 +689,11 @@ r#"<!DOCTYPE html>
         const candleData = {candle_data_json};
         const volumeData = {volume_data_json};
         const regimeData = {regime_data_json};
+        const momRibbonData = {mom_ribbon_json};
+        const tpbRibbonData = {trend_pb_ribbon_json};
+        const rngRibbonData = {range_ribbon_json};
+        const absRibbonData = {abs_ribbon_json};
+        const revRibbonData = {rev_ribbon_json};
         const markersData = {markers_json};
         const equityData = {equity_data_json};
 
@@ -602,6 +731,26 @@ r#"<!DOCTYPE html>
             visible: false,
         }});
         regimeSeries.setData(regimeData);
+
+        // 5 Làn Nested-In Scanner Ribbons (mảnh 4% ở đáy chart, không che nền Regime)
+        function addRibbonSeries(id, color, topMargin, bottomMargin, data) {{
+            const s = mainChart.addHistogramSeries({{
+                priceScaleId: id,
+                color: color,
+                priceFormat: {{ type: 'custom', formatter: () => '' }},
+            }});
+            mainChart.priceScale(id).applyOptions({{
+                scaleMargins: {{ top: topMargin, bottom: bottomMargin }},
+                visible: false,
+            }});
+            s.setData(data);
+            return s;
+        }}
+        const momSeries = addRibbonSeries('rib_mom', 'rgba(56, 189, 248, 0.85)', 0.78, 0.17, momRibbonData);
+        const tpbSeries = addRibbonSeries('rib_tpb', 'rgba(45, 212, 191, 0.85)', 0.83, 0.12, tpbRibbonData);
+        const rngSeries = addRibbonSeries('rib_rng', 'rgba(244, 114, 182, 0.85)', 0.88, 0.07, rngRibbonData);
+        const absSeries = addRibbonSeries('rib_abs', 'rgba(163, 230, 53, 0.85)', 0.93, 0.03, absRibbonData);
+        const revSeries = addRibbonSeries('rib_rev', 'rgba(192, 132, 252, 0.85)', 0.97, 0.00, revRibbonData);
 
         // Candlestick Series (Adaptive priceFormat cho mọi asset từ BTC -> Forex -> Memecoin)
         const candleSeries = mainChart.addCandlestickSeries({{
@@ -686,6 +835,10 @@ r#"<!DOCTYPE html>
             start_time_str = start_time_str,
             end_time_str = end_time_str,
             candles_len = candles.len(),
+            trending_bar_count = trending_bar_count,
+            trending_pct = if n_bars > 0 { (trending_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            range_bound_bar_count = range_bound_bar_count,
+            range_bound_pct = if n_bars > 0 { (range_bound_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
             flatline_bar_count = flatline_bar_count,
             flatline_hours = flatline_bar_count as f64 / 60.0,
             chaos_bar_count = chaos_bar_count,
@@ -710,6 +863,11 @@ r#"<!DOCTYPE html>
             candle_data_json = candle_data_json,
             volume_data_json = volume_data_json,
             regime_data_json = regime_data_json,
+            mom_ribbon_json = mom_ribbon_json,
+            trend_pb_ribbon_json = trend_pb_ribbon_json,
+            range_ribbon_json = range_ribbon_json,
+            abs_ribbon_json = abs_ribbon_json,
+            rev_ribbon_json = rev_ribbon_json,
             markers_json = markers_json,
             equity_data_json = equity_data_json,
         );

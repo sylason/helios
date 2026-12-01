@@ -45,6 +45,7 @@ thiserror = "1.0"
 anyhow = "1.0.103"
 rust_decimal = "1.42.1"
 mimalloc = { version = "0.1", default-features = false }
+rayon = "1.10.0"
 
 
 [profile.release]
