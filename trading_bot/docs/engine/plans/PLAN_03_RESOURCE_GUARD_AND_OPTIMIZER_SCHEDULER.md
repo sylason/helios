@@ -1,103 +1,76 @@
-# 💻 PLAN 03: QUẢN TRỊ RAM/CPU CẤU HÌNH ĐỘNG (`ResourceProfileConfig`), `OptimizerScheduler` & `MemoryGuard`
+# 💻 PLAN 03: QUẢN TRỊ RAM/CPU ĐỘNG (`ResourceProfileConfig`), `OptimizerScheduler`, `MemoryGuard` & SỬA LOG SAI
 
-> **Thuộc Chủ đề:** Chủ đề 5 (Quản trị RAM, CPU & Chống BSOD — Cấu hình động cho cả Local `i7-3770 / 16GB` lẫn VPS/Cloud)
-> **Wave thực thi (Swarm):** **Wave 1** *(Chạy song song với Plan 02 — Zero File Collision!)*
+> **Thuộc Chủ đề:** Chủ đề 5 (Quản trị RAM, CPU & Chống BSOD — Cấu hình động cho cả Local `i7-3770 / 16GB` lẫn VPS/Cloud) + **Cụm Sửa Log Sai (`bot_engine`)**
+> **Trạng thái cập nhật:** Đã **GỠ `prospector_runner.rs`** ra khỏi Plan này để bảo đảm **0% xung đột WIP** (`asset_actor.rs`, `prospector_runner.rs`, `helios/*` giữ nguyên hoàn toàn). Việc nối `OptimizerScheduler` vào `prospector_runner.rs` sẽ thực hiện ở bước hậu-WIP.
 > **Tài liệu Spec gốc:** [`docs/engine/TOPIC_5_MEMORY_CPU_ANTI_BSOD.md`](../TOPIC_5_MEMORY_CPU_ANTI_BSOD.md)
-> **File Ownership độc quyền:**
-> - `[MODIFY]` `trading_bot/bot_engine/Cargo.toml` (thêm `sysinfo`, `rayon` nếu chưa có trực tiếp)
-> - `[MODIFY]` `trading_bot/bot_engine/src/main.rs` (kích hoạt `#[global_allocator] mimalloc`)
+> **File Ownership độc quyền (Nhóm 1 — Tài nguyên & Memory):**
+> - `[MODIFY]` `trading_bot/bot_engine/Cargo.toml` *(đã có `mimalloc`; thêm `rayon = "1.10.0"`, kiểm tra thêm `sysinfo = "0.32"` hoặc đọc RAM OS an toàn qua `windows-sys` nếu offline)*
 > - `[MODIFY]` `trading_bot/bot_engine/src/models/config.rs` (thêm `ResourceProfileConfig`)
-> - `[NEW]` `trading_bot/bot_engine/src/optimizer/scheduler.rs` (`OptimizerScheduler`)
 > - `[NEW]` `trading_bot/bot_engine/src/telemetry/memory_guard.rs` (`MemoryGuard`)
-> - `[MODIFY]` `trading_bot/bot_engine/src/optimizer/prospector_runner.rs` (sửa lỗi WFE fail-open + dùng Rayon pool riêng)
+> - `[NEW]` `trading_bot/bot_engine/src/optimizer/scheduler.rs` (`OptimizerScheduler`) + `[MODIFY]` `optimizer/mod.rs`
+> **File Ownership độc quyền (Nhóm 2 — Sửa toàn bộ log sai & chuẩn hóa `mimalloc` + `Dual-Logging`):**
+> - `[NEW]` `trading_bot/bot_engine/src/telemetry/logging.rs` (`init_dual_logging` dùng chung) + `[MODIFY]` `telemetry/mod.rs`
+> - `[MODIFY]` `trading_bot/bot_engine/src/main.rs` (gắn `#[global_allocator] mimalloc` + bỏ `Level::DEBUG` toàn cục, dùng `init_dual_logging`)
+> - `[MODIFY]` `trading_bot/bot_engine/examples/common/mod.rs` (ủy quyền về `bot_engine::telemetry::logging::init_dual_logging`, chuẩn DRY)
+> - `[MODIFY]` `trading_bot/bot_engine/src/execution/paper_trader.rs` (đổi `{:.2}` sang `format_adaptive_price` + sửa log đoán mò sai `Action::ClosePosition`)
+> - `[MODIFY]` `trading_bot/bot_engine/src/execution/live_engine.rs` (sửa dòng 143 `{:.2}` ➔ `format_adaptive_price`)
+> - `[MODIFY]` `trading_bot/bot_engine/src/optimizer/helios_bridge.rs` (sửa dòng 187 `{:.2}` ➔ `format_adaptive_price`)
 
 ---
 
 ## 1. Mục Tiêu
 
-1. **Kích hoạt thật `mimalloc`** (hiện có trong `Cargo.toml` nhưng chưa gắn `#[global_allocator]`).
-2. **Tạo `ResourceProfileConfig` cấu hình động** (đọc từ file config / `.env` / tự phát hiện phần cứng `Auto-Detect` — KHÔNG hardcode cứng thông số máy local):
-   - Trên máy `i7-3770 (8 CPUs / 16GB RAM)`: mặc định tự tính `max_concurrent_ga_jobs = 1`, `ga_worker_threads = 6` (luôn chừa 2 luồng cho WebSocket & Windows).
-   - Khi deploy Cloud/VPS 32–64GB RAM hay nâng cấp máy: người dùng dễ dàng ghi đè qua config hoặc để `Auto-Detect` tự mở rộng!
-3. **Tạo `OptimizerScheduler`** điều phối hàng đợi GA tuần tự/giới hạn bằng `Semaphore` + Rayon `ThreadPool` riêng + tự động `drop()` toàn bộ dữ liệu 30 ngày ngay khi xong mỗi job.
-4. **Tạo `MemoryGuard`** (`sysinfo`, quét định kỳ) bảo vệ 2 ngưỡng Vàng (80%) & Đỏ (90%) chống BSOD.
-5. **Sửa lỗi WFE fail-open** tại `prospector_runner.rs:493-497` và đồng bộ khóa thống kê `"max_drawdown"`.
+1. **Bảo vệ máy `i7-3770 / 8 CPUs / 16GB RAM` (và mở rộng linh hoạt trên Cloud/VPS):**
+   - Gắn thật **`#[global_allocator] mimalloc::MiMalloc`** vào `main.rs` *(trong `examples/walk_forward_smart_seed.rs` đã có sẵn từ commit `892a59a0`)*.
+   - Thêm **`ResourceProfileConfig`** hỗ trợ `Auto-Detect` phần cứng (trên `8 CPUs / 16GB`: tự chọn `max_concurrent_ga_jobs = 1`, `ga_worker_threads = 6`, chừa 2 luồng cho WS & OS) + cho phép ghi đè qua biến môi trường (`BOT_MAX_CONCURRENT_GA`, `BOT_GA_THREADS`, ...) hoặc file config.
+   - Tạo **`OptimizerScheduler`** (`Semaphore` + Rayon `ThreadPool` riêng + chống xếp trùng 2 job cùng symbol + tự dừng khi `MemoryGuard` báo Warning/Critical).
+   - Tạo **`MemoryGuard`** theo dõi `% RAM` hệ thống (ngưỡng Vàng `80%`, ngưỡng Đỏ `90%`) xuất qua `tokio::sync::watch` (0-lock).
+2. **Dọn sạch toàn bộ chỗ viết log sai trong `bot_engine` (0% đụng WIP):**
+   - Xóa lỗi bão log `Level::DEBUG` toàn cục ở `main.rs:38` bằng helper dùng chung `telemetry::logging::init_dual_logging` (tách `system.log` + `trades.log` + Console, khóa `helios=warn`, `bot_engine=info`, `quant_telemetry=info`).
+   - Sửa toàn bộ `{:.2}` cứng giá tài sản trong `paper_trader.rs`, `live_engine.rs:143`, `helios_bridge.rs:187` sang `helios::telemetry::format_adaptive_price(...)` để không bị `0.00` trên Memecoin hay mất pip trên Forex.
+   - Sửa log đoán mò sai bản chất tại `paper_trader.rs:666–678`: khi Strategy phát `Action::ClosePosition`, **KHÔNG tự bịa nhãn `🏆 [TTP TELEMETRY] ... Trailing Take Profit locked` hoặc `STAGNANT TELEMETRY`** theo dấu PnL; ghi trung thực `StrategySignalClose` kèm PnL thực.
 
 ---
 
 ## 2. Chi Tiết Thay Đổi Đề Xuất
 
-### `[MODIFY]` `trading_bot/bot_engine/Cargo.toml` & `src/main.rs`
-- Thêm `sysinfo = "0.32"` (chỉ bật feature memory/cpu tối giản) và `rayon = "1.10"` vào `Cargo.toml`.
-- Ở đầu `src/main.rs` (và các binary examples chính như `walk_forward_smart_seed.rs`):
-  ```rust
-  #[global_allocator]
-  static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-  ```
+### Phần A: Quản Trị Tài Nguyên (`config.rs`, `memory_guard.rs`, `scheduler.rs`, `Cargo.toml`)
+- `Cargo.toml`: Thêm `rayon = "1.10.0"` và `sysinfo = "0.32"` *(trường hợp môi trường mạng chặn crates.io, fallback đo RAM qua `windows-sys` `GlobalMemoryStatusEx` / `/proc/meminfo` không cần tải thêm crate mới!)*.
+- `models/config.rs`:
+  - `ResourceProfileConfig { max_concurrent_ga_jobs, ga_worker_threads, memory_warn_threshold_pct, memory_critical_threshold_pct, memory_check_interval_secs, live_window_min_candles, db_candle_retention_days, subtick_cache_ttl_hours }`.
+  - `auto_detect(total_cpus: usize, total_ram_gb: f64)` + `from_env_or_auto_detect()` + `validate()`.
+- `telemetry/memory_guard.rs`:
+  - `MemoryHealthState { Normal, Warning { used_pct }, Critical { used_pct } }`.
+  - Hàm thuần `evaluate_threshold(used_pct, warn_pct, crit_pct)` + vòng lặp nền xuất `watch::Receiver<MemoryHealthState>`.
+- `optimizer/scheduler.rs`:
+  - `OptimizerScheduler::new(cfg, memory_rx)` tạo `Semaphore(max_concurrent_ga_jobs)` + `rayon::ThreadPoolBuilder::new().num_threads(ga_worker_threads)`.
+  - `submit_job(job_key: String, task)` chống xếp trùng cùng `job_key`, hoãn nhận job mới khi `MemoryHealthState` là `Warning`/`Critical`, thực thi bên trong `rayon_pool.install(...)` và tự giải phóng RAM ngay khi kết thúc.
 
-### `[MODIFY]` `trading_bot/bot_engine/src/models/config.rs`
-- Thêm struct **`ResourceProfileConfig`** hỗ trợ `Serialize, Deserialize` + `from_env_or_auto_detect()`:
-  ```rust
-  #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-  pub struct ResourceProfileConfig {
-      pub max_concurrent_ga_jobs: usize,        // Override: BOT_MAX_CONCURRENT_GA
-      pub ga_worker_threads: usize,             // Override: BOT_GA_THREADS
-      pub memory_warn_threshold_pct: f64,       // Mặc định 80.0
-      pub memory_critical_threshold_pct: f64,   // Mặc định 90.0
-      pub memory_check_interval_secs: u64,      // Mặc định 15
-      pub live_window_min_candles: usize,       // Mặc định 14_400 (10 ngày = 60 nến 4h)
-      pub db_candle_retention_days: u64,        // Mặc định 35
-      pub subtick_cache_ttl_hours: u64,         // Mặc định 24
-  }
-  ```
-- Hàm `ResourceProfileConfig::auto_detect(total_cpus: usize, total_ram_gb: f64)`:
-  - `ga_worker_threads = total_cpus.saturating_sub(2).max(1)` (trên 8 CPUs = `6`).
-  - `max_concurrent_ga_jobs = if total_ram_gb <= 20.0 { 1 } else if total_ram_gb <= 40.0 { 2 } else { (total_ram_gb / 16.0).floor() as usize }`.
-  - Hỗ trợ đọc đè từ biến môi trường (`BOT_MAX_CONCURRENT_GA`, `BOT_GA_THREADS`, `BOT_MEM_WARN_PCT`, `BOT_MEM_CRIT_PCT`, `BOT_LIVE_WINDOW_CANDLES`) hoặc nạp từ file JSON/TOML.
-- Thêm `validate()` kiểm tra `0 < warn_pct < critical_pct <= 98.0`, `ga_worker_threads >= 1`, `max_concurrent_ga_jobs >= 1`.
-
-### `[NEW]` `trading_bot/bot_engine/src/telemetry/memory_guard.rs`
-- Định nghĩa `MemoryHealthState { Normal, Warning { used_pct }, Critical { used_pct } }`.
-- Chạy vòng lặp nền (`tokio::spawn`) mỗi `memory_check_interval_secs`, xuất trạng thái qua `tokio::sync::watch::Receiver<MemoryHealthState>` (Zero-lock, mọi module đọc `O(1)`).
-- Có hàm `evaluate_threshold(used_pct, warn_pct, crit_pct)` tách thuần để unit test dễ dàng không phụ thuộc RAM máy thật.
-
-### `[NEW]` `trading_bot/bot_engine/src/optimizer/scheduler.rs`
-- Tạo **`OptimizerScheduler`**:
-  - Sở hữu `Arc<tokio::sync::Semaphore>` khởi tạo bằng `cfg.max_concurrent_ga_jobs`.
-  - Sở hữu `Arc<rayon::ThreadPool>` khởi tạo bằng `ThreadPoolBuilder::new().num_threads(cfg.ga_worker_threads)`.
-  - Nhận `watch::Receiver<MemoryHealthState>` từ `MemoryGuard`:
-    - Nếu `Warning` hoặc `Critical` ➔ **trì hoãn** không rút thêm job GA mới (log `warn!`), chờ đến khi RAM hạ dưới `warn_pct` (hoặc trả `Err(OptimizerDeferredDueToMemory)` để chu kỳ sau thử lại).
-  - Đảm bảo **chống chạy trùng 1 cặp**: duy trì `HashSet<AssetKey>` đang chạy/chờ; nếu cặp đó đã nằm trong hàng đợi thì gộp yêu cầu, không xếp 2 job giống nhau!
-  - Chạy GA bên trong `tokio::task::spawn_blocking` + `rayon_pool.install(|| ...)` ➔ xong việc tự động `drop` toàn bộ `Vec<Candle>` 43,200 nến trước khi thả permit `Semaphore`.
-
-### `[MODIFY]` `trading_bot/bot_engine/src/optimizer/prospector_runner.rs`
-- **Sửa lỗi WFE fail-open (`prospector_runner.rs:493-497`):** Khi hàm đánh giá WFE trả về `Err(e)` ➔ **BẮT BUỘC từ chối triển khai ứng viên (`return Ok(None)` hoặc `Err`)**, tuyệt đối không deploy DNA chưa qua kiểm định!
-- **Sửa khóa thống kê:** Chuẩn hóa truy xuất `"Max DD %"` / `"max_drawdown"` đồng bộ 1 nguồn với `ferro_trade::stats::Stats`.
-- Loại bỏ tham số bỏ không `_cfg: &FitnessConfig` bằng cách truyền thật vào `Prospector`.
+### Phần B: Sửa Toàn Bộ Chỗ Viết Log Sai (`logging.rs`, `main.rs`, `common/mod.rs`, `paper_trader.rs`, `live_engine.rs`, `helios_bridge.rs`)
+1. **`telemetry/logging.rs` + `telemetry/mod.rs`:**
+   - Cung cấp `DualLoggingGuards { _system, _trades, log_dir }` và `init_dual_logging(log_root: &str, strategy_id: &str, console_bins: &[&str]) -> Result<DualLoggingGuards, Box<dyn Error>>`.
+   - Cấu hình `EnvFilter` chuẩn 3 lớp (`stdout`, `system.log`, `trades.log`): mặc định `helios=warn`, `bot_engine=info`, `quant_telemetry=info`, chặn toàn bộ log DEBUG của `binance_sdk`/`reqwest`/`hyper`.
+   - Lưu ý quan trọng: dùng `try_init()` (bỏ qua nếu đã init ở unit tests) thay vì `.init()` panic khi chạy nhiều test!
+2. **`main.rs` & `examples/common/mod.rs`:**
+   - `main.rs`: Gắn `#[global_allocator] static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;` và thay đoạn `Level::DEBUG` (dòng 32–41) bằng `bot_engine::telemetry::logging::init_dual_logging("logs", strategy_id, &["bot_engine"])` (hoặc tên binary `bot_engine`).
+   - `examples/common/mod.rs`: Giữ nguyên API `init_logging` / `init_dual_logging`, ủy quyền xuống `bot_engine::telemetry::logging::init_dual_logging` (không trùng code).
+3. **`paper_trader.rs`:**
+   - Thay `{:.2}` bằng `helios::telemetry::format_adaptive_price(...)` tại các dòng `159–160` (`log_cumulative_report`), `295` (`close_position`), `366–370` (`log_all_trades`), `402–403` (`log_final_summary` bảng tổng kết — giữ căn lề bảng đều), `416–420` (`FINAL OPEN POSITION`), `555–556` (`PESSIMISTIC DUAL-HIT`), `572–573` & `592–593` (`GAP SLIPPAGE HIT`).
+   - Dòng `666–678` (`Action::ClosePosition`): thay bằng log trung thực `StrategySignalClose` + `format_adaptive_price` cho `entry_price` & `current_price`, gán `ExitReason::StrategySignalClose` (không đoán mò nhãn `TTP` hay `STAGNANT` theo dấu PnL!).
+4. **`live_engine.rs` & `helios_bridge.rs`:**
+   - `live_engine.rs:143`: Đổi `Entry: {:.2} | Exit: {:.2}` sang `format_adaptive_price(...)`.
+   - `helios_bridge.rs:187`: Đổi `True High Watermark: {:.2}` sang `format_adaptive_price(...)`.
 
 ---
 
-## 3. Edge Cases Cần Kiểm Tra
+## 3. Kế Hoạch Kiểm Thử (Verification Plan)
 
-- Máy chỉ có 2 CPU (VPS nhỏ): `total_cpus.saturating_sub(2).max(1)` phải trả về `1`, không bao giờ bằng `0` gây panic Rayon!
-- RAM chạm 85% (`Warning`) khi 3 cặp cùng gửi yêu cầu Re-Opt ➔ cả 3 đều bị hoãn sạch sẽ, Live WebSocket vẫn hoạt động bình thường.
-- Cùng 1 cặp gửi yêu cầu Re-Opt 2 lần liên tiếp trong lúc job 1 đang chạy ➔ `OptimizerScheduler` loại bỏ trùng lặp.
-
----
-
-## 4. Kế Hoạch Kiểm Thử (Verification Plan)
-
-### Automated Tests
-1. `test_resource_profile_auto_detect_i7_16gb` (8 CPUs, 16GB ➔ `jobs=1, threads=6`).
-2. `test_resource_profile_auto_detect_cloud_64gb` (16 CPUs, 64GB ➔ `jobs=4, threads=14`) & test env override.
-3. `test_resource_profile_tiny_vps_2cpu_never_zero_threads`.
-4. `test_memory_guard_thresholds_normal_warning_critical`.
-5. `test_optimizer_scheduler_enforces_concurrency_limit_and_dedup`.
-6. `test_prospector_runner_wfe_error_fails_closed`.
-
-Lệnh chạy kiểm chứng:
 ```powershell
-cargo test --manifest-path E:\Projects\Automations\trading_backtest\trading_bot\bot_engine\Cargo.toml --lib models::config --jobs 1
-cargo test --manifest-path E:\Projects\Automations\trading_backtest\trading_bot\bot_engine\Cargo.toml --lib telemetry::memory_guard --jobs 1
-cargo test --manifest-path E:\Projects\Automations\trading_backtest\trading_bot\bot_engine\Cargo.toml --lib optimizer::scheduler --jobs 1
+cargo test --manifest-path E:\Projects\Automations\trading_backtest\trading_bot\bot_engine\Cargo.toml --lib --jobs 1
+cargo check --manifest-path E:\Projects\Automations\trading_backtest\trading_bot\bot_engine\Cargo.toml --bins --examples --jobs 1
 ```
+- Bắt buộc có unit tests mới cho:
+  - `ResourceProfileConfig::auto_detect` (`8 CPUs / 16GB`, `16 CPUs / 64GB`, `2 CPUs / 4GB`) + env override + `validate()`.
+  - `MemoryGuard` thresholds (`Normal` / `Warning` / `Critical`).
+  - `OptimizerScheduler` giới hạn song song & chống trùng `job_key` & hoãn khi `MemoryWarning`.
+  - `paper_trader`: test log/close của `Action::ClosePosition` không còn gán nhầm `TrailingTakeProfit` khi có PnL dương, và format đúng giá Memecoin sub-cent `< 0.01`.

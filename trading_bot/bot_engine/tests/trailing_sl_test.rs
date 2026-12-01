@@ -10,7 +10,7 @@ fn get_mock_dna() -> Vec<f64> {
     use helios::config::HeliosConfigV3;
     let defs = HeliosConfigV3::parameter_defs();
     defs.into_iter().map(|(name, def)| {
-        if name.contains("max_stagnant_hold_mins") {
+        if name.contains("max_stagnant_bars") {
             return 180.0;
         }
         match def {

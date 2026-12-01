@@ -729,7 +729,7 @@ impl AssetActor {
             self.symbol, context, fitness, dna_slice.len()
         );
         info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock(Trend:{:.0}%/Rev:{:.0}%) | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
+            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock(Trend:{:.0}%/Rev:{:.0}%) | ChaosTighten: {:.0}% | Stag: {}b | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
             stop.trend_be_trigger_r,
             stop.reversion_be_trigger_r,
             stop.trend_lock_r,
@@ -737,14 +737,14 @@ impl AssetActor {
             stop.trend_max_lock_ratio * 100.0,
             stop.reversion_max_lock_ratio * 100.0,
             stop.chaos_tighten_strength * 100.0,
-            stop.max_stagnant_hold_mins,
+            stop.max_stagnant_bars,
             mr.min_trending_er,
             mr.min_trending_adx,
             mr.min_natr_friction_mult,
             mr.chaos_veto_threshold
         );
         info!(
-            "🧬 [DNA INDICATORS] MacroTF: {} | NATR: {} | ADX: {} | KamaT: {}/{} | KamaR: {}/{} | BB: {}({}/{:.2}) | BBMom: {}({}/{:.2}) | AtrSL: {}({}) | AtrSig: {}({}) | MicroChaos: {} | PZ_T: {} | PZ_R: {} | VolZ: {} | Cooldown: {}",
+            "🧬 [DNA INDICATORS] MacroTF: {} | NATR: {} | ADX: {} | KamaT: {}/{} | KamaR: {}/{} | BB: {}({}/{:.2}) | BBMom: {}({}/{:.2}) | AtrSL: Base({}) | AtrSig: {}({}) | MicroChaos: {} | PZ_T: {} | PZ_R: {} | VolZ: {} | Cooldown: {}",
             ind.macro_timeframe,
             ind.natr.period,
             ind.adx.period,
@@ -758,7 +758,6 @@ impl AssetActor {
             ind.bbands_momentum.timeframe,
             ind.bbands_momentum.period,
             ind.bbands_momentum.nbdev,
-            ind.atr_sl.timeframe,
             ind.atr_sl.period,
             ind.atr_signal.timeframe,
             ind.atr_signal.period,
