@@ -46,6 +46,7 @@ flowchart TD
 | **Wave 3** | **Plan 07** | Chủ đề 3 (Phần B — An toàn tiền thật Live + `Adopt & Protect` + Live `1s`) | [`PLAN_07_LIVE_EXECUTION_SAFETY_AND_ADOPT_PROTECT.md`](./PLAN_07_LIVE_EXECUTION_SAFETY_AND_ADOPT_PROTECT.md) |
 | **Wave 3** | **Plan 08** | Chủ đề 3 (Phần C — `WsManager` Heartbeat/Reconnect + `GapFiller`) | [`PLAN_08_WS_RESILIENCE_AND_GAP_FILLER.md`](./PLAN_08_WS_RESILIENCE_AND_GAP_FILLER.md) |
 | **Wave 3** | **Plan 09** | Chủ đề 6 (Trọn bộ giao tiếp `AssetActor ↔ StrategyBridge ↔ Helios`) | [`PLAN_09_STRATEGY_BRIDGE_AND_ACTOR_WIRING.md`](./PLAN_09_STRATEGY_BRIDGE_AND_ACTOR_WIRING.md) |
+| **Wave 4** | **Plan 10** | Nhóm 4 (`PriorityOptQueue` 100+ assets, Fast Chunked OOS, Re-Opt 12h–24h, In-Memory Slice) | [`PLAN_10_FAST_WALKFORWARD_AND_PRIORITY_OPT_QUEUE.md`](./PLAN_10_FAST_WALKFORWARD_AND_PRIORITY_OPT_QUEUE.md) |
 
 ---
 

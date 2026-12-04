@@ -281,13 +281,11 @@ impl ProspectorRunner {
         // =========================================================================
         // 🚪 WFE VALIDATION GATE: TÁCH CỬA SỔ HUẤN LUYỆN (IN-SAMPLE) & KIỂM ĐỊNH (OOS)
         // =========================================================================
-        // [P1-8] Tự động suy luận `bars_per_day` theo `base_bar_ms()` của tập dữ liệu (1m -> 1440, 5m -> 288, 15m -> 96...)
-        // thay vì hardcode 1440 / 5760 / 4320.
-        let full_raw_probe = Self::candles_to_raw_cache(&candles);
-        let base_bar_ms = full_raw_probe.base_bar_ms().max(1);
+        // [P1-8] Tự động suy luận `bars_per_day` theo `infer_base_bar_ms` khớp 1:1 với `RawDataCache::base_bar_ms()`
+        // trực tiếp trên `&[Candle]` (Zero-Clone, không dựng `full_raw_probe`).
+        let base_bar_ms = Self::infer_base_bar_ms(&candles).max(1);
         let bars_per_day = (86_400_000_i64 / base_bar_ms).max(1) as usize;
         let bars_per_day_f64 = 86_400_000.0 / (base_bar_ms as f64);
-        drop(full_raw_probe);
 
         // Dành N ngày gần nhất làm tập kiểm định Out-Of-Sample độc lập (mặc định 3 ngày = 3 * bars_per_day).
         // Cần tối thiểu warmup (4 ngày) + validation + 1 ngày để tách cửa sổ an toàn.
@@ -295,15 +293,15 @@ impl ProspectorRunner {
         let warmup_safe_bars: usize = (4 * bars_per_day).max(200); // Warmup indicators (4 ngày = 5760 trên 1m)
         let can_split_wfe = candles.len() >= (warmup_safe_bars + val_span_bars + bars_per_day);
 
-        let (train_candles, validation_slice) = if can_split_wfe {
-            let split_idx = candles.len() - val_span_bars;
+        let (split_idx, validation_slice): (usize, &[crate::models::models::Candle]) = if can_split_wfe {
+            let s_idx = candles.len() - val_span_bars;
             let val_start_idx = candles.len().saturating_sub(warmup_safe_bars + val_span_bars);
-            (candles[..split_idx].to_vec(), candles[val_start_idx..].to_vec())
+            (s_idx, &candles[val_start_idx..])
         } else {
-            (candles.clone(), Vec::new())
+            (candles.len(), &[])
         };
 
-        let num_train_candles = train_candles.len();
+        let num_train_candles = split_idx;
         let num_val_candles = if validation_slice.is_empty() { 0 } else { val_span_bars };
         if can_split_wfe {
             let val_days = val_span_bars as f64 / bars_per_day_f64;
@@ -327,20 +325,24 @@ impl ProspectorRunner {
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(account_cfg.commission_rate);
 
-        // 2. Tách toàn bộ việc dựng RawDataCache, Backtest & chạy GA sang luồng Blocking riêng của Tokio (tránh nghẽn Async Event Loop)
+        // 2. Dựng thẳng `train_raw_cache` từ slice `&candles[..split_idx]` (Zero-Clone `Vec<Candle>`)
+        // rồi move `train_raw_cache` vào luồng Blocking của Tokio để tránh nghẽn Async Event Loop.
+        let train_raw_cache = Self::candles_to_raw_cache(&candles[..split_idx]);
         let prospector_db_path_owned = prospector_db_path.to_string();
         let train_window_days = (num_train_candles as f64 / bars_per_day_f64).max(1.0);
 
         let top_candidates = tokio::task::spawn_blocking(move || {
-            let raw_cache = Self::candles_to_raw_cache(&train_candles);
-
             let mut prospector_config = full_config.prospector;
-            prospector_config.db_path = prospector_db_path_owned.clone();
+            #[allow(deprecated)]
+            {
+                prospector_config.db_path = prospector_db_path_owned.clone();
+            }
 
+            let cache_cfg = full_config.cache_config.unwrap_or_default();
             let early_term = full_config.early_termination.unwrap_or_default();
             let account = full_config.account.unwrap_or_default();
             let mut builder = BacktestBuilder::new()
-                .raw_data(raw_cache)
+                .raw_data(train_raw_cache)
                 .cash(account.initial_cash)
                 .commission(effective_commission)
                 .margin(effective_margin_rate)
@@ -349,7 +351,7 @@ impl ProspectorRunner {
                 .exclusive_orders(true)
                 .hedging(false)
                 .finalize_trades(true)
-                .cache_config(full_config.cache_config.clone().unwrap_or_default())
+                .cache_config(cache_cfg.clone())
                 .calculate_metrics(&[
                     StatItem::ReturnPct,
                     StatItem::TotalTrades,
@@ -409,16 +411,11 @@ impl ProspectorRunner {
                 5
             };
 
-            let mut prospector = Prospector::new(prospector_config).map_err(|e| e.to_string())?;
+            let mut prospector = Prospector::with_cache_config(prospector_config, &cache_cfg)
+                .map_err(|e| e.to_string())?;
 
             if let Some(dna) = seed_dna {
-                let mut champs = prospector.champions.write();
-                champs.push(Candidate {
-                    params: std::collections::HashMap::new(),
-                    fitness: 0.0,
-                    stats: ferro_trade::stats::PackedStats::default(),
-                    dna: Some(dna),
-                });
+                prospector.set_initial_seeds(vec![dna]);
                 info!("🌱 [Smart Seeding] Tiêm 1 hạt giống Rank 1 Champion từ chu kỳ trước vào Generation 0.");
             }
 
@@ -440,9 +437,9 @@ impl ProspectorRunner {
             info!("🧬 [Optimizer] Đang chạy thuật toán Di truyền (Genetic Algorithm)...");
             prospector.run::<HeliosStrategyV3, _>(backtest, objective);
 
-            // [TODO-AUDIT-NEW-153 / E-V2-06 Guard 10]: Trích xuất Top-K Candidates khử trùng lặp cả hệ gen lẫn hành vi
+            // Top-K đã qua `DiverseTopKMerger` (3-Pass Soft Fallback + `min_gene_distance`) trong `prospector.champions`
             let champs = prospector.champions.read();
-            let top_candidates = Self::deduplicate_top_k(&champs, top_k);
+            let top_candidates: Vec<Candidate> = champs.iter().take(top_k).cloned().collect();
 
             Ok::<_, String>(top_candidates)
         }).await.map_err(|e| e.to_string())??;
@@ -686,6 +683,32 @@ impl ProspectorRunner {
         }
 
         Ok(())
+    }
+
+    /// Suy luận `base_bar_ms` (mili-giây) trực tiếp trên `&[Candle]` bằng Median của tối đa 65 hiệu dương
+    /// liên tiếp trên Stack (0 heap alloc, khớp 1:1 với `RawDataCache::base_bar_ms()`).
+    pub fn infer_base_bar_ms(candles: &[crate::models::models::Candle]) -> i64 {
+        const FALLBACK_1M_MS: i64 = 60_000;
+        let mut diffs = [0i64; 65];
+        let mut count = 0usize;
+
+        for i in 1..candles.len() {
+            let diff = candles[i].timestamp.saturating_sub(candles[i - 1].timestamp);
+            if diff > 0 {
+                diffs[count] = diff;
+                count += 1;
+                if count == diffs.len() {
+                    break;
+                }
+            }
+        }
+
+        if count == 0 {
+            return FALLBACK_1M_MS;
+        }
+
+        diffs[..count].sort_unstable();
+        diffs[count / 2]
     }
 
     /// Chuyển đổi RawDataCache ủy nhiệm trực tiếp cho HeliosBridge::candles_to_raw_cache (Single Source of Truth, Zero-Polars)
@@ -984,7 +1007,25 @@ mod tests {
             assert_eq!(et.max_drawdown_pct, 35.0);
             assert_eq!(et.warmup_bars, 5760);
             assert_eq!(et.min_trades, 2);
-            assert_eq!(full.prospector.max_depth, 1);
+            assert_eq!(
+                full.prospector.prospector_strategy,
+                ferro_trade::optimizer::ProspectorStrategy::AsymmetricMultiIsland {
+                    num_islands: 4,
+                    seeded_islands: 1,
+                }
+            );
+            assert_eq!(
+                full.prospector.parallelism_mode,
+                ferro_trade::optimizer::ParallelismMode::Flat
+            );
+            assert_eq!(full.prospector.max_threads, Some(6));
+            assert!((full.prospector.min_gene_distance - 0.08).abs() < 1e-12);
+            assert_eq!(full.prospector.worker_config.population_size, 60);
+            assert_eq!(full.prospector.worker_config.n_generations, 12);
+            let cache_cfg = full.cache_config.expect("helios_optimizer_config.json phải chứa cache_config");
+            assert_eq!(cache_cfg.indicators_max_mb, 512);
+            assert!(cache_cfg.enable_fitness_cache);
+            assert_eq!(cache_cfg.fitness_cache_limit, 100_000);
         }
     }
 
@@ -1048,17 +1089,59 @@ mod tests {
         assert!(!db_path.exists(), "Tệp đệm cũ bắt buộc phải được dọn sạch");
 
         let mut prospector_config = ProspectorConfig::default();
-        prospector_config.db_path = db_path_str;
-        let mut prospector = Prospector::new(prospector_config).expect("Failed to create prospector");
+        #[allow(deprecated)]
+        {
+            prospector_config.db_path = db_path_str;
+        }
+        let cache_cfg = ferro_trade::data::global_cache::CacheConfig::default();
+        let mut prospector = Prospector::with_cache_config(prospector_config, &cache_cfg)
+            .expect("Failed to create prospector");
 
-        // Gọi add_initial_job vô điều kiện
+        // Nạp không gian tìm kiếm và hạt giống mồi sạch qua set_initial_seeds (không nhét dummy Candidate vào champions)
         let flat_search_space = helios::config::HeliosConfigV3::parameter_defs();
+        let seed_dna: Vec<f64> = flat_search_space
+            .iter()
+            .map(|(_, def)| match def {
+                ferro_trade::optimizer::params::ParamDefinition::Range { min, max, .. } => (*min + *max) * 0.5,
+                ferro_trade::optimizer::params::ParamDefinition::Options { .. } => 0.0,
+            })
+            .collect();
+        prospector.set_initial_seeds(vec![seed_dna]);
         prospector.add_initial_job(flat_search_space);
 
-        // Kiểm chứng hàng đợi hotspot_queue luôn nhận Job, không bao giờ bị rỗng
-        let (lock, _) = &*prospector.hotspot_queue;
-        let queue_len = lock.lock().len();
-        assert_eq!(queue_len, 1, "Hàng đợi hotspot_queue bắt buộc phải có 1 Job được nạp!");
+        assert!(
+            prospector.champions.read().is_empty(),
+            "Smart Seeding qua set_initial_seeds không được đẩy dummy Candidate (fitness=0.0) vào prospector.champions!"
+        );
+    }
+
+    #[test]
+    fn test_infer_base_bar_ms_matches_raw_data_cache_exact() {
+        let mut candles = Vec::new();
+        let mut ts = 1_767_225_600_000_i64;
+        for i in 0..80 {
+            candles.push(crate::models::models::Candle {
+                symbol: "BTCUSDT".to_string(),
+                timestamp: ts,
+                open: 100.0,
+                high: 101.0,
+                low: 99.0,
+                close: 100.5,
+                volume: 10.0,
+                extras: crate::models::models::CandleExtras::default(),
+            });
+            if i == 10 || i == 40 {
+                ts += 48 * 3_600 * 1_000;
+            } else if i == 5 {
+                ts += 15_000;
+            } else {
+                ts += 60_000;
+            }
+        }
+        let inferred = ProspectorRunner::infer_base_bar_ms(&candles);
+        let raw = ProspectorRunner::candles_to_raw_cache(&candles);
+        assert_eq!(inferred, raw.base_bar_ms());
+        assert_eq!(inferred, 60_000);
     }
 
     #[test]

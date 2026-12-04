@@ -124,10 +124,12 @@ pub struct AppConfig {
     pub api_key: String,
     pub api_secret: String,
     pub use_testnet: bool,
+    #[deprecated(note = "Use ResourceProfileConfig::ga_worker_threads and OptimizerScheduler instead")]
     pub opt_num_threads: usize,
 }
 
 impl AppConfig {
+    #[allow(deprecated)]
     pub fn from_env() -> Self {
         dotenv().ok();
         let use_testnet = env::var("BINANCE_USE_TESTNET").unwrap_or_else(|_| "false".to_string()) == "true";
@@ -314,10 +316,12 @@ pub struct EngineConfig {
     /// Số nến đệm thêm để bảo toàn nến vào vị thế (Padding bars)
     pub buffer_padding_bars: usize,
     /// Số luồng tính toán tối ưu hóa đa luồng
+    #[deprecated(note = "Use ResourceProfileConfig::ga_worker_threads and OptimizerScheduler instead")]
     pub opt_num_threads: usize,
 }
 
 impl Default for EngineConfig {
+    #[allow(deprecated)]
     fn default() -> Self {
         Self {
             initial_cash: 60.0,
