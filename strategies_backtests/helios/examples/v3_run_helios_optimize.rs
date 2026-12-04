@@ -4,7 +4,6 @@ mod common;
 
 use std::fs::File;
 use std::io::BufReader;
-use std::path::Path;
 
 use serde::Deserialize;
 use ferro_trade::backtest::{BacktestBuilder, EarlyTermination, TerminationReason};
@@ -22,38 +21,29 @@ struct FullOptimizerConfig {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("=== HELIOS STRATEGY V3: ADVANCED OPTIMIZATION (PROSPECTOR) ===");
+    println!("🆕 Starting in-memory multi-island optimization run for Helios V3.");
 
-    // 1. Khởi tạo đường dẫn DB (Auto-Resume Logic)
-    let db_path = r"E:/Projects/Automations/trading_backtest/strategies_backtests/helios/examples/helios_prospector_v3.db";
-    let db_exists = Path::new(db_path).exists();
-
-    if db_exists {
-        println!("✅ Found existing DB at '{}'. Resuming...", db_path);
-    } else {
-        println!("🆕 Starting fresh optimization run for Helios V3.");
-    }
-
-    // 2. Load Dữ liệu (Sử dụng đường dẫn từ common)
+    // 1. Load Dữ liệu (Sử dụng đường dẫn từ common)
     println!("Loading data: {}", common::DATA_PATH);
     let raw = load_csv_raw(common::DATA_PATH).expect("Failed to load data");
     println!("Loaded {} rows.", raw.close.len());
 
-    // 3. Load Cấu hình từ JSON (Nguồn chân lý duy nhất)
+    // 2. Load Cấu hình từ JSON (Nguồn chân lý duy nhất)
     let config_path = "examples/helios_optimizer_config.json";
     let file = File::open(config_path).expect("Could not open helios_optimizer_config.json");
     let reader = BufReader::new(file);
     let full_config: FullOptimizerConfig = serde_json::from_reader(reader).expect("JSON format error");
 
-    let mut prospector_config = full_config.prospector;
-    prospector_config.db_path = db_path.to_string();
+    let prospector_config = full_config.prospector;
+    let cache_cfg = full_config.cache_config.unwrap_or_default();
 
     println!("Config Loaded:");
     println!("  Workers: Pop={}, Gen={}", prospector_config.worker_config.population_size, prospector_config.worker_config.n_generations);
-    println!("  Scout Method: {}", prospector_config.scout_method);
-    println!("  Exploration Strategy: {}", prospector_config.exploration_strategy);
+    println!("  Prospector Strategy: {:?}", prospector_config.prospector_strategy);
+    println!("  Parallelism Mode: {:?}", prospector_config.parallelism_mode);
     println!("  Max Threads: {:?}", prospector_config.max_threads);
 
-    // 4. Backtest Setup (Template cho mọi Worker)
+    // 3. Backtest Setup (Template cho mọi Worker)
     let backtest = BacktestBuilder::new()
         .raw_data(raw)
         .cash(common::INITIAL_CASH)
@@ -64,7 +54,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .exclusive_orders(true)
         .hedging(false)
         .finalize_trades(true)
-        .cache_config(full_config.cache_config.unwrap_or_default())
+        .cache_config(cache_cfg.clone())
         .calculate_metrics(&[
             StatItem::ReturnPct, 
             StatItem::TotalTrades, 
@@ -99,15 +89,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .build()?;
 
-    // 5. Khởi tạo Prospector
-    let mut prospector = Prospector::new(prospector_config)?;
+    // 4. Khởi tạo Prospector với CacheConfig đồng bộ từ JSON
+    let mut prospector = Prospector::with_cache_config(prospector_config, &cache_cfg)?;
 
-    // 6. Định nghĩa Job Đầu tiên (Tự động trích xuất từ Struct qua Macro DNA v2.0)
-    let needs_initial_job = !db_exists || prospector.backlog_storage.get_max_job_id() == 0;
-    if needs_initial_job {
+    // 5. Định nghĩa Job Đầu tiên (Tự động trích xuất từ Struct qua Macro DNA v2.0)
+    {
         use ferro_trade::optimizer::params::DnaMappable;
         let flat_search_space = helios::config::HeliosConfigV3::parameter_defs();
-        
+
         println!("Adding Initial Job... ({} parameters detected automatically from Struct)", flat_search_space.len());
         prospector.add_initial_job(flat_search_space);
     }

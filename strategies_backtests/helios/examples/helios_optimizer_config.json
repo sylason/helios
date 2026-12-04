@@ -17,79 +17,50 @@
     "dd_smoothing": 2.0
   },
   "prospector": {
+    "prospector_strategy": {
+      "mode": "AsymmetricMultiIsland",
+      "num_islands": 4,
+      "seeded_islands": 1
+    },
+    "parallelism_mode": "Flat",
+    "max_threads": 6,
+    "min_gene_distance": 0.08,
     "worker_config": {
-      "population_size": 80,
-      "n_generations": 7,
-      "cxpb": 0.75,
+      "population_size": 60,
+      "n_generations": 12,
+      "cxpb": 0.80,
       "mutpb": 0.35,
-      "tournament_size": 4,
+      "tournament_size": 3,
       "min_trades": 7,
       "n_top_candidates": 5,
-      "max_stale_generations": 4,
+      "max_stale_generations": 5,
       "min_significant_fitness_delta": 0.001,
+      "max_seed_ratio": 0.15,
+      "select_strategy": {
+        "type": "Tournament",
+        "replacement_rate": 0.55,
+        "elitism_rate": 0.04,
+        "tournament_size": 3
+      },
+      "crossover_strategy": {
+        "type": "SinglePoint",
+        "selection_rate": 0.70,
+        "crossover_rate": 0.80
+      },
       "mutation_strategy": {
-        "type": "AdaptiveDynamic",
-        "base_mutpb": 0.20,
-        "hyper_mutpb": 0.50,
-        "stale_generations": 2,
-        "mut_gene_rate": 0.35
+        "type": "MultiGeneRange",
+        "mutpb": 0.35,
+        "min_gene_rate": 0.05,
+        "max_gene_rate": 0.25
+      },
+      "extension_strategy": {
+        "type": "Noop"
       }
-    },
-    "scout_config": {
-      "population_size": 30,
-      "n_generations": 4,
-      "cxpb": 0.7,
-      "mutpb": 0.25,
-      "tournament_size": 3,
-      "min_trades": 3,
-      "n_top_candidates": 3,
-      "max_stale_generations": 2,
-      "min_significant_fitness_delta": 0.001,
-      "mutation_strategy": {
-        "type": "MultiGene",
-        "mutpb": 0.30,
-        "mut_gene_rate": 0.40
-      }
-    },
-    "max_depth": 1,
-    "max_backlog_depth": 1,
-    "zoom_factor": 0.5,
-    "db_path": "helios_prospector_v3.db",
-    "pruning_strategy": {
-      "mode": "QuantileRank",
-      "top_ratio": 0.30,
-      "min_variance": 0.0001,
-      "warmup_jobs": 3
-    },
-    "pruning_fitness_threshold": 0.0,
-    "pruning_variance_threshold": 0.0001,
-    "enable_pruning": true,
-    "sampling_method": "MaximinLHS",
-    "enable_multi_fidelity": true,
-    "multi_fidelity_top_ratio": 0.30,
-    "available_timeframes": [
-      "1m",
-      "3m",
-      "5m",
-      "10m",
-      "15m",
-      "30m",
-      "1h",
-      "2h",
-      "3h",
-      "4h"
-    ],
-    "scout_method": "maximin_lhs",
-    "exploration_strategy": "random_restart",
-    "max_threads": 6,
-    "max_random_restarts": 3
+    }
   },
   "cache_config": {
+    "indicators_max_mb": 512,
     "enable_fitness_cache": true,
-    "fitness_cache_limit": 50000,
-    "resampled_data_limit": 100,
-    "lookup_table_limit": 1000,
-    "indicators_limit": 50000,
-    "locks_limit": 50000
+    "fitness_cache_limit": 100000
   }
 }

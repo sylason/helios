@@ -5,6 +5,7 @@ pub mod normalizer;
 pub use indicators::*;
 pub use normalizer::*;
 
+#[cfg(test)]
 use std::sync::Arc;
 use ferro_trade::data::Timeframe;
 use ferro_trade::strategy::InitContext;
@@ -79,15 +80,18 @@ impl SensorManager {
         let macro_tf = ind.macro_timeframe;
 
         // 🚀 [CHẶNG 2A] Kiểm tra cột "TakerBuyVolume" 1 lần duy nhất tại init() trước vòng lặp next().
-        // - Với Crypto (có TakerBuyVolume): tính sẵn toàn bộ chuỗi Orderflow Imbalance [-1.0, +1.0].
+        // - Với Crypto (có TakerBuyVolume): tính sẵn toàn bộ chuỗi Orderflow Imbalance [-1.0, +1.0] và cache trong GlobalCache.
         // - Với Forex / dữ liệu lịch sử cũ (không có cột này): giữ vector rỗng (0 cấp phát RAM) và đánh dấu đã init.
         s.orderflow_initialized = true;
         if let Some(tbv_vec) = ctx.raw_data.custom_columns.get("TakerBuyVolume") {
-            let mut imb = Vec::with_capacity(s.volumes.len());
-            for (idx, &vol) in s.volumes.iter().enumerate() {
-                imb.push(compute_orderflow_imbalance_point(vol, tbv_vec.get(idx).copied()));
-            }
-            s.orderflow_imbalance = Arc::new(imb);
+            let volumes = &s.volumes;
+            s.orderflow_imbalance = ctx.get_or_compute_custom_series("orderflow_imbalance", || {
+                let mut imb = Vec::with_capacity(volumes.len());
+                for (idx, &vol) in volumes.iter().enumerate() {
+                    imb.push(compute_orderflow_imbalance_point(vol, tbv_vec.get(idx).copied()));
+                }
+                imb
+            });
         }
 
         // =========================================================================
@@ -183,5 +187,96 @@ impl SensorManager {
         s.atr_signal = ctx.atr(ind.atr_signal.timeframe, "ATR_Signal", ind.atr_signal.period);
 
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferro_trade::backtest::manager::IndicatorManager;
+    use ferro_trade::data::global_cache::{CacheConfig, GlobalCache};
+    use ferro_trade::data::{DataView, RawDataCache};
+
+    fn make_raw(n: usize, with_taker_buy: bool) -> RawDataCache {
+        let start_ns: i64 = 1_767_225_600_000_000_000;
+        let datetime: Vec<i64> = (0..n).map(|i| start_ns + (i as i64) * 60_000_000_000).collect();
+        let close: Vec<f64> = (0..n).map(|i| 100.0 + (i as f64) * 0.1).collect();
+        let open = close.clone();
+        let high: Vec<f64> = close.iter().map(|c| c + 0.5).collect();
+        let low: Vec<f64> = close.iter().map(|c| c - 0.5).collect();
+        let mut volume: Vec<f64> = (0..n).map(|i| 100.0 + (i % 17) as f64 * 10.0).collect();
+        volume[0] = 0.0; // edge case Volume == 0 -> NaN
+
+        let raw = RawDataCache::from_vectors(datetime, open, high, low, close, volume);
+        if with_taker_buy {
+            let mut tbv: Vec<f64> = (0..n).map(|i| 40.0 + (i % 13) as f64 * 8.0).collect();
+            tbv[1] = f64::NAN; // edge case NaN
+            tbv[2] = -5.0; // edge case âm -> NaN
+            raw.with_custom_column("TakerBuyVolume", tbv)
+        } else {
+            raw
+        }
+    }
+
+    #[test]
+    fn test_orderflow_imbalance_cached_in_global_cache_and_parity() {
+        let ind = IndicatorsConfig::default();
+
+        // 1. Crypto (có cột TakerBuyVolume): kiểm tra parity 1:1 từng bit & dùng chung Arc trên GlobalCache
+        let raw_crypto = make_raw(1200, true);
+        let dv_crypto = DataView::new(raw_crypto.clone());
+        let cache = GlobalCache::new(CacheConfig::default());
+
+        let mut mgr1 = IndicatorManager::new();
+        let mut ctx1 = InitContext {
+            raw_data: &raw_crypto,
+            data_view: &dv_crypto,
+            cache: &cache,
+            indicator_manager: &mut mgr1,
+        };
+        let s1 = SensorManager::init_sensors(&mut ctx1, &ind);
+
+        let mut mgr2 = IndicatorManager::new();
+        let mut ctx2 = InitContext {
+            raw_data: &raw_crypto,
+            data_view: &dv_crypto,
+            cache: &cache,
+            indicator_manager: &mut mgr2,
+        };
+        let s2 = SensorManager::init_sensors(&mut ctx2, &ind);
+
+        assert!(s1.orderflow_initialized);
+        assert!(s2.orderflow_initialized);
+        assert!(
+            Arc::ptr_eq(&s1.orderflow_imbalance, &s2.orderflow_imbalance),
+            "Nhiều lần init_sensors trên cùng GlobalCache phải dùng chung đúng 1 Arc<Vec<f64>>!"
+        );
+
+        let tbv = raw_crypto.custom_columns.get("TakerBuyVolume").unwrap();
+        assert_eq!(s1.orderflow_imbalance.len(), raw_crypto.volume.len());
+        for (idx, (&vol, &got)) in raw_crypto.volume.iter().zip(s1.orderflow_imbalance.iter()).enumerate() {
+            let expected = compute_orderflow_imbalance_point(vol, tbv.get(idx).copied());
+            assert_eq!(
+                got.to_bits(),
+                expected.to_bits(),
+                "Mismatch bit-for-bit tại bar {}",
+                idx
+            );
+        }
+
+        // 2. Forex (không có TakerBuyVolume): giữ rỗng (0 alloc) và orderflow_initialized = true
+        let raw_fx = make_raw(1200, false);
+        let dv_fx = DataView::new(raw_fx.clone());
+        let cache_fx = GlobalCache::new(CacheConfig::default());
+        let mut mgr_fx = IndicatorManager::new();
+        let mut ctx_fx = InitContext {
+            raw_data: &raw_fx,
+            data_view: &dv_fx,
+            cache: &cache_fx,
+            indicator_manager: &mut mgr_fx,
+        };
+        let s_fx = SensorManager::init_sensors(&mut ctx_fx, &ind);
+        assert!(s_fx.orderflow_initialized);
+        assert!(s_fx.orderflow_imbalance.is_empty());
     }
 }
