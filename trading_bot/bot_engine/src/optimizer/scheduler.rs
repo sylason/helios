@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use thiserror::Error;
-use tokio::sync::{watch, Semaphore};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 use tracing::{debug, warn};
 
 use crate::models::config::ResourceProfileConfig;
@@ -35,7 +35,7 @@ pub enum SchedulerError {
     TaskJoin(String),
 }
 
-struct ActiveJobGuard {
+pub(crate) struct ActiveJobGuard {
     key: String,
     active_jobs: Arc<Mutex<HashSet<String>>>,
 }
@@ -115,23 +115,10 @@ impl OptimizerScheduler {
         }
 
         // Register active job key atomically; guard ensures cleanup on any exit path.
-        {
-            let mut active = self.active_jobs.lock().unwrap_or_else(|p| p.into_inner());
-            if !active.insert(key.clone()) {
-                debug!(job_key = %key, "Rejecting duplicate GA optimization job");
-                return Err(SchedulerError::DuplicateJob(key));
-            }
-        }
-        let job_guard = ActiveJobGuard {
-            key: key.clone(),
-            active_jobs: Arc::clone(&self.active_jobs),
-        };
+        let job_guard = self.try_register_active_job(&key)?;
 
         // Wait for an available concurrency slot without blocking Tokio executor threads.
-        let permit = Arc::clone(&self.semaphore)
-            .acquire_owned()
-            .await
-            .map_err(|_| SchedulerError::SemaphoreClosed)?;
+        let permit = self.acquire_permit().await?;
 
         // Post-permit memory check: host RAM may have spiked while queued for the semaphore.
         let post_state = self.current_memory_state();
@@ -144,17 +131,70 @@ impl OptimizerScheduler {
             return Err(SchedulerError::MemoryPressure(post_state));
         }
 
+        self.execute_with_permit(permit, job_guard, task).await
+    }
+
+    /// Returns `true` if `job_key` is currently registered as active/running.
+    pub(crate) fn is_job_active(&self, job_key: &str) -> bool {
+        self.active_jobs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(job_key)
+    }
+
+    /// Atomically registers `job_key` in `active_jobs`, returning an RAII guard
+    /// that removes the key on drop (normal completion, error, cancellation, or panic).
+    pub(crate) fn try_register_active_job(
+        &self,
+        job_key: &str,
+    ) -> Result<ActiveJobGuard, SchedulerError> {
+        let mut active = self.active_jobs.lock().unwrap_or_else(|p| p.into_inner());
+        if !active.insert(job_key.to_string()) {
+            debug!(job_key = %job_key, "Rejecting duplicate GA optimization job");
+            return Err(SchedulerError::DuplicateJob(job_key.to_string()));
+        }
+        Ok(ActiveJobGuard {
+            key: job_key.to_string(),
+            active_jobs: Arc::clone(&self.active_jobs),
+        })
+    }
+
+    /// Acquires an owned concurrency permit from the shared `Semaphore`.
+    pub(crate) async fn acquire_permit(&self) -> Result<OwnedSemaphorePermit, SchedulerError> {
+        Arc::clone(&self.semaphore)
+            .acquire_owned()
+            .await
+            .map_err(|_| SchedulerError::SemaphoreClosed)
+    }
+
+    /// Executes `task` on the shared `ga-worker-*` Rayon thread pool via
+    /// `tokio::task::spawn_blocking`, holding `permit` and `job_guard` until completion or unwind.
+    pub(crate) async fn execute_with_permit<F, T>(
+        &self,
+        permit: OwnedSemaphorePermit,
+        job_guard: ActiveJobGuard,
+        task: F,
+    ) -> Result<T, SchedulerError>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
         let pool = Arc::clone(&self.pool);
-        let result = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             // Declaration order ensures `job_guard` drops before `permit` on normal return or unwind.
             let _permit = permit;
             let _job_guard = job_guard;
             pool.install(task)
         })
         .await
-        .map_err(|err| SchedulerError::TaskJoin(err.to_string()))?;
+        .map_err(|err| SchedulerError::TaskJoin(err.to_string()))
+    }
 
-        Ok(result)
+    /// Returns the `ProspectorConfig::max_threads` value aligned with this scheduler's
+    /// dedicated `ga-worker-*` Rayon thread pool (`ga_worker_threads`), so `ferro_trade`'s
+    /// `execute_in_scoped_pool` matches cleanly without redundant pools.
+    pub fn scoped_prospector_max_threads(&self) -> Option<usize> {
+        Some(self.worker_threads)
     }
 
     pub fn active_job_count(&self) -> usize {

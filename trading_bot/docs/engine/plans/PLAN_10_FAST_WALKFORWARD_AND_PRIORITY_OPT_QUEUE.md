@@ -5,7 +5,8 @@
 > **Bằng chứng kiểm định đã xác minh trước khi lập Plan:**
 > - `ferro_trade/src/utils/resample.rs:L7-L37` khóa cứng `closed='left', label='right'` (`if t_base >= resampled_times[j]`) ➔ `init()` 1 lần trên từng đoạn `[Warmup + Chunk OOS giữa 2 lần Re-Opt]` bảo đảm **0% Look-Ahead Bias** và khớp 1:1 với chạy từng nến.
 > - `walk_forward_smart_seed.rs:L302-L338` đang chạy song song thừa `FEATURE B` (`diagnostic_backtest_with_context`) đọc lại SQLite mỗi chu kỳ.
-> - `prospector_runner.rs:L266` đang truy vấn lại toàn bộ `57,600` nến từ SQLite ở mỗi lần Re-Opt dù dữ liệu đã nằm sẵn trong RAM.
+> - Commit `5f638029` (`ProspectorRunner`) đã làm Zero-Clone slices cho WFE Split (`&candles[..split_idx]`, `infer_base_bar_ms`) & deprecated `opt_num_threads` để hướng về `OptimizerScheduler`, **nhưng** dòng `266` vẫn đang truy vấn lại toàn bộ `57,600` nến từ SQLite ở mỗi lần Re-Opt dù dữ liệu đã nằm sẵn trong RAM (giữ ở Phần C).
+> - Commit `79dbd60` (`ferro_trade`) bổ sung `Multi-Island` + `Byte-Cap RAM` (`indicators_max_mb`) + `execute_in_scoped_pool(max_threads)` ("chỉ thu hẹp, không phình to"): tương thích sạch với `OptimizerScheduler` miễn `ProspectorConfig::max_threads` khớp `ga_worker_threads` hoặc để `None`.
 >
 > **File Ownership độc quyền:**
 > - **Phần A (0% đụng WIP — Priority Queue cho `100+ assets`):**
@@ -81,7 +82,8 @@
 
 #### `[MODIFY]` `trading_bot/bot_engine/src/optimizer/scheduler.rs`
 - Giữ nguyên 100% chữ ký `OptimizerScheduler::submit_job(...)` để tương thích ngược toàn bộ test cũ.
-- Bổ sung helper cho phép `PriorityOptQueue` mượn/dùng chung `Semaphore`, `ThreadPool` và `MemoryHealthState` một cách sạch sẽ (không nhân đôi Rayon pool hay `MemoryGuard`).
+- Bổ sung helper cho phép `PriorityOptQueue` mượn/dùng chung `Semaphore`, `ThreadPool` (`ga-worker-*`) và `MemoryHealthState` một cách sạch sẽ (không nhân đôi Rayon pool hay `MemoryGuard`).
+- Đồng bộ với `execute_in_scoped_pool` của `ferro_trade` (`79dbd60`): cung cấp helper/khuyến nghị khớp `ga_worker_threads` khi tạo `ProspectorConfig::max_threads` (tránh thu hẹp pool ngoài ý muốn hoặc tạo scoped pool lồng nhau thừa).
 
 ---
 

@@ -6,8 +6,17 @@ use ferro_trade::strategy::Strategy;
 use ferro_trade::broker::actions::Action;
 use ferro_trade::stats::{Stats, StatsInput, compute_stats};
 use smallvec::SmallVec;
+use crate::execution::engine::ExecutionEngine;
 use crate::models::models::Candle;
 use tracing::{debug, warn};
+
+/// Kết quả đánh giá Fast Chunked OOS trên một cửa sổ `[Warmup + Chunk OOS]`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OosChunkReport {
+    pub bars_evaluated: usize,
+    pub actions_executed: usize,
+    pub aborted_infeasible: bool,
+}
 
 pub struct HeliosBridge;
 
@@ -173,8 +182,48 @@ impl HeliosBridge {
         }
 
         let last_idx = full_len - 1;
+        let (live_trades, live_position_snapshot, closed_trade_snapshot) =
+            Self::build_tick_snapshots(
+                _symbol,
+                candles,
+                slice_start,
+                last_idx,
+                live_position,
+                last_closed_trade,
+            );
 
-        // Tiêm vị thế thật từ Binance vào TickContext
+        let mut actions_buffer: SmallVec<[Action; 4]> = SmallVec::new();
+        {
+            let mut tick_context = TickContext {
+                i: last_idx,
+                equity: current_equity,
+                data_view: &data_view,
+                indicator_manager: &indicator_manager,
+                trades: &live_trades,
+                last_closed_trade: closed_trade_snapshot.as_ref(),
+                actions: &mut actions_buffer,
+                position: live_position_snapshot,
+            };
+            strategy.next(&mut tick_context);
+        }
+
+        actions_buffer.to_vec()
+    }
+
+    /// Chuyển đổi trạng thái vị thế và lệnh vừa đóng từ Engine thành snapshot cho `TickContext`.
+    /// Dùng chung giữa `evaluate_live_tick` và `evaluate_oos_chunk` để bảo đảm parity 1:1.
+    fn build_tick_snapshots(
+        symbol: &str,
+        candles_up_to_bar: &[Candle],
+        slice_start: usize,
+        current_idx: usize,
+        live_position: Option<&crate::controller::asset_actor::LivePositionState>,
+        last_closed_trade: Option<&crate::execution::paper_trader::PaperTradeRecord>,
+    ) -> (
+        Vec<ferro_trade::broker::trade::Trade>,
+        ferro_trade::broker::position::Position,
+        Option<ferro_trade::broker::trade::Trade>,
+    ) {
         let mut live_trades = Vec::new();
         let mut live_position_snapshot = ferro_trade::broker::position::Position::default();
 
@@ -182,16 +231,16 @@ impl HeliosBridge {
             if pos.position_amt != 0.0 {
                 // Tìm vị trí cây nến mở lệnh thực tế theo Timestamp (bất biến trước mọi thao tác cắt tỉa buffer)
                 let mapped_entry_bar = if pos.entry_timestamp > 0 {
-                    if !candles.is_empty() && pos.entry_timestamp < candles[0].timestamp {
+                    if !candles_up_to_bar.is_empty() && pos.entry_timestamp < candles_up_to_bar[0].timestamp {
                         debug!(
                             "🛡️ [BUFFER SLICED POSITION] Symbol: {} | Entry ts: {} is older than Buffer Start: {} | State Accumulator preserves True High Watermark: {}!",
-                            _symbol,
+                            symbol,
                             pos.entry_timestamp,
-                            candles[0].timestamp,
+                            candles_up_to_bar[0].timestamp,
                             helios::telemetry::format_adaptive_price(pos.highest_favorable_price)
                         );
                     }
-                    match candles.binary_search_by_key(&pos.entry_timestamp, |c| c.timestamp) {
+                    match candles_up_to_bar.binary_search_by_key(&pos.entry_timestamp, |c| c.timestamp) {
                         Ok(idx) => idx,
                         Err(idx) => idx.saturating_sub(1),
                     }
@@ -209,7 +258,7 @@ impl HeliosBridge {
                     1,
                     pos.position_amt,
                     pos.entry_price,
-                    mapped_entry_bar.min(last_idx),
+                    mapped_entry_bar.min(current_idx),
                     entry_time_opt,
                     pos.opening_playbook_tag.clone(),
                 );
@@ -248,8 +297,6 @@ impl HeliosBridge {
             }
         }
 
-        let mut actions_buffer: SmallVec<[Action; 4]> = SmallVec::new();
-
         // 🎯 UNIFIED CLOSED-TRADE PIPELINE: Chuyển tiếp lệnh vừa đóng vào Strategy qua TickContext
         let closed_trade_snapshot = last_closed_trade.map(|t| {
             let is_long = t.pos_type == crate::execution::paper_trader::PositionType::Long;
@@ -263,28 +310,137 @@ impl HeliosBridge {
                 t.opening_playbook_tag.clone(),
             );
             trade.exit_price = Some(t.exit_price);
-            trade.exit_bar = Some(last_idx);
+            trade.exit_bar = Some(current_idx);
             // Gán commission sao cho trade.pl(None) khớp chuẩn xác net_pnl
             let gross_pnl = (t.exit_price - t.entry_price) * size;
             trade.commission = gross_pnl - t.net_pnl;
             trade
         });
 
-        {
-            let mut tick_context = TickContext {
-                i: last_idx,
-                equity: current_equity,
-                data_view: &data_view,
-                indicator_manager: &indicator_manager,
-                trades: &live_trades,
-                last_closed_trade: closed_trade_snapshot.as_ref(),
-                actions: &mut actions_buffer,
-                position: live_position_snapshot,
-            };
-            strategy.next(&mut tick_context);
+        (live_trades, live_position_snapshot, closed_trade_snapshot)
+    }
+
+    /// Đánh giá Fast Chunked OOS trên một đoạn `[Warmup + Chunk OOS]`:
+    /// - Khởi tạo `GlobalCache`, `RawDataCache`, `DataView`, `IndicatorManager` và gọi `strategy.init()` 1 lần duy nhất.
+    /// - Khớp 1:1 theo từng nến với `AssetActor` + `evaluate_live_tick` + `PaperExecutionEngine` (0% look-ahead).
+    pub async fn evaluate_oos_chunk(
+        symbol: &str,
+        window_candles: &[Candle],
+        oos_start_idx: usize,
+        strategy: &mut dyn Strategy,
+        paper_engine: &mut crate::execution::paper_engine::PaperExecutionEngine,
+    ) -> Result<OosChunkReport, String> {
+        if window_candles.is_empty() {
+            return Err("evaluate_oos_chunk: window_candles is empty".into());
+        }
+        if oos_start_idx >= window_candles.len() {
+            return Err(format!(
+                "evaluate_oos_chunk: oos_start_idx ({}) >= window_candles.len() ({})",
+                oos_start_idx,
+                window_candles.len()
+            ));
         }
 
-        actions_buffer.to_vec()
+        let cache = Arc::new(ferro_trade::data::global_cache::GlobalCache::new(
+            ferro_trade::data::global_cache::CacheConfig::default(),
+        ));
+        let raw_cache = Self::candles_to_raw_cache(window_candles);
+        let data_view = ferro_trade::data::DataView::new(raw_cache);
+        let full_len = data_view.total_len();
+
+        let mut indicator_manager = IndicatorManager::new();
+        {
+            let mut init_context = InitContext {
+                raw_data: data_view.raw_cache(),
+                data_view: &data_view,
+                cache: &cache,
+                indicator_manager: &mut indicator_manager,
+            };
+            strategy.init(&mut init_context);
+        }
+
+        if indicator_manager.has_infeasible_indicator {
+            warn!(
+                "⚠️ [P1-9] HeliosBridge::evaluate_oos_chunk({}): Phát hiện chỉ báo Infeasible ({:?}) -> Hủy đánh giá an toàn!",
+                symbol, indicator_manager.first_infeasible_name
+            );
+            return Ok(OosChunkReport {
+                aborted_infeasible: true,
+                ..Default::default()
+            });
+        }
+
+        let warmup = indicator_manager.warmup_period;
+        if full_len <= warmup {
+            debug!(
+                "⚠️ HeliosBridge::evaluate_oos_chunk({}): Dữ liệu chưa đủ thời gian Warmup ({} <= {}).",
+                symbol, full_len, warmup
+            );
+            return Ok(OosChunkReport::default());
+        }
+
+        let eval_start = oos_start_idx.max(warmup);
+        if eval_start >= full_len {
+            return Ok(OosChunkReport::default());
+        }
+
+        let mut report = OosChunkReport::default();
+        let mut actions_buffer: SmallVec<[Action; 4]> = SmallVec::new();
+
+        for i in eval_start..full_len {
+            data_view.set_len(i + 1);
+
+            paper_engine
+                .on_candle_ctx(&window_candles[i], i)
+                .await
+                .map_err(|e| e.to_string())?;
+
+            let current_equity = paper_engine.get_equity();
+            let live_position = paper_engine.get_position();
+            let last_closed_trade = paper_engine.paper_trader.take_last_closed_trade();
+
+            let (live_trades, live_position_snapshot, closed_trade_snapshot) =
+                Self::build_tick_snapshots(
+                    symbol,
+                    &window_candles[..=i],
+                    0,
+                    i,
+                    live_position.as_ref(),
+                    last_closed_trade.as_ref(),
+                );
+
+            actions_buffer.clear();
+            {
+                let mut tick_context = TickContext {
+                    i,
+                    equity: current_equity,
+                    data_view: &data_view,
+                    indicator_manager: &indicator_manager,
+                    trades: &live_trades,
+                    last_closed_trade: closed_trade_snapshot.as_ref(),
+                    actions: &mut actions_buffer,
+                    position: live_position_snapshot,
+                };
+                strategy.next(&mut tick_context);
+            }
+
+            for action in &actions_buffer {
+                paper_engine
+                    .execute_action_ctx(
+                        action,
+                        window_candles[i].close,
+                        window_candles[i].timestamp,
+                        i,
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                report.actions_executed += 1;
+            }
+            let _ = strategy.take_decision_telemetry();
+            report.bars_evaluated += 1;
+        }
+
+        Ok(report)
     }
 
     /// Chuyển trực tiếp &[Candle] sang RawDataCache thuần Rust (Zero-Polars, Zero-Copy trung gian).
@@ -531,5 +687,354 @@ mod tests {
         let arr: Vec<serde_json::Value> = serde_json::from_str(rest_kline_json).unwrap();
         let rest_qv = arr[7].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap();
         assert_eq!(rest_qv, 618850.50);
+    }
+
+    struct MockParityStrategy {
+        warmup: usize,
+        sma_1m: Arc<Vec<f64>>,
+        sma_5m: Arc<Vec<f64>>,
+        observations: Vec<(usize, f64, bool, Option<usize>, f64, f64)>,
+        init_calls: usize,
+        infeasible: bool,
+        expect_bounded_slice: bool,
+    }
+
+    impl MockParityStrategy {
+        fn new(warmup: usize, infeasible: bool, expect_bounded_slice: bool) -> Self {
+            Self {
+                warmup,
+                sma_1m: Arc::new(Vec::new()),
+                sma_5m: Arc::new(Vec::new()),
+                observations: Vec::new(),
+                init_calls: 0,
+                infeasible,
+                expect_bounded_slice,
+            }
+        }
+    }
+
+    impl Strategy for MockParityStrategy {
+        fn new(_params: &std::collections::HashMap<String, ferro_trade::optimizer::params::ParamValue>) -> Self {
+            Self::new(200, false, false)
+        }
+
+        fn init(&mut self, ctx: &mut InitContext) {
+            self.init_calls += 1;
+            if self.infeasible {
+                let _ = ctx.add_indicator_mtf(
+                    ferro_trade::data::Timeframe::T1m,
+                    &["Close"],
+                    "mock_infeasible",
+                    &[1.0],
+                    self.warmup,
+                    |inputs| vec![vec![f64::NAN; inputs[0].len()]],
+                );
+                return;
+            }
+            self.sma_1m = ctx.add_indicator_mtf(
+                ferro_trade::data::Timeframe::T1m,
+                &["Close"],
+                "mock_sma_1m",
+                &[5.0],
+                self.warmup,
+                |inputs| {
+                    let closes = inputs[0];
+                    let mut out = vec![f64::NAN; closes.len()];
+                    for idx in 4..closes.len() {
+                        out[idx] = closes[idx - 4..=idx].iter().sum::<f64>() / 5.0;
+                    }
+                    vec![out]
+                },
+            );
+            self.sma_5m = ctx.add_indicator_mtf(
+                ferro_trade::data::Timeframe::T5m,
+                &["Close"],
+                "mock_sma_5m",
+                &[3.0],
+                self.warmup,
+                |inputs| {
+                    let closes = inputs[0];
+                    let mut out = vec![f64::NAN; closes.len()];
+                    for idx in 2..closes.len() {
+                        out[idx] = closes[idx - 2..=idx].iter().sum::<f64>() / 3.0;
+                    }
+                    vec![out]
+                },
+            );
+        }
+
+        fn next(&mut self, tick: &mut TickContext) {
+            if self.expect_bounded_slice {
+                assert_eq!(
+                    tick.data_view.closes_slice().len(),
+                    tick.i + 1,
+                    "DataView length must match current bar index + 1 (zero look-ahead)"
+                );
+            }
+            let s1 = self.sma_1m[tick.i];
+            let s5 = self.sma_5m[tick.i];
+            assert!(s1.is_finite(), "1m indicator must be finite at bar {}", tick.i);
+            assert!(s5.is_finite(), "5m indicator must be finite at bar {}", tick.i);
+
+            self.observations.push((
+                tick.i,
+                tick.equity,
+                tick.position.is_long,
+                tick.last_closed_trade.map(|t| t.id),
+                s1,
+                s5,
+            ));
+
+            match tick.i {
+                212 if !tick.position.is_long && !tick.position.is_short => {
+                    tick.actions.push(Action::Buy {
+                        size: 0.5,
+                        limit: None,
+                        stop: None,
+                        policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                            sl_price: Some(95.0),
+                            tp_price: None,
+                        }),
+                        tag: Some("MOCK_LONG_1".to_string()),
+                    });
+                }
+                216 if tick.position.is_long => {
+                    let trade_id = tick.trades.first().map(|t| t.id).unwrap_or(1);
+                    tick.actions.push(Action::UpdateTradeSlTp {
+                        trade_id,
+                        new_sl_price: Some(102.0),
+                        new_tp_price: None,
+                    });
+                }
+                219 if tick.position.is_long => {
+                    tick.actions.push(Action::ClosePosition { portion: 1.0 });
+                }
+                222 if !tick.position.is_long && !tick.position.is_short => {
+                    tick.actions.push(Action::Buy {
+                        size: 0.4,
+                        limit: None,
+                        stop: None,
+                        policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                            sl_price: Some(104.0),
+                            tp_price: None,
+                        }),
+                        tag: Some("MOCK_LONG_2_SL".to_string()),
+                    });
+                }
+                230 if !tick.position.is_long && !tick.position.is_short => {
+                    tick.actions.push(Action::Buy {
+                        size: 0.3,
+                        limit: None,
+                        stop: None,
+                        policy: Some(ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+                            sl_price: Some(98.0),
+                            tp_price: None,
+                        }),
+                        tag: Some("MOCK_LONG_3_OPEN".to_string()),
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn build_deterministic_candles(count: usize) -> Vec<Candle> {
+        let base_ts = 1_700_000_100_000_i64; // Chia hết cho 300_000 ms (mốc 5m)
+        (0..count)
+            .map(|i| {
+                let close = match i {
+                    0..=212 => 100.0 + (i % 5) as f64 * 0.1,
+                    213..=219 => 101.0 + (i - 212) as f64 * 1.0, // Tăng dần để kéo SL & chốt lời
+                    220..=224 => 107.0,
+                    225 => 103.5, // Quét chạm SL = 104.0 của lệnh #2
+                    226..=230 => 105.0,
+                    _ => 105.0 + (i - 230) as f64 * 0.5,
+                };
+                let low = if i == 225 { 103.0 } else { close - 0.5 };
+                let high = close + 0.5;
+                Candle {
+                    symbol: "BTCUSDT".to_string(),
+                    timestamp: base_ts + (i as i64) * 60_000,
+                    open: close - 0.1,
+                    high,
+                    low,
+                    close,
+                    volume: 10.0 + (i % 3) as f64,
+                    extras: CandleExtras::default(),
+                }
+            })
+            .collect()
+    }
+
+    fn make_test_paper_engine() -> crate::execution::paper_engine::PaperExecutionEngine {
+        let core = crate::execution::engine::ExecutionCore::new(
+            "BTCUSDT".to_string(),
+            crate::models::market_info::MarketFilter::default(),
+            1000.0,
+            5.0,
+        );
+        crate::execution::paper_engine::PaperExecutionEngine::new(core, 1000.0, 0.0004, None)
+    }
+
+    #[tokio::test]
+    async fn test_fast_chunked_oos_matches_evaluate_live_tick_parity() {
+        let candles = build_deterministic_candles(240);
+        let oos_start_idx = 210;
+
+        // 1. Chạy Fast Chunked OOS (init() 1 lần duy nhất)
+        let mut fast_strategy = MockParityStrategy::new(200, false, true);
+        let mut fast_engine = make_test_paper_engine();
+        let report = HeliosBridge::evaluate_oos_chunk(
+            "BTCUSDT",
+            &candles,
+            oos_start_idx,
+            &mut fast_strategy,
+            &mut fast_engine,
+        )
+        .await
+        .expect("evaluate_oos_chunk should succeed");
+
+        assert_eq!(fast_strategy.init_calls, 1);
+        assert_eq!(
+            report,
+            OosChunkReport {
+                bars_evaluated: 30,
+                actions_executed: 5,
+                aborted_infeasible: false,
+            }
+        );
+
+        // 2. Chạy đối chứng từng nến qua on_candle_ctx + evaluate_live_tick + execute_action_ctx
+        let mut tick_strategy = MockParityStrategy::new(200, false, false);
+        let mut tick_engine = make_test_paper_engine();
+        for i in oos_start_idx..candles.len() {
+            tick_engine
+                .on_candle_ctx(&candles[i], i)
+                .await
+                .unwrap();
+            let current_equity = tick_engine.get_equity();
+            let live_position = tick_engine.get_position();
+            let last_closed_trade = tick_engine.paper_trader.take_last_closed_trade();
+
+            let actions = HeliosBridge::evaluate_live_tick(
+                "BTCUSDT",
+                &candles[..=i],
+                0,
+                live_position.as_ref(),
+                &mut tick_strategy,
+                current_equity,
+                last_closed_trade.as_ref(),
+            );
+            for action in actions {
+                tick_engine
+                    .execute_action_ctx(&action, candles[i].close, candles[i].timestamp, i)
+                    .await
+                    .unwrap();
+            }
+        }
+
+        // 3. Đối chiếu 1:1 toàn bộ kết quả
+        assert_eq!(fast_strategy.observations, tick_strategy.observations);
+        assert_eq!(fast_engine.paper_trader.closed_trades.len(), 2);
+        assert_eq!(
+            fast_engine.paper_trader.closed_trades.len(),
+            tick_engine.paper_trader.closed_trades.len()
+        );
+
+        for (fast_tr, tick_tr) in fast_engine
+            .paper_trader
+            .closed_trades
+            .iter()
+            .zip(tick_engine.paper_trader.closed_trades.iter())
+        {
+            assert_eq!(fast_tr.id, tick_tr.id);
+            assert_eq!(fast_tr.pos_type, tick_tr.pos_type);
+            assert_eq!(fast_tr.entry_price, tick_tr.entry_price);
+            assert_eq!(fast_tr.exit_price, tick_tr.exit_price);
+            assert_eq!(fast_tr.entry_timestamp, tick_tr.entry_timestamp);
+            assert_eq!(fast_tr.exit_timestamp, tick_tr.exit_timestamp);
+            assert_eq!(fast_tr.bars_held, tick_tr.bars_held);
+            assert_eq!(fast_tr.exit_reason, tick_tr.exit_reason);
+            assert_eq!(fast_tr.opening_playbook_tag, tick_tr.opening_playbook_tag);
+            assert_eq!(fast_tr.net_pnl, tick_tr.net_pnl);
+            assert_eq!(fast_tr.equity_after, tick_tr.equity_after);
+        }
+
+        assert_eq!(
+            fast_engine.paper_trader.closed_trades[0].exit_reason,
+            crate::execution::paper_trader::ExitReason::StrategySignalClose
+        );
+        assert_eq!(
+            fast_engine.paper_trader.closed_trades[1].exit_reason,
+            crate::execution::paper_trader::ExitReason::HardStopLoss
+        );
+        assert_eq!(fast_engine.paper_trader.equity, tick_engine.paper_trader.equity);
+        assert_eq!(fast_engine.get_equity(), tick_engine.get_equity());
+
+        let fast_pos = fast_engine.get_position().expect("Trade #3 should remain open");
+        let tick_pos = tick_engine.get_position().expect("Trade #3 should remain open");
+        assert_eq!(fast_pos.position_amt, tick_pos.position_amt);
+        assert_eq!(fast_pos.entry_price, tick_pos.entry_price);
+        assert_eq!(fast_pos.entry_timestamp, tick_pos.entry_timestamp);
+        assert_eq!(fast_pos.live_entry_bar, tick_pos.live_entry_bar);
+        assert_eq!(fast_pos.initial_sl_price, tick_pos.initial_sl_price);
+        assert_eq!(fast_pos.current_sl_price, tick_pos.current_sl_price);
+        assert_eq!(fast_pos.current_tp_price, tick_pos.current_tp_price);
+        assert_eq!(fast_pos.opening_playbook_tag, tick_pos.opening_playbook_tag);
+        assert_eq!(fast_pos.highest_favorable_price, tick_pos.highest_favorable_price);
+        assert_eq!(fast_pos.peak_timestamp, tick_pos.peak_timestamp);
+    }
+
+    #[tokio::test]
+    async fn test_evaluate_oos_chunk_guards_and_infeasible() {
+        let mut engine = make_test_paper_engine();
+        let mut strat = MockParityStrategy::new(200, false, true);
+
+        // Empty candles -> Err
+        assert!(HeliosBridge::evaluate_oos_chunk("BTCUSDT", &[], 0, &mut strat, &mut engine)
+            .await
+            .is_err());
+
+        // oos_start_idx out of bounds -> Err
+        let candles = build_deterministic_candles(240);
+        assert!(
+            HeliosBridge::evaluate_oos_chunk("BTCUSDT", &candles, 240, &mut strat, &mut engine)
+                .await
+                .is_err()
+        );
+
+        // Infeasible indicator -> aborted_infeasible = true
+        let mut bad_strat = MockParityStrategy::new(50, true, true);
+        let report = HeliosBridge::evaluate_oos_chunk(
+            "BTCUSDT",
+            &candles,
+            210,
+            &mut bad_strat,
+            &mut engine,
+        )
+        .await
+        .expect("Infeasible indicator should return Ok with aborted_infeasible=true");
+        assert_eq!(
+            report,
+            OosChunkReport {
+                bars_evaluated: 0,
+                actions_executed: 0,
+                aborted_infeasible: true,
+            }
+        );
+
+        // Insufficient warmup -> Ok(default)
+        let short_candles = build_deterministic_candles(100);
+        let mut warm_strat = MockParityStrategy::new(200, false, true);
+        let short_report = HeliosBridge::evaluate_oos_chunk(
+            "BTCUSDT",
+            &short_candles,
+            50,
+            &mut warm_strat,
+            &mut engine,
+        )
+        .await
+        .expect("Insufficient warmup should gracefully return default report");
+        assert_eq!(short_report, OosChunkReport::default());
     }
 }

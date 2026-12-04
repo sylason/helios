@@ -3,32 +3,38 @@
 // 🧪 WALK-FORWARD STRATEGY EVALUATOR WITH SMART SEEDING (0.5% CHAMPION SEED INJECTION)
 // Luồng thực thi:
 // 1. Nạp dữ liệu nến lịch sử từ Binance REST API vào SQLite.
-// 2. Huấn luyện GA Optimizer ban đầu trên cửa sổ In-Sample (30 ngày).
-// 3. Khởi chạy EventBus, PaperTrader & AssetActor ở chế độ `ExecutionMode::Paper`.
-// 4. Bơm nến Out-Of-Sample liên tục theo thời gian thực.
-// 5. [FEATURE A - SMART SEEDING 0.5%]: Định kỳ N phút, trước khi Re-Optimize, lấy duy nhất 1 cá thể Rank 1 Champion từ chu kỳ trước làm Seed tiêm vào Generation 0 (chiếm 0.5% quần thể), 99.5% còn lại là cá thể mới ngẫu nhiên.
-// 6. [FEATURE B]: Định kỳ M phút, tự động trích xuất nến Rolling Buffer 30 ngày và gọi HeliosBridge::diagnostic_backtest để đo đạc hiệu suất Out-Of-Sample.
+// 2. Huấn luyện GA Optimizer ban đầu trên cửa sổ In-Sample.
+// 3. Chạy Out-Of-Sample theo 1 trong 2 chế độ:
+//    - `fast_chunked` (mặc định): Gọi `HeliosBridge::evaluate_oos_chunk` trên từng đoạn `[Warmup + Chunk OOS]` giữa 2 mốc Re-Opt (~200x-500x nhanh hơn).
+//    - `parity_actor` (`--parity-mode` / `WALK_FORWARD_MODE=parity_actor`): Khởi chạy EventBus, PaperTrader & AssetActor bơm từng nến để đối chiếu 1:1.
+// 4. [FEATURE A - SMART SEEDING 0.5%]: Định kỳ N phút (mặc định 720p = 12h), trước khi Re-Optimize, lấy duy nhất 1 cá thể Rank 1 Champion làm Seed tiêm vào Generation 0 (chiếm 0.5% quần thể), 99.5% còn lại là cá thể mới ngẫu nhiên.
+// 5. [FEATURE B - TÙY CHỌN]: Tắt mặc định khi bật Paper Trading; bật lại bằng `ENABLE_DIAG_EVAL=true` hoặc `--with-diag-eval`.
 
 use std::path::Path;
+use std::sync::Arc;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use chrono::{TimeZone, Utc};
-use tracing::{info, warn, error, debug};
+use tracing::{error, info, warn};
 
+use bot_engine::controller::asset_actor::{ActorRunOutput, AssetActor};
 use bot_engine::data_engine::binance_rest::InitialSync;
-use bot_engine::models::repository::{StrategyRepository, CandleRepository};
-use bot_engine::models::models::Candle;
+use bot_engine::data_engine::sqlite_impl::SqliteStore;
+use bot_engine::execution::engine::{ExecutionCore, ExecutionEngine, ExecutionEngineFactory};
+use bot_engine::execution::paper_engine::PaperExecutionEngine;
 use bot_engine::models::bus::EventBus;
 use bot_engine::models::config::EngineConfig;
-use bot_engine::controller::asset_actor::{AssetActor, ActorRunOutput};
-use bot_engine::execution::engine::ExecutionEngineFactory;
-use bot_engine::optimizer::prospector_runner::ProspectorRunner;
+use bot_engine::models::market_info::MarketFilter;
+use bot_engine::models::models::{Candle, DnaChannelState};
+use bot_engine::models::repository::{CandleRepository, StrategyRepository};
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
+use bot_engine::optimizer::prospector_runner::ProspectorRunner;
 use bot_engine::telemetry::visual_report::VisualReportGenerator;
-use helios::strategy::HeliosStrategyV3;
+use ferro_trade::broker::actions::Action;
 use ferro_trade::strategy::{RuntimeMarketContext, Strategy};
+use helios::strategy::HeliosStrategyV3;
 
 #[path = "common/mod.rs"]
 mod common;
@@ -41,16 +47,15 @@ mod common;
 const SYMBOL: &str = "ETHUSDT";
 const STRATEGY_ID: &str = "walk_forward_smart_seed";
 
-
 // 2. Dữ liệu & Cửa sổ thời gian
-const TOTAL_FETCH_DAYS: i64 = 45;        // Tổng số ngày dữ liệu tải về: 14 ngày Train + 8 ngày OOS Paper Trade test
-const TRAIN_WINDOW_DAYS: i64 = 40;       // Độ dài cửa sổ nến huấn luyện In-Sample (14 ngày, 20.160 nến 1m)
+const TOTAL_FETCH_DAYS: i64 = 45;        // Tổng số ngày dữ liệu tải về: 40 ngày Train + 5 ngày OOS Paper Trade test
+const TRAIN_WINDOW_DAYS: i64 = 40;       // Độ dài cửa sổ nến huấn luyện In-Sample (40 ngày, 57.600 nến 1m)
 const VALIDATION_SPAN_DAYS: i64 = 3;     // Độ dài cửa sổ nến kiểm định Out-Of-Sample WFE Gate (3 ngày = 4.320 nến 1m)
-const VALIDATION_SPAN_BARS: usize = (VALIDATION_SPAN_DAYS * 24 * 60) as usize; // 4.320 nến (Tỷ lệ vàng 80/20)
+const VALIDATION_SPAN_BARS: usize = (VALIDATION_SPAN_DAYS * 24 * 60) as usize; // 4.320 nến
 
 // 3. Chu kỳ Vòng lặp Tịnh tiến
-const REOPT_INTERVAL_MINS: i64 = 240;    // N MINUTES: Tần suất chạy lại GA Re-Optimizer (4h)
-const BACKTEST_INTERVAL_MINS: i64 = 240;  // M MINUTES: Tần suất chạy Single Backtest chẩn đoán (4h đồng bộ)
+const DEFAULT_REOPT_INTERVAL_MINS: i64 = 720; // N MINUTES mặc định: 12h (cấu hình qua REOPT_INTERVAL_MINS hoặc --reopt-mins)
+const BACKTEST_INTERVAL_MINS: i64 = 240;      // M MINUTES: Tần suất chạy Single Backtest chẩn đoán khi bật ENABLE_DIAG_EVAL
 
 // 4. Tài khoản & Đòn bẩy & Quản trị Vị thế (Account, Leverage & Sizing Settings)
 const INITIAL_CASH: f64 = 60.0;          // Vốn khởi tạo ($60)
@@ -68,29 +73,112 @@ const WEIGHT_LIMIT: u32 = 2400;            // Giới hạn IP Rate Limit Binance
 const CHANNEL_CAPACITY: usize = 64;        // Dung lượng kênh Backpressure Async Channel
 
 // 6. Công tắc Tính năng
-const ENABLE_PAPER_TRADE: bool = true;    // true: Bật Paper Trading ($60 vốn thật giả lập); false: Tắt (chỉ chạy Diagnostic Eval)
+const ENABLE_PAPER_TRADE: bool = true;     // true: Bật Paper Trading ($60 vốn thật giả lập); false: Tắt (chỉ chạy Diagnostic Eval)
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Khởi tạo Log hệ thống từ module dùng chung
-    let guard = common::init_logging(STRATEGY_ID)?;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkForwardMode {
+    FastChunked,
+    ParityActor,
+}
 
-    info!("================================================================================");
-    info!("🧪 BẮT ĐẦU ĐÁNH GIÁ CHIẾN LƯỢC TỊNH TIẾN CÓ SMART SEEDING 0.5%");
-    info!("   Symbol: {}, Strategy: {}", SYMBOL, STRATEGY_ID);
-    info!("   Total Fetch: {} days | Train Window: {} days | WFE OOS: {} days ({} bars)", TOTAL_FETCH_DAYS, TRAIN_WINDOW_DAYS, VALIDATION_SPAN_DAYS, VALIDATION_SPAN_BARS);
-    info!("   📌 [N MINS] Tần suất Re-Optimize GA:       {} phút", REOPT_INTERVAL_MINS);
-    info!("   📌 [M MINS] Tần suất Single Backtest Eval:  {} phút", BACKTEST_INTERVAL_MINS);
-    info!("   💰 [ACCOUNT] Initial Cash: ${:.2} | Leverage: {:.0}x | Comm: {:.4}", 
-          INITIAL_CASH, LEVERAGE, COMMISSION_RATE);
-    info!("   🧠 [MEMORY] Max Live Candles: {} (Đảm bảo 50+ nến MTF 4h)", MAX_LIVE_MEM_CANDLES);
-    info!("   🌱 [SMART SEEDING]: Chiếm 0.5% quần thể (chỉ 1 Champion Rank 1), 99.5% cá thể mới");
-    info!("================================================================================");
+impl WalkForwardMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::FastChunked => "fast_chunked",
+            Self::ParityActor => "parity_actor",
+        }
+    }
+}
 
-    // 0. Dọn dẹp sạch sẽ storage cũ trước khi khởi động bài test mới (Zero Stale State)
-    let prospector_db_init = format!("examples/storage/{}_prospector.db", STRATEGY_ID);
-    let main_db_init = format!("examples/storage/{}.db", STRATEGY_ID);
-    for path in [&prospector_db_init, &main_db_init] {
+#[derive(Debug, Clone, Copy)]
+struct WalkForwardOptions {
+    reopt_interval_mins: i64,
+    mode: WalkForwardMode,
+    enable_diag_eval: bool,
+}
+
+#[derive(Debug, Default)]
+struct OosRunStats {
+    run_output: ActorRunOutput,
+    reopt_count: usize,
+    backtest_count: usize,
+    reopt_events: Vec<(i64, String)>,
+    total_bars_evaluated: usize,
+    total_actions_executed: usize,
+}
+
+fn parse_bool_flag(raw: &str) -> Option<bool> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Some(true),
+        "0" | "false" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
+fn parse_walk_forward_options() -> WalkForwardOptions {
+    let mut reopt_interval_mins = DEFAULT_REOPT_INTERVAL_MINS;
+    if let Ok(raw) = std::env::var("REOPT_INTERVAL_MINS") {
+        if let Ok(parsed) = raw.trim().parse::<i64>() {
+            if parsed > 0 {
+                reopt_interval_mins = parsed;
+            }
+        }
+    }
+
+    let mut mode = WalkForwardMode::FastChunked;
+    if let Ok(raw) = std::env::var("WALK_FORWARD_MODE") {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "parity" | "parity_actor" => mode = WalkForwardMode::ParityActor,
+            "fast" | "fast_chunked" => mode = WalkForwardMode::FastChunked,
+            _ => {}
+        }
+    }
+
+    let mut enable_diag_eval = !ENABLE_PAPER_TRADE;
+    if let Ok(raw) = std::env::var("ENABLE_DIAG_EVAL") {
+        if let Some(val) = parse_bool_flag(&raw) {
+            enable_diag_eval = val;
+        }
+    }
+
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--parity-mode" {
+            mode = WalkForwardMode::ParityActor;
+        } else if arg == "--fast-mode" {
+            mode = WalkForwardMode::FastChunked;
+        } else if arg == "--with-diag-eval" {
+            enable_diag_eval = true;
+        } else if arg == "--no-diag-eval" {
+            enable_diag_eval = false;
+        } else if arg == "--reopt-mins" {
+            if let Some(val) = args.next() {
+                if let Ok(parsed) = val.trim().parse::<i64>() {
+                    if parsed > 0 {
+                        reopt_interval_mins = parsed;
+                    }
+                }
+            }
+        } else if let Some(val) = arg.strip_prefix("--reopt-mins=") {
+            if let Ok(parsed) = val.trim().parse::<i64>() {
+                if parsed > 0 {
+                    reopt_interval_mins = parsed;
+                }
+            }
+        }
+    }
+
+    WalkForwardOptions {
+        reopt_interval_mins,
+        mode,
+        enable_diag_eval,
+    }
+}
+
+fn cleanup_storage_files(strategy_id: &str) {
+    let prospector_db = format!("examples/storage/{}_prospector.db", strategy_id);
+    let main_db = format!("examples/storage/{}.db", strategy_id);
+    for path in [&prospector_db, &main_db] {
         if Path::new(path).exists() {
             let _ = std::fs::remove_file(path);
         }
@@ -99,17 +187,601 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = std::fs::remove_file(&shm);
         let _ = std::fs::remove_file(&wal);
     }
+}
+
+fn run_diag_eval_on_slice(
+    window_candles: &[Candle],
+    current_dna_vec: &[f64],
+    shared_engine_config: &EngineConfig,
+    shared_market_ctx: RuntimeMarketContext,
+    current_ts: i64,
+    backtest_count: usize,
+) {
+    if window_candles.is_empty() || current_dna_vec.is_empty() {
+        return;
+    }
+    let current_time_str = Utc
+        .timestamp_millis_opt(current_ts)
+        .unwrap()
+        .format("%Y-%m-%d %H:%M")
+        .to_string();
+
+    let eval_start_instant = std::time::Instant::now();
+    match HeliosBridge::diagnostic_backtest_with_context(
+        window_candles,
+        current_dna_vec,
+        None,
+        shared_engine_config,
+        Some(shared_market_ctx),
+    ) {
+        Ok(result) => {
+            let eval_duration = eval_start_instant.elapsed();
+            info!(
+                "📊 [SINGLE BACKTEST EVAL #{:04}] Time: {} | Window: {}D ({} candles) | Return: {:.2}% | Max DD: {:.2}% | Trades: {} | Win Rate: {:.2}% | Duration: {:.2}ms | Paper Trade Active: {}",
+                backtest_count,
+                current_time_str,
+                TRAIN_WINDOW_DAYS,
+                window_candles.len(),
+                result.stats.return_pct,
+                result.stats.max_drawdown_pct,
+                result.stats.total_trades,
+                result.stats.win_rate_pct,
+                eval_duration.as_secs_f64() * 1000.0,
+                ENABLE_PAPER_TRADE
+            );
+        }
+        Err(e) => {
+            error!("❌ Lỗi chạy Single Backtest Eval #{}: {}", backtest_count, e);
+        }
+    }
+}
+
+fn build_warmup_slice_bounds(
+    candles: &[Candle],
+    chunk_oos_idx: usize,
+    eval_window_ms: i64,
+    open_position_entry_ts: Option<i64>,
+) -> usize {
+    let chunk_start_ts = candles[chunk_oos_idx].timestamp;
+    let warmup_target_ts = chunk_start_ts - eval_window_ms;
+    let mut warmup_start_idx = candles.partition_point(|c| c.timestamp < warmup_target_ts);
+    warmup_start_idx = warmup_start_idx.min(chunk_oos_idx.saturating_sub(TRAIN_WINDOW_BARS));
+    if let Some(entry_ts) = open_position_entry_ts {
+        if entry_ts > 0 {
+            let entry_idx = candles.partition_point(|c| c.timestamp < entry_ts);
+            warmup_start_idx = warmup_start_idx.min(entry_idx.saturating_sub(BUFFER_PADDING_BARS));
+        }
+    }
+    warmup_start_idx
+}
+
+async fn apply_dna_state_to_strategy(
+    dna_rx: &tokio::sync::watch::Receiver<DnaChannelState>,
+    db_store: &Arc<SqliteStore>,
+    strategy_inst: &mut HeliosStrategyV3,
+    current_dna_vec: &mut Vec<f64>,
+    is_flat_defense: &mut bool,
+    context_label: &str,
+) {
+    let state = dna_rx.borrow().clone();
+    match state {
+        DnaChannelState::Active(opt) => {
+            if *is_flat_defense {
+                *is_flat_defense = false;
+                info!(
+                    "✅ [FLAT DEFENSE CLEARED] ({}) Đã nhận Active DNA mới -> Mở khóa giao dịch.",
+                    context_label
+                );
+            }
+            if !opt.dna.is_empty() {
+                *current_dna_vec = opt.dna;
+            } else if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
+                *current_dna_vec = best_dna.dna;
+            }
+            if !current_dna_vec.is_empty() {
+                strategy_inst.update_from_dna(current_dna_vec);
+            }
+        }
+        DnaChannelState::FlatDefense => {
+            *is_flat_defense = true;
+            if !current_dna_vec.is_empty() {
+                strategy_inst.update_from_dna(current_dna_vec);
+            }
+            warn!(
+                "🛡️ [FLAT DEFENSE ACTIVATED] ({}) WFE Gate từ chối toàn bộ Top-K -> Chặn mở lệnh mới (vẫn quản lý vị thế đang mở nếu có).",
+                context_label
+            );
+        }
+        DnaChannelState::Pending => {
+            if current_dna_vec.is_empty() {
+                if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
+                    *current_dna_vec = best_dna.dna;
+                }
+            }
+            if !current_dna_vec.is_empty() {
+                *is_flat_defense = false;
+                strategy_inst.update_from_dna(current_dna_vec);
+            }
+        }
+    }
+}
+
+async fn evaluate_flat_defense_chunk(
+    window_slice: &[Candle],
+    oos_start_idx: usize,
+    strategy_inst: &mut HeliosStrategyV3,
+    paper_engine: &mut PaperExecutionEngine,
+) -> Result<(usize, usize), Box<dyn std::error::Error>> {
+    let mut bars_evaluated = 0usize;
+    let mut actions_executed = 0usize;
+
+    for i in oos_start_idx..window_slice.len() {
+        if paper_engine.get_position().is_none() {
+            let last_c = &window_slice[window_slice.len() - 1];
+            if last_c.close.is_finite() && last_c.close > 0.0 {
+                paper_engine.last_close = last_c.close;
+            }
+            break;
+        }
+
+        paper_engine
+            .on_candle_ctx(&window_slice[i], i)
+            .await
+            .map_err(|e| format!("FlatDefense on_candle_ctx error: {}", e))?;
+
+        let current_equity = paper_engine.get_equity();
+        let live_position = paper_engine.get_position();
+        let last_closed_trade = paper_engine.paper_trader.take_last_closed_trade();
+
+        let actions = HeliosBridge::evaluate_live_tick(
+            SYMBOL,
+            &window_slice[..=i],
+            0,
+            live_position.as_ref(),
+            strategy_inst,
+            current_equity,
+            last_closed_trade.as_ref(),
+        );
+        for action in actions {
+            match action {
+                Action::Buy { .. } | Action::Sell { .. } => {
+                    // Chặn tuyệt đối mở lệnh mới trong trạng thái FlatDefense
+                }
+                _ => {
+                    paper_engine
+                        .execute_action_ctx(
+                            &action,
+                            window_slice[i].close,
+                            window_slice[i].timestamp,
+                            i,
+                        )
+                        .await
+                        .map_err(|e| format!("FlatDefense execute_action_ctx error: {}", e))?;
+                    actions_executed += 1;
+                }
+            }
+        }
+        let _ = strategy_inst.take_decision_telemetry();
+        bars_evaluated += 1;
+    }
+
+    Ok((bars_evaluated, actions_executed))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_fast_chunked_oos(
+    candles: &[Candle],
+    oos_start_global: usize,
+    train_end_ts: i64,
+    options: WalkForwardOptions,
+    eval_window_ms: i64,
+    db_store: Arc<SqliteStore>,
+    config_path: &str,
+    prospector_db: &str,
+    dna_tx: tokio::sync::watch::Sender<DnaChannelState>,
+    dna_rx: tokio::sync::watch::Receiver<DnaChannelState>,
+    shared_market_ctx: RuntimeMarketContext,
+    shared_engine_config: &EngineConfig,
+    market_filter: MarketFilter,
+    mut current_dna_vec: Vec<f64>,
+) -> Result<OosRunStats, Box<dyn std::error::Error>> {
+    info!("--------------------------------------------------------------------------------");
+    info!("⚡ [FAST CHUNKED OOS] Khởi tạo HeliosStrategyV3 & PaperExecutionEngine trực tiếp...");
+
+    let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
+    strategy_inst.debug_mode = true;
+    strategy_inst.set_telemetry_enabled(true);
+    strategy_inst.update_market_context(&shared_market_ctx);
+
+    let mut is_flat_defense = false;
+    apply_dna_state_to_strategy(
+        &dna_rx,
+        &db_store,
+        &mut strategy_inst,
+        &mut current_dna_vec,
+        &mut is_flat_defense,
+        "Initial Opt",
+    )
+    .await;
+
+    let core = ExecutionCore::new(
+        SYMBOL.to_string(),
+        market_filter,
+        INITIAL_CASH,
+        LEVERAGE,
+    );
+    let mut paper_engine = PaperExecutionEngine::new(core, INITIAL_CASH, COMMISSION_RATE, None);
+
+    let reopt_span_ms = options.reopt_interval_mins * 60 * 1000;
+    let backtest_span_ms = BACKTEST_INTERVAL_MINS * 60 * 1000;
+
+    let mut stats = OosRunStats::default();
+    let mut chunk_oos_idx = oos_start_global;
+    let mut last_reopt_ts = train_end_ts;
+    let mut last_backtest_ts = train_end_ts;
+
+    while chunk_oos_idx < candles.len() {
+        let reopt_rel = candles[chunk_oos_idx..]
+            .iter()
+            .position(|c| c.timestamp - last_reopt_ts >= reopt_span_ms);
+        let (chunk_end_exclusive, reopt_trigger_ts) = match reopt_rel {
+            Some(rel_idx) => {
+                let abs_idx = chunk_oos_idx + rel_idx;
+                (abs_idx + 1, Some(candles[abs_idx].timestamp))
+            }
+            None => (candles.len(), None),
+        };
+
+        let open_pos_entry_ts = paper_engine.get_position().map(|p| p.entry_timestamp);
+        let warmup_start_idx =
+            build_warmup_slice_bounds(candles, chunk_oos_idx, eval_window_ms, open_pos_entry_ts);
+        let window_slice = &candles[warmup_start_idx..chunk_end_exclusive];
+        let oos_start_idx = chunk_oos_idx - warmup_start_idx;
+
+        if !is_flat_defense {
+            let report = HeliosBridge::evaluate_oos_chunk(
+                SYMBOL,
+                window_slice,
+                oos_start_idx,
+                &mut strategy_inst,
+                &mut paper_engine,
+            )
+            .await
+            .map_err(|e| format!("HeliosBridge::evaluate_oos_chunk error: {}", e))?;
+            stats.total_bars_evaluated += report.bars_evaluated;
+            stats.total_actions_executed += report.actions_executed;
+        } else {
+            let (bars_eval, actions_exec) = evaluate_flat_defense_chunk(
+                window_slice,
+                oos_start_idx,
+                &mut strategy_inst,
+                &mut paper_engine,
+            )
+            .await?;
+            stats.total_bars_evaluated += bars_eval;
+            stats.total_actions_executed += actions_exec;
+        }
+
+        if options.enable_diag_eval {
+            for idx in chunk_oos_idx..chunk_end_exclusive {
+                let ts = candles[idx].timestamp;
+                if ts - last_backtest_ts >= backtest_span_ms {
+                    stats.backtest_count += 1;
+                    last_backtest_ts = ts;
+                    let diag_start = candles.partition_point(|c| c.timestamp < ts - eval_window_ms);
+                    run_diag_eval_on_slice(
+                        &candles[diag_start..=idx],
+                        &current_dna_vec,
+                        shared_engine_config,
+                        shared_market_ctx,
+                        ts,
+                        stats.backtest_count,
+                    );
+                }
+            }
+        }
+
+        if let Some(trigger_ts) = reopt_trigger_ts {
+            stats.reopt_count += 1;
+            last_reopt_ts = trigger_ts;
+
+            let opt_start_ts = trigger_ts - eval_window_ms;
+            let opt_start_str = Utc
+                .timestamp_millis_opt(opt_start_ts)
+                .unwrap()
+                .format("%Y-%m-%d %H:%M")
+                .to_string();
+            let opt_end_str = Utc
+                .timestamp_millis_opt(trigger_ts)
+                .unwrap()
+                .format("%Y-%m-%d %H:%M")
+                .to_string();
+
+            info!(
+                "🧬 [RE-OPTIMIZE TRIGGERED #{:04}] Cửa sổ tối ưu GA: [{} -> {}]",
+                stats.reopt_count, opt_start_str, opt_end_str
+            );
+            stats
+                .reopt_events
+                .push((trigger_ts, format!("Re-Opt #{:04}", stats.reopt_count)));
+
+            let trigger_price = candles[chunk_end_exclusive - 1].close;
+            paper_engine
+                .paper_trader
+                .log_cumulative_report(trigger_price, &format!("Re-Opt #{} @ {}", stats.reopt_count, opt_end_str));
+
+            let rank1_seed_dna = if !current_dna_vec.is_empty() {
+                info!(
+                    "🌱 [SMART SEEDING 0.5%] Đã chọn Rank 1 Champion DNA ({} chiều) làm hạt giống tinh nhuệ duy nhất.",
+                    current_dna_vec.len()
+                );
+                Some(current_dna_vec.clone())
+            } else {
+                None
+            };
+
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_with_context(
+                SYMBOL,
+                STRATEGY_ID,
+                db_store.clone(),
+                config_path,
+                prospector_db,
+                Some(dna_tx.clone()),
+                opt_start_ts,
+                trigger_ts,
+                rank1_seed_dna,
+                Some(VALIDATION_SPAN_BARS),
+                Some(shared_market_ctx),
+            )
+            .await
+            {
+                warn!("⚠️ Lỗi Re-Optimize lần {}: {}", stats.reopt_count, e);
+            } else {
+                apply_dna_state_to_strategy(
+                    &dna_rx,
+                    &db_store,
+                    &mut strategy_inst,
+                    &mut current_dna_vec,
+                    &mut is_flat_defense,
+                    &format!("Re-Opt #{}", stats.reopt_count),
+                )
+                .await;
+            }
+        }
+
+        chunk_oos_idx = chunk_end_exclusive;
+    }
+
+    let last_price = candles.last().map(|c| c.close).unwrap_or(0.0);
+    paper_engine
+        .paper_trader
+        .log_cumulative_report(last_price, "FINAL RUN SUMMARY");
+    paper_engine.paper_trader.log_all_trades(last_price);
+    paper_engine.paper_trader.log_final_summary(last_price);
+    if let Some(summary) = strategy_inst.get_defense_summary() {
+        info!(target: "quant_telemetry", "\n{}", summary);
+    }
+
+    stats.run_output = ActorRunOutput {
+        closed_trades: paper_engine.paper_trader.closed_trades,
+        gatekeeper_zones_json: strategy_inst.get_gatekeeper_zones_json(),
+    };
+    Ok(stats)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_parity_actor_oos(
+    candles: &[Candle],
+    oos_start_global: usize,
+    train_end_ts: i64,
+    options: WalkForwardOptions,
+    eval_window_ms: i64,
+    db_store: Arc<SqliteStore>,
+    config_path: &str,
+    prospector_db: &str,
+    dna_tx: tokio::sync::watch::Sender<DnaChannelState>,
+    dna_rx: tokio::sync::watch::Receiver<DnaChannelState>,
+    shared_market_ctx: RuntimeMarketContext,
+    shared_engine_config: &EngineConfig,
+    market_filter: MarketFilter,
+    mut current_dna_vec: Vec<f64>,
+) -> Result<OosRunStats, Box<dyn std::error::Error>> {
+    let (sync_tx, actor_handle) = if ENABLE_PAPER_TRADE {
+        info!("--------------------------------------------------------------------------------");
+        info!("🚀 [PARITY ACTOR SETUP] Khởi tạo AssetActor ở chế độ ExecutionMode::Paper...");
+
+        let (event_bus, _trade_rx, emergency_rx, mut status_rx) = EventBus::new();
+        let data_tx = event_bus.data_tx.clone();
+        let status_tx = event_bus.status_tx.clone();
+        let account_tx = event_bus.account_tx.clone();
+        let account_rx = event_bus.account_tx.subscribe();
+
+        tokio::spawn(async move {
+            while let Some(update) = status_rx.recv().await {
+                info!(
+                    "📢 [UI_STATUS] [{}] {:?} -> {}",
+                    update.symbol, update.state, update.message
+                );
+            }
+        });
+
+        let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
+        strategy_inst.debug_mode = true;
+        strategy_inst.update_market_context(&shared_market_ctx);
+        let strategy = Box::new(strategy_inst);
+
+        let engine_config = shared_engine_config.clone();
+
+        let paper_engine = ExecutionEngineFactory::create_paper(
+            SYMBOL,
+            INITIAL_CASH,
+            LEVERAGE,
+            COMMISSION_RATE,
+            market_filter,
+            Some(account_tx),
+        );
+
+        let (tx, rx) = tokio::sync::mpsc::channel::<(Candle, bool)>(CHANNEL_CAPACITY);
+
+        let actor = AssetActor::new(
+            SYMBOL.to_string(),
+            STRATEGY_ID.to_string(),
+            db_store.clone(),
+            db_store.clone(),
+            dna_rx,
+            data_tx,
+            emergency_rx,
+            status_tx,
+            account_rx,
+            paper_engine,
+            engine_config,
+        )
+        .with_strategy(strategy)
+        .with_sync_until(train_end_ts)
+        .with_sync_data_rx(rx);
+
+        let handle = tokio::spawn(async move { actor.run().await });
+        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        (Some(tx), Some(handle))
+    } else {
+        (None, None)
+    };
+
+    let reopt_span_ms = options.reopt_interval_mins * 60 * 1000;
+    let backtest_span_ms = BACKTEST_INTERVAL_MINS * 60 * 1000;
+
+    let mut stats = OosRunStats::default();
+    let mut last_reopt_ts = train_end_ts;
+    let mut last_backtest_ts = train_end_ts;
+
+    for idx in oos_start_global..candles.len() {
+        let candle = &candles[idx];
+        let current_ts = candle.timestamp;
+
+        if let Some(ref tx) = sync_tx {
+            let _ = tx.send((candle.clone(), true)).await;
+        }
+        stats.total_bars_evaluated += 1;
+
+        if options.enable_diag_eval && current_ts - last_backtest_ts >= backtest_span_ms {
+            stats.backtest_count += 1;
+            last_backtest_ts = current_ts;
+            let eval_start_ts = current_ts - eval_window_ms;
+            let diag_start = candles.partition_point(|c| c.timestamp < eval_start_ts);
+            run_diag_eval_on_slice(
+                &candles[diag_start..=idx],
+                &current_dna_vec,
+                shared_engine_config,
+                shared_market_ctx,
+                current_ts,
+                stats.backtest_count,
+            );
+        }
+
+        if current_ts - last_reopt_ts >= reopt_span_ms {
+            stats.reopt_count += 1;
+            last_reopt_ts = current_ts;
+
+            let opt_start_ts = current_ts - eval_window_ms;
+            let opt_start_str = Utc
+                .timestamp_millis_opt(opt_start_ts)
+                .unwrap()
+                .format("%Y-%m-%d %H:%M")
+                .to_string();
+            let opt_end_str = Utc
+                .timestamp_millis_opt(current_ts)
+                .unwrap()
+                .format("%Y-%m-%d %H:%M")
+                .to_string();
+
+            info!(
+                "🧬 [RE-OPTIMIZE TRIGGERED #{:04}] Cửa sổ tối ưu GA: [{} -> {}]",
+                stats.reopt_count, opt_start_str, opt_end_str
+            );
+            stats
+                .reopt_events
+                .push((current_ts, format!("Re-Opt #{:04}", stats.reopt_count)));
+
+            let rank1_seed_dna = if !current_dna_vec.is_empty() {
+                info!(
+                    "🌱 [SMART SEEDING 0.5%] Đã chọn Rank 1 Champion DNA ({} chiều) làm hạt giống tinh nhuệ duy nhất.",
+                    current_dna_vec.len()
+                );
+                Some(current_dna_vec.clone())
+            } else {
+                None
+            };
+
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_with_context(
+                SYMBOL,
+                STRATEGY_ID,
+                db_store.clone(),
+                config_path,
+                prospector_db,
+                Some(dna_tx.clone()),
+                opt_start_ts,
+                current_ts,
+                rank1_seed_dna,
+                Some(VALIDATION_SPAN_BARS),
+                Some(shared_market_ctx),
+            )
+            .await
+            {
+                warn!("⚠️ Lỗi Re-Optimize lần {}: {}", stats.reopt_count, e);
+            } else if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
+                current_dna_vec = best_dna.dna;
+            }
+        }
+    }
+
+    drop(sync_tx);
+    stats.run_output = if let Some(handle) = actor_handle {
+        handle.await.unwrap_or_default()
+    } else {
+        ActorRunOutput::default()
+    };
+
+    Ok(stats)
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let options = parse_walk_forward_options();
+
+    // 1. Khởi tạo Log hệ thống từ module dùng chung
+    let guard = common::init_logging(STRATEGY_ID)?;
+
+    info!("================================================================================");
+    info!("🧪 BẮT ĐẦU ĐÁNH GIÁ CHIẾN LƯỢC TỊNH TIẾN CÓ SMART SEEDING 0.5%");
+    info!("   Symbol: {}, Strategy: {}", SYMBOL, STRATEGY_ID);
+    info!("   Mode: {} | Diag Eval (FEATURE B): {}", options.mode.as_str(), options.enable_diag_eval);
+    info!(
+        "   Total Fetch: {} days | Train Window: {} days | WFE OOS: {} days ({} bars)",
+        TOTAL_FETCH_DAYS, TRAIN_WINDOW_DAYS, VALIDATION_SPAN_DAYS, VALIDATION_SPAN_BARS
+    );
+    info!("   📌 [N MINS] Tần suất Re-Optimize GA:       {} phút", options.reopt_interval_mins);
+    info!("   📌 [M MINS] Tần suất Single Backtest Eval:  {} phút (Active: {})", BACKTEST_INTERVAL_MINS, options.enable_diag_eval);
+    info!(
+        "   💰 [ACCOUNT] Initial Cash: ${:.2} | Leverage: {:.0}x | Comm: {:.4}",
+        INITIAL_CASH, LEVERAGE, COMMISSION_RATE
+    );
+    info!("   🧠 [MEMORY] Max Live Candles: {} (Đảm bảo 50+ nến MTF 4h)", MAX_LIVE_MEM_CANDLES);
+    info!("   🌱 [SMART SEEDING]: Chiếm 0.5% quần thể (chỉ 1 Champion Rank 1), 99.5% cá thể mới");
+    info!("================================================================================");
+
+    // 0. Dọn dẹp sạch sẽ storage cũ trước khi khởi động bài test mới (Zero Stale State)
+    cleanup_storage_files(STRATEGY_ID);
 
     // 2. Khởi tạo Database SQLite & Weight Monitor qua module dùng chung
     let (db_store, monitor) = common::setup_sqlite_and_monitor(STRATEGY_ID, WEIGHT_LIMIT)?;
 
     // 3. Nạp dữ liệu lịch sử N ngày
     info!("📥 [Data Ingestion] Đang đồng bộ dữ liệu {} ngày từ Binance...", TOTAL_FETCH_DAYS);
-    let syncer = InitialSync::new(db_store.clone(), monitor.clone());
+    let syncer = InitialSync::new(db_store.clone(), monitor);
     let _ = syncer.ensure_history(SYMBOL, TOTAL_FETCH_DAYS).await;
     let _ = syncer.fill_gap(SYMBOL, TOTAL_FETCH_DAYS).await;
 
-    // 4. Lấy dải nến lịch sử có sẵn
+    // 4. Lấy toàn bộ dải nến lịch sử vào RAM 1 lần duy nhất (Zero SQLite query lặp lại ở vòng OOS)
     let candles = db_store.get_candles_by_range(SYMBOL, 0, i64::MAX).await?;
     if candles.is_empty() {
         error!("❌ Không tìm thấy dữ liệu nến trong Database! Dừng chương trình.");
@@ -118,13 +790,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let min_ts = candles.first().unwrap().timestamp;
     let max_ts = candles.last().unwrap().timestamp;
-
-    let start_date_str = Utc.timestamp_millis_opt(min_ts).unwrap().format("%Y-%m-%d %H:%M UTC").to_string();
-    let end_date_str = Utc.timestamp_millis_opt(max_ts).unwrap().format("%Y-%m-%d %H:%M UTC").to_string();
-
+    let start_date_str = Utc
+        .timestamp_millis_opt(min_ts)
+        .unwrap()
+        .format("%Y-%m-%d %H:%M UTC")
+        .to_string();
+    let end_date_str = Utc
+        .timestamp_millis_opt(max_ts)
+        .unwrap()
+        .format("%Y-%m-%d %H:%M UTC")
+        .to_string();
     info!("📊 [Data Summary] Tổng số nến: {} | Từ {} -> Đến {}", candles.len(), start_date_str, end_date_str);
 
-    // 5. HUẤN LUYỆN ĐẦU TIÊN (IN-SAMPLE 40 NGÀY ĐẦU) — TẢI MARKET FILTER & DỰNG 1 RUNTIME CONTEXT DUY NHẤT (PARITY 1:1)
+    // 5. HUẤN LUYỆN ĐẦU TIÊN (IN-SAMPLE) — TẢI MARKET FILTER & DỰNG 1 RUNTIME CONTEXT DUY NHẤT (PARITY 1:1)
     let market_filter = syncer.fetch_market_filter(SYMBOL).await.unwrap_or_default();
     let ref_price = candles.last().map(|c| c.close).unwrap_or(0.0);
     let raw_min_notional = if ref_price > 0.0 {
@@ -158,7 +836,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     shared_engine_config.margin_rate = 1.0 / LEVERAGE;
     shared_engine_config.fractional_unit = Some(FRACTIONAL_UNIT);
     shared_engine_config.buffer_padding_bars = BUFFER_PADDING_BARS;
-    shared_engine_config.opt_num_threads = 4;
+    #[allow(deprecated)]
+    {
+        shared_engine_config.opt_num_threads = 4;
+    }
 
     info!(
         "⚙️ [UNIFIED RUNTIME CONTEXT] Leverage: {:.0}x | MaxCap: {:.0}% | Risk: {:.2}% | MinOrder: ${:.2} | MMR: {:.4} | Fee: {:.4}%",
@@ -181,10 +862,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = std::fs::remove_file(&prospector_db);
     }
 
-    // Tự động tìm kiếm file cấu hình chiến lược qua Config Resolver dùng chung
     let config_path = common::resolve_strategy_config_path("helios");
-
-    let (dna_tx, dna_rx) = tokio::sync::watch::channel(bot_engine::models::models::DnaChannelState::Pending);
+    let (dna_tx, dna_rx) = tokio::sync::watch::channel(DnaChannelState::Pending);
 
     ProspectorRunner::run_optimization_cycle_range_with_context(
         SYMBOL,
@@ -198,10 +877,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None,
         Some(VALIDATION_SPAN_BARS),
         Some(shared_market_ctx),
-    ).await?;
+    )
+    .await?;
 
     let initial_champ = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await?;
-    let mut current_dna_vec = if let Some(ref champ) = initial_champ {
+    let current_dna_vec = if let Some(ref champ) = initial_champ {
         let max_dd = champ.stats.get("max_drawdown").cloned().unwrap_or(0.0);
         info!("🏆 [INITIAL CHAMPION] In-Sample Return: {:.2}% | Max DD: {:.2}%", champ.fitness, max_dd);
         champ.dna.clone()
@@ -209,207 +889,66 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Vec::new()
     };
 
-    // 6. KHỞI TẠO BỘ MÁY ASSETACTOR PAPER MODE
-    let (sync_tx, actor_handle) = if ENABLE_PAPER_TRADE {
-        info!("--------------------------------------------------------------------------------");
-        info!("🚀 [ENGINE SETUP] Khởi tạo AssetActor ở chế độ ExecutionMode::Paper...");
-
-        let (event_bus, _trade_rx, emergency_rx, mut status_rx) = EventBus::new();
-        let data_tx = event_bus.data_tx.clone();
-        let status_tx = event_bus.status_tx.clone();
-        let account_tx = event_bus.account_tx.clone();
-        let account_rx = event_bus.account_tx.subscribe();
-
-        tokio::spawn(async move {
-            while let Some(update) = status_rx.recv().await {
-                info!("📢 [UI_STATUS] [{}] {:?} -> {}", update.symbol, update.state, update.message);
-            }
-        });
-
-        let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
-        strategy_inst.debug_mode = true; // BẬT TELEMETRY CHO ASSET ACTOR TRONG WALK FORWARD (GA Optimizer KHÔNG bị ảnh hưởng)
-        strategy_inst.update_market_context(&shared_market_ctx);
-        let strategy = Box::new(strategy_inst);
-
-        let engine_config = shared_engine_config.clone();
-
-        let paper_engine = ExecutionEngineFactory::create_paper(
-            SYMBOL,
-            INITIAL_CASH,
-            LEVERAGE,
-            COMMISSION_RATE,
-            market_filter,
-            Some(account_tx),
-        );
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<(Candle, bool)>(CHANNEL_CAPACITY);
-
-        let actor = AssetActor::new(
-            SYMBOL.to_string(),
-            STRATEGY_ID.to_string(),
-            db_store.clone(),
-            db_store.clone(),
-            dna_rx,
-            data_tx.clone(),
-            emergency_rx,
-            status_tx,
-            account_rx,
-            paper_engine,
-            engine_config,
-        )
-        .with_strategy(strategy)
-        .with_sync_until(train_end_ts)
-        .with_sync_data_rx(rx);
-
-        let handle = tokio::spawn(async move {
-            actor.run().await
-        });
-
-        tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
-        (Some(tx), Some(handle))
-    } else {
-        (None, None)
-    };
-
-    // 7. GIAI ĐOẠN OUT-OF-SAMPLE WITH PERIODIC RE-OPT & BACKTEST EVALUATION (CÓ SMART SEEDING)
-    info!("--------------------------------------------------------------------------------");
-    info!("🔄 [FORWARD EVALUATION LOOP] Bơm nến & Đánh giá hiệu suất định kỳ (Smart Seeding 0.5%)...");
-    info!("--------------------------------------------------------------------------------");
-
-    let oos_candles = db_store.get_candles_by_range(SYMBOL, train_end_ts, max_ts).await?;
-    let reopt_span_ms = REOPT_INTERVAL_MINS * 60 * 1000;
-    let backtest_span_ms = BACKTEST_INTERVAL_MINS * 60 * 1000;
+    // 6. GIAI ĐOẠN OUT-OF-SAMPLE WITH PERIODIC RE-OPT & SMART SEEDING (0.5%)
+    let oos_start_global = candles.partition_point(|c| c.timestamp < train_end_ts);
+    let oos_candles = &candles[oos_start_global..];
     let eval_window_ms = TRAIN_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
-    let mut last_reopt_ts = train_end_ts;
-    let mut last_backtest_ts = train_end_ts;
-
-    let mut reopt_count = 0usize;
-    let mut backtest_count = 0usize;
-    let mut reopt_events: Vec<(i64, String)> = Vec::new();
-
-    for candle in &oos_candles {
-        let current_ts = candle.timestamp;
-
-        // Bơm nến đồng bộ có Backpressure (is_historical = true để tắt I/O SQLite thừa thãi)
-        if let Some(ref tx) = sync_tx {
-            let _ = tx.send((candle.clone(), true)).await;
-        }
-
-        // ------------------------------------------------------------------------
-        // [FEATURE B] ĐỊNH KỲ M PHÚT: CHẠY SINGLE BACKTEST ĐÁNH GIÁ CHẨN ĐOÁN
-        // ------------------------------------------------------------------------
-        if current_ts - last_backtest_ts >= backtest_span_ms {
-            backtest_count += 1;
-            last_backtest_ts = current_ts;
-
-            let eval_start_ts = current_ts - eval_window_ms;
-            let window_candles = db_store.get_candles_by_range(SYMBOL, eval_start_ts, current_ts).await?;
-
-            if !window_candles.is_empty() && !current_dna_vec.is_empty() {
-                let current_time_str = Utc.timestamp_millis_opt(current_ts).unwrap().format("%Y-%m-%d %H:%M").to_string();
-                
-                let eval_start_instant = std::time::Instant::now();
-                match HeliosBridge::diagnostic_backtest_with_context(
-                    &window_candles,
-                    &current_dna_vec,
-                    None,
-                    &shared_engine_config,
-                    Some(shared_market_ctx),
-                ) {
-                    Ok(result) => {
-                        let eval_duration = eval_start_instant.elapsed();
-                        info!("📊 [SINGLE BACKTEST EVAL #{:04}] Time: {} | Window: 30D ({} candles) | Return: {:.2}% | Max DD: {:.2}% | Trades: {} | Win Rate: {:.2}% | Duration: {:.2}ms | Paper Trade Active: {}", 
-                              backtest_count, 
-                              current_time_str,
-                              window_candles.len(), 
-                              result.stats.return_pct, 
-                              result.stats.max_drawdown_pct, 
-                              result.stats.total_trades,
-                              result.stats.win_rate_pct,
-                              eval_duration.as_secs_f64() * 1000.0,
-                              ENABLE_PAPER_TRADE);
-                    }
-                    Err(e) => {
-                        error!("❌ Lỗi chạy Single Backtest Eval #{}: {}", backtest_count, e);
-                    }
-                }
-            }
-        }
-
-        // ------------------------------------------------------------------------
-        // [FEATURE A] ĐỊNH KỲ N PHÚT: CHẠY LẠI RE-OPTIMIZER VỚI KỸ THUẬT SMART SEEDING (0.5%)
-        // ------------------------------------------------------------------------
-        if current_ts - last_reopt_ts >= reopt_span_ms {
-            reopt_count += 1;
-            last_reopt_ts = current_ts;
-
-            let opt_start_ts = current_ts - eval_window_ms;
-            let opt_start_str = Utc.timestamp_millis_opt(opt_start_ts).unwrap().format("%Y-%m-%d %H:%M").to_string();
-            let opt_end_str = Utc.timestamp_millis_opt(current_ts).unwrap().format("%Y-%m-%d %H:%M").to_string();
-
-            info!("🧬 [RE-OPTIMIZE TRIGGERED #{:04}] Cửa sổ tối ưu GA: [{} -> {}]", 
-                  reopt_count, opt_start_str, opt_end_str);
-            reopt_events.push((current_ts, format!("Re-Opt #{:04}", reopt_count)));
-
-            // [SMART SEEDING]: Lấy 1 cá thể Rank 1 Champion duy nhất từ kết quả trước đó
-            let rank1_seed_dna = if !current_dna_vec.is_empty() {
-                info!("🌱 [SMART SEEDING 0.5%] Đã chọn Rank 1 Champion DNA ({} chiều) làm hạt giống tinh nhuệ duy nhất.", current_dna_vec.len());
-                Some(current_dna_vec.clone())
-            } else {
-                None
-            };
-
-            // [TODO-AUDIT-NEW-11]: Việc dọn dẹp cache đệm prospector_db (nếu có) nay đã được ProspectorRunner tự động xử lý bên trong.
-            // Tuyệt đối không xóa walk_forward_smart_seed_db vì chứa nến lịch sử và bảng DNA của bài test.
-
-            let db_opt = db_store.clone();
-            let dna_tx_clone = dna_tx.clone();
-            let prospector_db_clone = prospector_db.clone();
-            let config_path_owned = config_path.to_string();
-
-            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_with_context(
-                SYMBOL,
-                STRATEGY_ID,
-                db_opt,
-                &config_path_owned,
-                &prospector_db_clone,
-                Some(dna_tx_clone),
-                opt_start_ts,
-                current_ts,
-                rank1_seed_dna,
-                Some(VALIDATION_SPAN_BARS),
-                Some(shared_market_ctx),
-            ).await {
-                warn!("⚠️ Lỗi Re-Optimize lần {}: {}", reopt_count, e);
-            } else if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
-                current_dna_vec = best_dna.dna.clone();
-            }
-        }
-    }
-
-    // Đóng kênh truyền nến để AssetActor hoàn tất các nến còn đọng và xuất báo cáo tổng kết
-    drop(sync_tx);
-    let run_output = if let Some(handle) = actor_handle {
-        handle.await.unwrap_or_default()
+    let oos_stats = if ENABLE_PAPER_TRADE && options.mode == WalkForwardMode::FastChunked {
+        run_fast_chunked_oos(
+            &candles,
+            oos_start_global,
+            train_end_ts,
+            options,
+            eval_window_ms,
+            db_store.clone(),
+            &config_path,
+            &prospector_db,
+            dna_tx,
+            dna_rx,
+            shared_market_ctx,
+            &shared_engine_config,
+            market_filter,
+            current_dna_vec,
+        )
+        .await?
     } else {
-        ActorRunOutput::default()
+        run_parity_actor_oos(
+            &candles,
+            oos_start_global,
+            train_end_ts,
+            options,
+            eval_window_ms,
+            db_store.clone(),
+            &config_path,
+            &prospector_db,
+            dna_tx,
+            dna_rx,
+            shared_market_ctx,
+            &shared_engine_config,
+            market_filter,
+            current_dna_vec,
+        )
+        .await?
     };
 
     info!("================================================================================");
     info!("✅ KẾT THÚC BÀI ĐÁNH GIÁ WALK-FORWARD EVALUATOR VỚI SMART SEEDING!");
-    info!("   Tổng số lần chạy Re-Optimize (N mins): {}", reopt_count);
-    info!("   Tổng số lần chạy Single Backtest Eval (M mins): {}", backtest_count);
+    info!("   Chế độ chạy: {}", options.mode.as_str());
+    info!("   Tổng số nến OOS đã đánh giá: {}", oos_stats.total_bars_evaluated);
+    info!("   Tổng số Action thực thi: {}", oos_stats.total_actions_executed);
+    info!("   Tổng số lần chạy Re-Optimize ({} mins): {}", options.reopt_interval_mins, oos_stats.reopt_count);
+    info!("   Tổng số lần chạy Single Backtest Eval ({} mins): {}", BACKTEST_INTERVAL_MINS, oos_stats.backtest_count);
     info!("================================================================================");
 
-    // 8. TẠO BÁO CÁO TRỰC QUAN OOS VISUAL REPORT (HTML CANVAS 60FPS)
+    // 7. TẠO BÁO CÁO TRỰC QUAN OOS VISUAL REPORT (HTML CANVAS 60FPS)
     info!("🎨 [VISUAL REPORT] Đang khởi tạo báo cáo tương tác OOS HTML tại {}...", guard.log_dir);
     match VisualReportGenerator::generate(
         SYMBOL,
-        &oos_candles,
-        &run_output.closed_trades,
-        &reopt_events,
-        run_output.gatekeeper_zones_json.as_deref(),
+        oos_candles,
+        &oos_stats.run_output.closed_trades,
+        &oos_stats.reopt_events,
+        oos_stats.run_output.gatekeeper_zones_json.as_deref(),
         INITIAL_CASH,
         &guard.log_dir,
     ) {
@@ -423,17 +962,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Dọn dẹp sạch sẽ các file database SQLite trong examples/storage sau khi bài test hoàn tất
     info!("🧹 [STORAGE CLEANUP] Đang dọn dẹp các database trong examples/storage...");
-    let prospector_db_end = format!("examples/storage/{}_prospector.db", STRATEGY_ID);
-    let main_db_end = format!("examples/storage/{}.db", STRATEGY_ID);
-    for path in [&prospector_db_end, &main_db_end] {
-        if Path::new(path).exists() {
-            let _ = std::fs::remove_file(path);
-        }
-        let shm = format!("{}-shm", path);
-        let wal = format!("{}-wal", path);
-        let _ = std::fs::remove_file(&shm);
-        let _ = std::fs::remove_file(&wal);
-    }
+    cleanup_storage_files(STRATEGY_ID);
     info!("✅ [STORAGE CLEANUP] Đã dọn dẹp sạch sẽ database storage.");
 
     Ok(())
