@@ -729,15 +729,14 @@ impl AssetActor {
             self.symbol, context, fitness, dna_slice.len()
         );
         info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock(Trend:{:.0}%/Rev:{:.0}%) | ChaosTighten: {:.0}% | Stag: {}b | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
+            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock: {:.0}% | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
             stop.trend_be_trigger_r,
             stop.reversion_be_trigger_r,
             stop.trend_lock_r,
             stop.reversion_lock_r,
-            stop.trend_max_lock_ratio * 100.0,
-            stop.reversion_max_lock_ratio * 100.0,
+            stop.max_profit_lock_ratio * 100.0,
             stop.chaos_tighten_strength * 100.0,
-            stop.max_stagnant_bars,
+            stop.max_stagnant_hold_mins,
             mr.min_trending_er,
             mr.min_trending_adx,
             mr.min_natr_friction_mult,
