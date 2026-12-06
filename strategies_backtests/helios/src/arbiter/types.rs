@@ -52,7 +52,159 @@ pub struct ArbiterDecision {
     pub chaos_penalty: f64,
     pub gate_veto: Option<GateVetoReason>,
     pub gate_eval: GateEvaluation,
+    /// Công tắc cô lập Scanner đang áp dụng ở tick hiện tại (mặc định bật 100%).
+    pub active_scanners: ActiveScanners,
     pub auction_ledger: Vec<AuctionCandidate>,
+}
+
+/// Bộ công tắc cô lập từng Tactical Scanner (dùng cho nghiên cứu từng lát cắt; Production mặc định bật 100%).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveScanners {
+    pub trend_pullback: bool,
+    pub momentum_ignition: bool,
+    pub range_oscillator: bool,
+    pub climax_reversal: bool,
+    pub absorption_scout: bool,
+}
+
+impl Default for ActiveScanners {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl ActiveScanners {
+    /// Bật đầy đủ tất cả 5 Scanners (mặc định Production).
+    #[inline]
+    pub const fn all() -> Self {
+        Self {
+            trend_pullback: true,
+            momentum_ignition: true,
+            range_oscillator: true,
+            climax_reversal: true,
+            absorption_scout: true,
+        }
+    }
+
+    /// Tắt toàn bộ 5 Scanners.
+    #[inline]
+    pub const fn all_disabled() -> Self {
+        Self {
+            trend_pullback: false,
+            momentum_ignition: false,
+            range_oscillator: false,
+            climax_reversal: false,
+            absorption_scout: false,
+        }
+    }
+
+    /// Chỉ bật duy nhất 1 Scanner chỉ định.
+    #[inline]
+    pub fn only(id: ScannerId) -> Self {
+        Self::all_disabled().with(id, true)
+    }
+
+    /// Bật/tắt một Scanner cụ thể theo kiểu builder.
+    #[inline]
+    pub fn with(mut self, id: ScannerId, enabled: bool) -> Self {
+        match id {
+            ScannerId::TrendPullback => self.trend_pullback = enabled,
+            ScannerId::MomentumIgnition => self.momentum_ignition = enabled,
+            ScannerId::RangeOscillator => self.range_oscillator = enabled,
+            ScannerId::ClimaxReversal => self.climax_reversal = enabled,
+            ScannerId::AbsorptionScout => self.absorption_scout = enabled,
+        }
+        self
+    }
+
+    /// Kiểm tra Scanner có đang được phép chạy hay không.
+    #[inline]
+    pub const fn allows(&self, id: ScannerId) -> bool {
+        match id {
+            ScannerId::TrendPullback => self.trend_pullback,
+            ScannerId::MomentumIgnition => self.momentum_ignition,
+            ScannerId::RangeOscillator => self.range_oscillator,
+            ScannerId::ClimaxReversal => self.climax_reversal,
+            ScannerId::AbsorptionScout => self.absorption_scout,
+        }
+    }
+}
+
+/// Bộ công tắc cô lập Regime giao dịch (Trending / RangeBound; Production mặc định bật 100%).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveRegimes {
+    pub trending: bool,
+    pub range_bound: bool,
+}
+
+impl Default for ActiveRegimes {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl ActiveRegimes {
+    /// Bật cả 2 pha nền giao dịch (`Trending` và `RangeBound`).
+    #[inline]
+    pub const fn all() -> Self {
+        Self {
+            trending: true,
+            range_bound: true,
+        }
+    }
+
+    /// Tắt cả 2 pha nền giao dịch.
+    #[inline]
+    pub const fn all_disabled() -> Self {
+        Self {
+            trending: false,
+            range_bound: false,
+        }
+    }
+
+    /// Chỉ bật pha `Trending`.
+    #[inline]
+    pub const fn only_trending() -> Self {
+        Self {
+            trending: true,
+            range_bound: false,
+        }
+    }
+
+    /// Chỉ bật pha `RangeBound`.
+    #[inline]
+    pub const fn only_range_bound() -> Self {
+        Self {
+            trending: false,
+            range_bound: true,
+        }
+    }
+
+    /// Bật/tắt pha `Trending` theo kiểu builder.
+    #[inline]
+    pub const fn with_trending(mut self, enabled: bool) -> Self {
+        self.trending = enabled;
+        self
+    }
+
+    /// Bật/tắt pha `RangeBound` theo kiểu builder.
+    #[inline]
+    pub const fn with_range_bound(mut self, enabled: bool) -> Self {
+        self.range_bound = enabled;
+        self
+    }
+
+    /// Kiểm tra `MarketRegime` hiện tại có nằm trong lát cắt cho phép mở lệnh không.
+    #[inline]
+    pub const fn allows(&self, regime: MarketRegime) -> bool {
+        match regime {
+            MarketRegime::Trending => self.trending,
+            MarketRegime::RangeBound => self.range_bound,
+            MarketRegime::VolatilityFlatline
+            | MarketRegime::TurbulentChaos
+            | MarketRegime::DataAnomaly => false,
+        }
+    }
 }
 
 pub trait TacticalScanner: Send + Sync {

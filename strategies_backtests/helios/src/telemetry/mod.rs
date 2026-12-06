@@ -13,6 +13,7 @@ pub use cards::DecisionCardFormatter;
 pub use defense_ledger::DefenseLedger;
 
 use crate::arbiter::eligibility::is_scanner_eligible_for_regime;
+use crate::arbiter::ActiveScanners;
 use crate::gatekeeper::MarketRegime;
 use crate::types::ScannerId;
 
@@ -46,10 +47,19 @@ pub fn format_adaptive_price(v: f64) -> String {
 
 /// Tạo danh sách Scanner hợp lệ theo `MarketRegime` bằng cách truy vấn trực tiếp
 /// `is_scanner_eligible_for_regime` trên `ScannerId::ALL` (100% DRY, không hardcode ở Telemetry).
+#[cfg(test)]
 pub(crate) fn format_eligible_scanners(regime: MarketRegime) -> String {
+    format_eligible_scanners_masked(regime, ActiveScanners::all())
+}
+
+/// Tạo danh sách Scanner hợp lệ theo giao giữa `MarketRegime` và công tắc cô lập `ActiveScanners`.
+pub(crate) fn format_eligible_scanners_masked(
+    regime: MarketRegime,
+    active_scanners: ActiveScanners,
+) -> String {
     let mut labels = Vec::with_capacity(ScannerId::ALL.len());
     for id in ScannerId::ALL {
-        if is_scanner_eligible_for_regime(id, regime).0 {
+        if active_scanners.allows(id) && is_scanner_eligible_for_regime(id, regime).0 {
             labels.push(id.short_label());
         }
     }

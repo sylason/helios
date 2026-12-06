@@ -1,7 +1,43 @@
 # TO-DO LIST CỦA DỰ ÁN HELIOS
 
 > [!NOTE]
-> File này dùng để theo dõi liên tục tiến độ sửa lỗi và nâng cấp tính năng của Helios Strategy.
+> File này theo dõi liên tục tiến độ sửa lỗi và nâng cấp tính năng của Helios Strategy theo lộ trình Agile mới tại [ROADMAP.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/ROADMAP.md).
+
+---
+
+## 🎯 AGILE RESET (2026-12): CÔ LẬP `Trending + MomentumIgnition` TRÊN `walk_forward_smart_seed.rs`
+
+> [!IMPORTANT]
+> Theo nguyên tắc Documentation-Driven: Chỉ chỉnh code sau khi đã duyệt Spec của từng Sprint. Luôn chạy kiểm thử bằng `--jobs 1`.
+
+### 🟡 Sprint 0 — Hạ Tầng Cô Lập & Đo Lường Walk-Forward *(0 thay đổi logic chiến thuật & giữ nguyên DNA)*
+- **Tài liệu kỹ thuật:** [07_sprint0_isolation_and_walk_forward_telemetry.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/26_holistic_audit_and_reset/07_sprint0_isolation_and_walk_forward_telemetry.md)
+- [x] `[S0-01]` Lập `ROADMAP.md`, cập nhật `TODO.md` và chốt Spec Sprint 0 qua `/grill-me` (không `#[dna(skip)]`, ribbon theo `Triggered`, `FLAT DEFENSE` có DNA mới vẽ, hỗ trợ CLI `--scanners`/`--regimes`).
+- [x] `[S0-02]` Khôi phục `ActiveScanners`, `ActiveRegimes` (`helios/src/arbiter/`), `set_active_scanners` / `set_active_regimes` trên `HeliosStrategyV3` (mặc định bật 100%) + bịt 2 chỗ rò ngoài Arbiter (`on_trend_pb_tick` ở `strategy.rs:314` và `format_eligible_scanners_masked` cho `Heartbeat` + `Thẻ Đỏ VETO`).
+- [x] `[S0-03]` Nâng cấp `DefenseLedger` (`helios/src/telemetry/defense_ledger.rs`): thêm `trending_bars` / `range_bound_bars`, xuất dải nền `REGIME_TRENDING` / `REGIME_RANGE_BOUND` và 5 làn đáy `SCANNER_*` (theo nến `Triggered`) vào `export_zones_json()`.
+- [x] `[S0-04]` Mở hàm generic theo `S: Strategy` ở `HeliosBridge` và `ProspectorRunner` (hàm cũ giữ nguyên `HeliosStrategyV3`).
+- [x] `[S0-05]` Gắn cô lập mặc định `Trending + MomentumIgnition` + CLI `--scanners`/`--regimes`, xử lý `FLAT DEFENSE` (có DNA mới đánh dấu đồ thị), in bảng `%` Regime và block `CHAMPION DNA` vào `walk_forward_smart_seed.rs`.
+- [x] `[S0-06]` Viết unit test trong `helios` + kiểm tra `cargo test --lib --jobs 1` và `cargo check --examples --jobs 1` xanh cả `walk_forward_smart_seed` và `helios_stage_check`.
+- [x] `[S0-07]` Chạy `walk_forward_smart_seed.rs` lấy **Baseline Sprint 0** trước khi sang Sprint 1 (`run_walk_forward_smart_seed_20261207_010829` — sau khi vá off-by-1 `veto_last_ts`: HTML khớp 1:1 `3284 Trending / 3850 Range / 59 Chaos / 12 MomIGN`, `-$1.33 / -2.21%`, `11 closed trades: 6W/5L`).
+
+### ⬜ Sprint 1 — Bước 1: Thiết Kế Lại Hoàn Chỉnh Tầng Risk *(Chưa viết Spec)*
+- [ ] `[S1-01]` Thảo luận & chốt phương án Position Sizing / Đòn bẩy (`risk_per_trade_pct` vs đánh `%` cọc + hạ đòn bẩy), dẹp `max_margin_loss_ratio`, thống nhất `max_margin_pct` vs `max_capital_pct`.
+- [ ] `[S1-02]` Giải quyết kẹt `[NET BE]`, rà soát kẹp `[SL_Floor..SL_Ceiling]` / `Veto`, guard `Zombie`, dọn `Guard 1/4/5` và xóa 4 trường Cooldown cũ cùng bên `asset_actor.rs`.
+- [ ] `[S1-03]` A/B Test `chaos_tighten_strength` trên `walk_forward_smart_seed.rs`.
+
+### ⬜ Sprint 2 — Bước 2: Dọn Sạch `MomentumIgnition` & `Arbiter` *(Chờ Sprint 1)*
+- [ ] `[S2-01]` Xử lý `bbands_momentum.nbdev`, bước nhảy MTF, vai trò `atr_signal` vs `atr_sl` vs `bb_mom_atr`, dọn `chaos_penalty` chết trên `Arbiter` và đánh giá `min_activation_score`.
+
+### ⬜ Sprint 3 — Bước 3: Thu Gọn Chỉ Báo, `Gatekeeper` & Cầu Nối `trading_bot` *(Chờ Sprint 2)*
+- [ ] `[S3-01]` Audit độ chính xác dải màu `REGIME_TRENDING` / `REGIME_RANGE_BOUND`, xem lại luật WFE Gate `val_trades == 0` (`prospector_runner.rs:519`), gỡ chỉ báo thừa đã chứng minh.
+- [ ] `[S3-02]` Nối `@markPrice@1s` vào LIVE `AssetActor` dùng hàm trailing nhẹ `O(1)` (giữ Paper `1m`), dọn trùng lặp `check_insufficient_budget_for_entry`.
+
+### ⬜ Sprint 4+ — Mở Khóa Tuần Tự 4 Scanner Còn Lại *(Chờ Sprint 3)*
+- [ ] `[S4-01]` Mở & kiểm chứng `TrendPullback` → `RangeOsc` (sửa `range_osc.rs:196`) → `Absorption` (điều tra `0` triggers) → `ClimaxReversal`.
+
+---
+
+## 📜 LỊCH SỬ HOÀN THÀNH CÁC ĐỢT TRƯỚC (V2 & CHẶNG 5 VÒNG 3)
 
 ## 🐛 BUGS CẦN FIX GẤP (CRITICAL)
 - [x] `[H-V2-01]` **MMR mặc định `0.01` đóng băng đòn bẩy `>= 100x` & Forex `200x–2000x`** (`src/config/risk.rs:81`, `src/risk/liquidation.rs:47-68`): Đổi `default_maintenance_margin_rate()` về `0.0` để bảng tự tính MMR hoạt động.

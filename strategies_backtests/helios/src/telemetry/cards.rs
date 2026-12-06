@@ -13,7 +13,7 @@ use crate::arbiter::{ArbiterDecision, AuctionStatus, SignalType};
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
 use crate::types::ScannerId;
-use crate::telemetry::{format_adaptive_price, format_eligible_scanners};
+use crate::telemetry::{format_adaptive_price, format_eligible_scanners_masked};
 
 pub struct DecisionCardFormatter;
 
@@ -347,7 +347,8 @@ impl DecisionCardFormatter {
         }
 
         let regime_str = decision.gate_eval.regime.as_str();
-        let eligible_str = format_eligible_scanners(decision.gate_eval.regime);
+        let eligible_str =
+            format_eligible_scanners_masked(decision.gate_eval.regime, decision.active_scanners);
         let regime_info = format!("Macro Regime: {:<17} | Eligible: {:<40}", regime_str, eligible_str);
         lines.push(format!("║ 🧭 {:<97} ║", regime_info));
 

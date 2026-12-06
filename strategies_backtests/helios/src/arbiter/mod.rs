@@ -24,6 +24,8 @@ use tracing::info;
 #[derive(Clone)]
 pub struct HeliosArbiter {
     pub scanners: Vec<Box<dyn TacticalScanner>>,
+    pub active_scanners: ActiveScanners,
+    pub active_regimes: ActiveRegimes,
 }
 
 impl std::fmt::Debug for HeliosArbiter {
@@ -31,6 +33,8 @@ impl std::fmt::Debug for HeliosArbiter {
         let scanner_names: Vec<&'static str> = self.scanners.iter().map(|s| s.id().as_str()).collect();
         f.debug_struct("HeliosArbiter")
             .field("scanners", &scanner_names)
+            .field("active_scanners", &self.active_scanners)
+            .field("active_regimes", &self.active_regimes)
             .finish()
     }
 }
@@ -45,11 +49,23 @@ impl HeliosArbiter {
     pub fn new() -> Self {
         Self {
             scanners: Vec::new(),
+            active_scanners: ActiveScanners::all(),
+            active_regimes: ActiveRegimes::all(),
         }
     }
 
     pub fn add_scanner(&mut self, scanner: Box<dyn TacticalScanner>) {
         self.scanners.push(scanner);
+    }
+
+    #[inline]
+    pub fn set_active_scanners(&mut self, mask: ActiveScanners) {
+        self.active_scanners = mask;
+    }
+
+    #[inline]
+    pub fn set_active_regimes(&mut self, mask: ActiveRegimes) {
+        self.active_regimes = mask;
     }
 
     #[inline]
@@ -169,7 +185,41 @@ impl HeliosArbiter {
                 chaos_penalty: 0.0,
                 gate_veto: gate_eval.veto_reason,
                 gate_eval,
+                active_scanners: self.active_scanners,
                 auction_ledger: Vec::new(),
+            };
+        }
+
+        // Chốt chặn cô lập Regime (chỉ lọc mở lệnh mới ở chế độ nghiên cứu; Production bật 100%)
+        if !self.active_regimes.allows(gate_eval.regime) {
+            let auction_ledger = if capture_ledger {
+                self.scanners
+                    .iter()
+                    .map(|s| AuctionCandidate {
+                        scanner_id: s.id(),
+                        signal_type: None,
+                        raw_score: 0.0,
+                        confidence: 0.0,
+                        status: AuctionStatus::RegimeIneligible(gate_eval.regime),
+                        reason: "Filtered by ActiveRegimes isolation mask".to_string(),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            return ArbiterDecision {
+                is_approved: false,
+                final_signal: None,
+                winning_scanner: None,
+                final_confidence: 0.0,
+                final_sl: None,
+                final_tp: None,
+                chaos_val: gate_eval.current_chaos,
+                chaos_penalty: 0.0,
+                gate_veto: None,
+                gate_eval,
+                active_scanners: self.active_scanners,
+                auction_ledger,
             };
         }
 
@@ -193,6 +243,20 @@ impl HeliosArbiter {
         // 1. LỌC ELIGIBILITY TRƯỚC KHI QUÉT & CHẤM ĐIỂM TỰ TIN O(1) CHO CÁC PROPOSALS (TASK-FORENSIC-08)
         for scanner in &self.scanners {
             let id = scanner.id();
+
+            if !self.active_scanners.allows(id) {
+                if capture_ledger {
+                    scanned_info.push((
+                        id,
+                        None,
+                        0.0,
+                        false,
+                        Some(AuctionStatus::RegimeIneligible(gate_eval.regime)),
+                        "Disabled by ActiveScanners isolation mask".to_string(),
+                    ));
+                }
+                continue;
+            }
 
             // 🛑 CHỐT CHẶN PHÂN LUỒNG CHẾ ĐỘ THỊ TRƯỜNG TRƯỚC KHI GỌI SCAN()
             // Triệt tiêu 100% tính toán thừa cho các Playbook không hợp lệ trong chế độ nền hiện tại.
@@ -396,6 +460,7 @@ impl HeliosArbiter {
                 chaos_penalty,
                 gate_veto: None,
                 gate_eval,
+                active_scanners: self.active_scanners,
                 auction_ledger,
             };
         }
@@ -478,6 +543,7 @@ impl HeliosArbiter {
                 chaos_penalty,
                 gate_veto: None,
                 gate_eval,
+                active_scanners: self.active_scanners,
                 auction_ledger,
             }
         } else {
@@ -522,6 +588,7 @@ impl HeliosArbiter {
                 chaos_penalty,
                 gate_veto: None,
                 gate_eval,
+                active_scanners: self.active_scanners,
                 auction_ledger,
             }
         }

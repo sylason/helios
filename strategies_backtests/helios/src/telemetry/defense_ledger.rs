@@ -10,9 +10,9 @@
 //! Tách biệt 100% tầng logic tính toán với việc thu thập số liệu kiểm toán.
 
 use crate::gatekeeper::{GateEvaluation, GateVetoReason, MarketRegime};
-use crate::arbiter::{ArbiterDecision, AuctionStatus};
+use crate::arbiter::{ActiveScanners, ArbiterDecision, AuctionStatus};
 use crate::types::ScannerId;
-use crate::telemetry::{format_adaptive_price, format_eligible_scanners};
+use crate::telemetry::{format_adaptive_price, format_eligible_scanners_masked};
 
 /// Helper chuẩn hóa định dạng timestamp mili-giây UTC sang chuỗi hiển thị YYYY-MM-DD HH:MM:SS
 fn format_utc_ts(ts_ms: i64) -> String {
@@ -44,6 +44,17 @@ pub struct ScannerFunnelStats {
 }
 
 #[inline]
+fn scanner_ribbon_label(id: ScannerId) -> &'static str {
+    match id {
+        ScannerId::MomentumIgnition => "SCANNER_MOMENTUM_IGN",
+        ScannerId::TrendPullback => "SCANNER_TREND_PB",
+        ScannerId::RangeOscillator => "SCANNER_RANGE_OSC",
+        ScannerId::AbsorptionScout => "SCANNER_ABSORPTION",
+        ScannerId::ClimaxReversal => "SCANNER_REVERSAL",
+    }
+}
+
+#[inline]
 fn scanner_funnel_index(id: ScannerId) -> usize {
     match id {
         ScannerId::RangeOscillator => 0,
@@ -67,6 +78,12 @@ pub struct DefenseLedger {
     pub volatility_flatline_bars: usize,
     /// ⚠️ Số thanh nến bị chặn vì dữ liệu bất thường (NaN / OHLC hỏng / thiếu warmup)
     pub data_anomaly_bars: usize,
+    /// Tổng số thanh nến đã đi qua `on_gatekeeper_tick` (làm mẫu số chính xác cho bảng phân bố `%`)
+    pub observed_bars: usize,
+    /// Số thanh nến thị trường đang ở pha xu hướng hợp lệ (`MarketRegime::Trending`)
+    pub trending_bars: usize,
+    /// Số thanh nến thị trường đang ở pha đi ngang hợp lệ (`MarketRegime::RangeBound`)
+    pub range_bound_bars: usize,
     /// Tổng số lần chuyển đổi trạng thái (Vào bão / Đổi bão / Ra khỏi bão)
     pub gatekeeper_state_transitions: usize,
     /// Trạng thái Veto trước đó để bắt sự kiện biên (Edge Detection)
@@ -75,8 +92,18 @@ pub struct DefenseLedger {
     pub veto_start_bar: usize,
     /// Mốc thời gian bắt đầu rơi vào bão (ms)
     pub veto_start_ts: i64,
+    /// Mốc thanh nến cuối cùng còn nằm trong bão (inclusive cho VisualReport)
+    pub veto_last_bar: usize,
+    /// Mốc thời gian cuối cùng còn nằm trong bão (ms, inclusive cho VisualReport)
+    pub veto_last_ts: i64,
     /// Số thanh nến tích lũy trong cơn bão hiện tại (miễn nhiễm Sliding Window cố định bar index trên Live/Paper)
     pub active_veto_bars: usize,
+    /// Vùng nền Regime hợp lệ đang mở (`REGIME_TRENDING` / `REGIME_RANGE_BOUND`) cùng điểm đầu và điểm cuối đã quan sát
+    prev_regime_zone: Option<(&'static str, usize, i64, usize, i64)>,
+    /// Bộ công tắc cô lập Scanner đang áp dụng (đồng bộ hiển thị Heartbeat)
+    pub active_scanners: ActiveScanners,
+    /// Dải Scanner Ribbon (`Triggered`) đang mở liên tiếp cho từng Scanner [start_bar, start_ts, last_bar, last_ts]
+    prev_scanner_ribbon_active: [Option<(usize, i64, usize, i64)>; 5],
     /// Mốc thanh nến cuối cùng được quan sát
     pub last_seen_bar: usize,
     /// Mốc thời gian cuối cùng được quan sát (ms)
@@ -132,6 +159,41 @@ impl DefenseLedger {
         }
     }
 
+    /// Đồng bộ công tắc cô lập Scanner đang hoạt động cho telemetry Heartbeat.
+    #[inline]
+    pub fn set_active_scanners(&mut self, mask: ActiveScanners) {
+        self.active_scanners = mask;
+    }
+
+    fn close_open_regime_zone(&mut self) {
+        if let Some((reason, start_bar, start_ts, end_bar, end_ts)) = self.prev_regime_zone.take() {
+            self.zones.push(GatekeeperZoneRecord {
+                start_bar,
+                end_bar,
+                start_ts,
+                end_ts,
+                reason: reason.to_string(),
+            });
+        }
+    }
+
+    fn close_all_scanner_ribbons(&mut self) {
+        for id in ScannerId::ALL {
+            let idx = scanner_funnel_index(id);
+            if let Some((start_bar, start_ts, end_bar, end_ts)) =
+                self.prev_scanner_ribbon_active[idx].take()
+            {
+                self.zones.push(GatekeeperZoneRecord {
+                    start_bar,
+                    end_bar,
+                    start_ts,
+                    end_ts,
+                    reason: scanner_ribbon_label(id).to_string(),
+                });
+            }
+        }
+    }
+
     /// Trả về thời lượng 1 cây nến cơ sở hiệu dụng (giây), luôn an toàn `>= 1.0` (mặc định `60.0` khi chưa thiết lập)
     #[inline]
     pub fn effective_bar_secs(&self) -> f64 {
@@ -150,10 +212,12 @@ impl DefenseLedger {
         current_ts: i64,
         gate_eval: &GateEvaluation,
     ) -> Option<String> {
+        self.observed_bars += 1;
         self.last_seen_bar = current_bar;
         self.last_seen_ts = current_ts;
 
         if !gate_eval.passed {
+            self.close_open_regime_zone();
             let reason = gate_eval.veto_reason?;
 
             let is_new_veto = match self.prev_gate_veto {
@@ -162,9 +226,9 @@ impl DefenseLedger {
                     // Đổi trực tiếp từ loại bão cũ sang loại bão mới (VD ChaosWhipsaw -> FlashCrashFreeze)
                     self.zones.push(GatekeeperZoneRecord {
                         start_bar: self.veto_start_bar,
-                        end_bar: current_bar,
+                        end_bar: self.veto_last_bar,
                         start_ts: self.veto_start_ts,
-                        end_ts: current_ts,
+                        end_ts: self.veto_last_ts,
                         reason: old_reason.as_str().to_string(),
                     });
                     self.veto_start_bar = current_bar;
@@ -184,6 +248,8 @@ impl DefenseLedger {
                 }
             };
 
+            self.veto_last_bar = current_bar;
+            self.veto_last_ts = current_ts;
             self.active_veto_bars += 1;
             match reason {
                 GateVetoReason::FlashCrashFreeze => self.flash_crash_freeze_bars += 1,
@@ -217,6 +283,36 @@ impl DefenseLedger {
             };
             Some(msg)
         } else {
+            let regime_label = match gate_eval.regime {
+                MarketRegime::Trending => {
+                    self.trending_bars += 1;
+                    Some("REGIME_TRENDING")
+                }
+                MarketRegime::RangeBound => {
+                    self.range_bound_bars += 1;
+                    Some("REGIME_RANGE_BOUND")
+                }
+                _ => None,
+            };
+            if let Some(new_label) = regime_label {
+                match self.prev_regime_zone {
+                    Some((old_label, sb, st, _, _)) if old_label == new_label => {
+                        self.prev_regime_zone = Some((old_label, sb, st, current_bar, current_ts));
+                    }
+                    Some(_) => {
+                        self.close_open_regime_zone();
+                        self.prev_regime_zone =
+                            Some((new_label, current_bar, current_ts, current_bar, current_ts));
+                    }
+                    None => {
+                        self.prev_regime_zone =
+                            Some((new_label, current_bar, current_ts, current_bar, current_ts));
+                    }
+                }
+            } else {
+                self.close_open_regime_zone();
+            }
+
             if let Some(prev) = self.prev_gate_veto.take() {
                 // Sự kiện cạnh xuống (Falling Edge): Bão vừa tan, thị trường ổn định trở lại.
                 // Kết hợp `active_veto_bars` (đúng trên Live Sliding Window) và hiệu bar index (đúng khi skip bar).
@@ -235,9 +331,9 @@ impl DefenseLedger {
                 self.gatekeeper_state_transitions += 1;
                 self.zones.push(GatekeeperZoneRecord {
                     start_bar: self.veto_start_bar,
-                    end_bar: current_bar,
+                    end_bar: self.veto_last_bar,
                     start_ts: self.veto_start_ts,
-                    end_ts: current_ts,
+                    end_ts: self.veto_last_ts,
                     reason: prev.as_str().to_string(),
                 });
 
@@ -303,6 +399,7 @@ impl DefenseLedger {
             ..Default::default()
         };
 
+        self.close_all_scanner_ribbons();
         if let Some(msg) = self.on_gatekeeper_tick(current_bar, current_ts, &light_eval) {
             Some(msg)
         } else {
@@ -320,12 +417,35 @@ impl DefenseLedger {
     /// Xuất danh sách các vùng bảo vệ dạng JSON cho Visual Report
     pub fn export_zones_json(&self) -> String {
         let mut all_zones = self.zones.clone();
+        if let Some((reason, start_bar, start_ts, end_bar, end_ts)) = self.prev_regime_zone {
+            all_zones.push(GatekeeperZoneRecord {
+                start_bar,
+                end_bar,
+                start_ts,
+                end_ts,
+                reason: reason.to_string(),
+            });
+        }
+        for id in ScannerId::ALL {
+            let idx = scanner_funnel_index(id);
+            if let Some((start_bar, start_ts, end_bar, end_ts)) =
+                self.prev_scanner_ribbon_active[idx]
+            {
+                all_zones.push(GatekeeperZoneRecord {
+                    start_bar,
+                    end_bar,
+                    start_ts,
+                    end_ts,
+                    reason: scanner_ribbon_label(id).to_string(),
+                });
+            }
+        }
         if let Some(active_reason) = self.prev_gate_veto {
             all_zones.push(GatekeeperZoneRecord {
                 start_bar: self.veto_start_bar,
-                end_bar: self.last_seen_bar,
+                end_bar: self.veto_last_bar,
                 start_ts: self.veto_start_ts,
-                end_ts: self.last_seen_ts,
+                end_ts: self.veto_last_ts,
                 reason: active_reason.as_str().to_string(),
             });
         }
@@ -372,7 +492,8 @@ impl DefenseLedger {
                 format!("VETO({:?})", gate_eval.veto_reason)
             };
 
-            let eligible_str = format_eligible_scanners(gate_eval.regime);
+            let eligible_str =
+                format_eligible_scanners_masked(gate_eval.regime, self.active_scanners);
 
             Some(format!(
                 "💓 [MARKET HEARTBEAT {}] Bar: {} | Price: {} | Regime: {} | Dir_Force: {:+.2} | Squeeze: {:.2} | Chaos: {:.3} (Max: {:.2}) | NATR: {:.2}% (Req: {:.2}%) | Gate: {} | Eligible: {}",
@@ -391,6 +512,51 @@ impl DefenseLedger {
             ))
         } else {
             None
+        }
+    }
+
+    /// Cập nhật cả phễu hoạt động lẫn 5 làn Scanner Ribbons (`SCANNER_*` khi Scanner `Triggered`).
+    pub fn record_scanner_activity(
+        &mut self,
+        current_bar: usize,
+        current_ts: i64,
+        decision: &ArbiterDecision,
+    ) {
+        self.record_scanner_funnel(decision);
+
+        let mut triggered_mask = [false; 5];
+        for candidate in &decision.auction_ledger {
+            let is_triggered = candidate.status != AuctionStatus::NotTriggered
+                && !matches!(candidate.status, AuctionStatus::RegimeIneligible(_));
+            if is_triggered {
+                triggered_mask[scanner_funnel_index(candidate.scanner_id)] = true;
+            }
+        }
+
+        for id in ScannerId::ALL {
+            let idx = scanner_funnel_index(id);
+            if triggered_mask[idx] {
+                match self.prev_scanner_ribbon_active[idx] {
+                    Some((sb, st, _, _)) => {
+                        self.prev_scanner_ribbon_active[idx] =
+                            Some((sb, st, current_bar, current_ts));
+                    }
+                    None => {
+                        self.prev_scanner_ribbon_active[idx] =
+                            Some((current_bar, current_ts, current_bar, current_ts));
+                    }
+                }
+            } else if let Some((start_bar, start_ts, end_bar, end_ts)) =
+                self.prev_scanner_ribbon_active[idx].take()
+            {
+                self.zones.push(GatekeeperZoneRecord {
+                    start_bar,
+                    end_bar,
+                    start_ts,
+                    end_ts,
+                    reason: scanner_ribbon_label(id).to_string(),
+                });
+            }
         }
     }
 
@@ -463,6 +629,33 @@ impl DefenseLedger {
     /// Ghi nhận lệnh có SL thô bị kẹp về ngưỡng an toàn thanh lý sàn (Liquidation Guard)
     pub fn on_sl_clamped(&mut self) {
         self.sl_clamped_to_hard_cap += 1;
+    }
+
+    /// Định dạng bảng phân bố `%` các trạng thái Regime / Veto trên tổng số nến đã quan sát.
+    pub fn format_regime_distribution(&self) -> String {
+        let total = self.observed_bars.max(1) as f64;
+        format!(
+            "\n📊 PHÂN BỔ REGIME GATEKEEPER ({} nến đã đánh giá):\n\
+             \x20 🟢 TRENDING     : {:>6} bars ({:>5.1}%)\n\
+             \x20 🔴 RANGE_BOUND  : {:>6} bars ({:>5.1}%)\n\
+             \x20 🟠 CHAOS_WHIPSAW: {:>6} bars ({:>5.1}%)\n\
+             \x20 ⚪ FLATLINE     : {:>6} bars ({:>5.1}%)\n\
+             \x20 🟡 FLASH_CRASH  : {:>6} bars ({:>5.1}%)\n\
+             \x20 🟣 DATA_ANOMALY : {:>6} bars ({:>5.1}%)",
+            self.observed_bars,
+            self.trending_bars,
+            self.trending_bars as f64 * 100.0 / total,
+            self.range_bound_bars,
+            self.range_bound_bars as f64 * 100.0 / total,
+            self.chaos_whipsaw_bars,
+            self.chaos_whipsaw_bars as f64 * 100.0 / total,
+            self.volatility_flatline_bars,
+            self.volatility_flatline_bars as f64 * 100.0 / total,
+            self.flash_crash_freeze_bars,
+            self.flash_crash_freeze_bars as f64 * 100.0 / total,
+            self.data_anomaly_bars,
+            self.data_anomaly_bars as f64 * 100.0 / total,
+        )
     }
 
     /// Định dạng Bảng Sổ Cái Tổng Kết Ma Trận Phòng Thủ Vốn (FINAL DEFENSE LEDGER)
@@ -550,6 +743,7 @@ mod tests {
     use super::*;
     use crate::gatekeeper::{GateVetoReason, MarketRegime};
     use crate::arbiter::{AuctionCandidate, ScannerId, SignalType};
+    use crate::telemetry::format_eligible_scanners;
 
     #[test]
     fn test_gatekeeper_state_transition_edge_detection() {
@@ -596,12 +790,12 @@ mod tests {
         assert!(disengage_str.contains("Storm Duration: 49 bars"));
         assert_eq!(ledger.gatekeeper_state_transitions, 2);
 
-        // 5. Kiểm tra export zones
+        // 5. Kiểm tra export zones (inclusive tại cây nến cuối cùng trong bão: bar 102, không lấn sang bar 150)
         assert_eq!(ledger.zones.len(), 1);
         assert_eq!(ledger.zones[0].start_bar, 101);
-        assert_eq!(ledger.zones[0].end_bar, 150);
+        assert_eq!(ledger.zones[0].end_bar, 102);
         assert_eq!(ledger.zones[0].start_ts, 101_000);
-        assert_eq!(ledger.zones[0].end_ts, 150_000);
+        assert_eq!(ledger.zones[0].end_ts, 102_000);
         assert!(ledger.export_zones_json().contains("CHAOS_WHIPSAW"));
     }
 
@@ -708,6 +902,7 @@ mod tests {
             chaos_penalty: 0.0,
             gate_veto: None,
             gate_eval: GateEvaluation::default(),
+            active_scanners: ActiveScanners::all(),
             auction_ledger: vec![
                 AuctionCandidate {
                     scanner_id: ScannerId::AbsorptionScout,
@@ -990,5 +1185,100 @@ mod tests {
             "ConflictEliminated phải hiển thị TIER 2 thay vì bị RegimeIneligible nuốt!\n{}",
             card_conflict
         );
+    }
+
+    #[test]
+    fn test_sprint0_regime_zones_counters_ribbons_and_masked_eligibility() {
+        let mut ledger = DefenseLedger::new();
+        assert_eq!(ledger.active_scanners, ActiveScanners::all());
+        ledger.set_active_scanners(ActiveScanners::only(ScannerId::MomentumIgnition));
+
+        let eval_trending = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Trending,
+            veto_reason: None,
+            current_chaos: 0.15,
+            market_natr_pct: 1.2,
+            required_min_natr_pct: 0.25,
+            chaos_threshold: 0.65,
+            ..Default::default()
+        };
+        let eval_range = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::RangeBound,
+            veto_reason: None,
+            current_chaos: 0.12,
+            market_natr_pct: 1.0,
+            required_min_natr_pct: 0.25,
+            chaos_threshold: 0.65,
+            ..Default::default()
+        };
+
+        // 1. Triggered MomentumIgnition ở Trending bar 10, không trigger ở bar 11, đổi RangeBound ở bar 12
+        let dec_triggered = ArbiterDecision {
+            active_scanners: ActiveScanners::only(ScannerId::MomentumIgnition),
+            gate_eval: eval_trending.clone(),
+            auction_ledger: vec![
+                AuctionCandidate {
+                    scanner_id: ScannerId::TrendPullback,
+                    signal_type: None,
+                    raw_score: 0.0,
+                    confidence: 0.0,
+                    status: AuctionStatus::RegimeIneligible(MarketRegime::Trending),
+                    reason: "Disabled by ActiveScanners".to_string(),
+                },
+                AuctionCandidate {
+                    scanner_id: ScannerId::MomentumIgnition,
+                    signal_type: Some(SignalType::Long),
+                    raw_score: 0.72,
+                    confidence: 0.72,
+                    status: AuctionStatus::Won,
+                    reason: "Won".to_string(),
+                },
+            ],
+            ..Default::default()
+        };
+        ledger.record_scanner_activity(10, 10_000, &dec_triggered);
+        let _ = ledger.on_gatekeeper_tick(10, 10_000, &eval_trending);
+
+        let dec_idle = ArbiterDecision {
+            active_scanners: ActiveScanners::only(ScannerId::MomentumIgnition),
+            gate_eval: eval_trending.clone(),
+            auction_ledger: vec![AuctionCandidate {
+                scanner_id: ScannerId::MomentumIgnition,
+                signal_type: None,
+                raw_score: 0.0,
+                confidence: 0.0,
+                status: AuctionStatus::NotTriggered,
+                reason: "Not triggered".to_string(),
+            }],
+            ..Default::default()
+        };
+        ledger.record_scanner_activity(11, 11_000, &dec_idle);
+        let _ = ledger.on_gatekeeper_tick(11, 11_000, &eval_trending);
+        let _ = ledger.on_gatekeeper_tick(12, 12_000, &eval_range);
+
+        assert_eq!(ledger.observed_bars, 3);
+        assert_eq!(ledger.trending_bars, 2);
+        assert_eq!(ledger.range_bound_bars, 1);
+
+        let zones: Vec<GatekeeperZoneRecord> =
+            serde_json::from_str(&ledger.export_zones_json()).unwrap();
+        assert!(zones.iter().any(|z| {
+            z.reason == "REGIME_TRENDING" && z.start_bar == 10 && z.end_bar == 11
+        }));
+        assert!(zones.iter().any(|z| {
+            z.reason == "REGIME_RANGE_BOUND" && z.start_bar == 12 && z.end_bar == 12
+        }));
+        assert!(zones.iter().any(|z| {
+            z.reason == "SCANNER_MOMENTUM_IGN" && z.start_bar == 10 && z.end_bar == 10
+        }));
+
+        // Kiểm chứng Heartbeat hiển thị Eligible đã lọc theo ActiveScanners
+        let _ = ledger.check_hourly_heartbeat(10, 10_000, 100.0, &eval_trending, 0.1, 0.5);
+        let hb = ledger
+            .check_hourly_heartbeat(11, 10_000 + 3_600_000, 101.0, &eval_trending, 0.1, 0.5)
+            .expect("Heartbeat phải phát sau 60 phút!");
+        assert!(hb.contains("Eligible: [MomIGN]"), "Heartbeat phải chỉ liệt kê MomIGN! Actual: {}", hb);
     }
 }

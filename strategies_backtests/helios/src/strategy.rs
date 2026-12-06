@@ -46,6 +46,19 @@ pub struct HeliosStrategyV3 {
 }
 
 impl HeliosStrategyV3 {
+    /// Cấu hình bộ công tắc cô lập Scanner (mặc định bật 100%; dùng để cô lập lát cắt nghiên cứu).
+    pub fn set_active_scanners(&mut self, mask: crate::arbiter::ActiveScanners) {
+        self.arbiter.set_active_scanners(mask);
+        if let Some(ref mut ledger) = self.defense_ledger {
+            ledger.set_active_scanners(mask);
+        }
+    }
+
+    /// Cấu hình bộ công tắc cô lập Regime giao dịch (mặc định bật 100%).
+    pub fn set_active_regimes(&mut self, mask: crate::arbiter::ActiveRegimes) {
+        self.arbiter.set_active_regimes(mask);
+    }
+
     /// Chỉ định các trạng thái VETO thực sự từ đề xuất đã trigger (Tiểu chặng 4C-2 — Phương án B++ / C2):
     /// Loại trừ `RegimeIneligible` (phân luồng nền bình thường) để cắt spam Thẻ Đỏ giả và bảo toàn Hourly Heartbeat.
     #[inline]
@@ -294,7 +307,7 @@ impl Strategy for HeliosStrategyV3 {
         // Tái sử dụng trực tiếp decision.gate_eval, triệt tiêu hoàn toàn lệnh gọi Gatekeeper::evaluate lần 2!
         if let Some(ref mut ledger) = self.defense_ledger {
             ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
-            ledger.record_scanner_funnel(&decision);
+            ledger.record_scanner_activity(tick.i, candle_ts, &decision);
 
             // Tầng 1: Chuyển đổi trạng thái Gatekeeper (Vào bão / Ra bão)
             let squeeze = self.matrix.squeeze_intensity.get(tick.i).copied().unwrap_or(0.0);
@@ -310,8 +323,11 @@ impl Strategy for HeliosStrategyV3 {
             }
 
             // Tầng 2: Chốt chặn Boundary Guard của TrendPB — chỉ ghi nhận khi thị trường thật sự đang ở chế độ Trending
-            // và đồng bộ 1:1 ngưỡng đã làm sạch qua `TacticalPullbackParams` (6A DRY / T1)
-            if decision.gate_eval.passed && decision.gate_eval.regime == MarketRegime::Trending {
+            // và TrendPullback đang được bật (tránh đếm veto ảo khi cô lập Scanner khác)
+            if self.arbiter.active_scanners.allows(crate::types::ScannerId::TrendPullback)
+                && decision.gate_eval.passed
+                && decision.gate_eval.regime == MarketRegime::Trending
+            {
                 let pb_cfg = &self.config.tactical_sniper.pullback;
                 let z_score = self.sensors.z_score_trend.get(tick.i).copied().unwrap_or(f64::NAN);
                 if dir_force.is_finite() && z_score.is_finite() {
@@ -437,7 +453,10 @@ impl Strategy for HeliosStrategyV3 {
     fn set_telemetry_enabled(&mut self, enabled: bool) {
         self.telemetry_enabled = enabled;
         if enabled {
-            self.defense_ledger.get_or_insert_with(DefenseLedger::new);
+            let active_scanners = self.arbiter.active_scanners;
+            self.defense_ledger
+                .get_or_insert_with(DefenseLedger::new)
+                .set_active_scanners(active_scanners);
         } else {
             self.defense_ledger = None;
             self.last_decision_telemetry = None;
@@ -549,5 +568,29 @@ mod market_context_tests {
         assert_eq!(rb.min_order_usd, 105.0);
         assert_eq!(rb.maintenance_margin_rate, 0.0065);
         assert_eq!(rb.live_spread_pct, 0.0008);
+    }
+
+    #[test]
+    fn test_sprint0_isolation_masks_default_all_and_filtering() {
+        use crate::arbiter::{ActiveRegimes, ActiveScanners};
+        use crate::types::ScannerId;
+
+        let default_strat = HeliosStrategyV3::default();
+        assert_eq!(default_strat.arbiter.active_scanners, ActiveScanners::all());
+        assert_eq!(default_strat.arbiter.active_regimes, ActiveRegimes::all());
+
+        let mut isolated = HeliosStrategyV3::default();
+        isolated.set_telemetry_enabled(true);
+        isolated.set_active_scanners(ActiveScanners::only(ScannerId::MomentumIgnition));
+        isolated.set_active_regimes(ActiveRegimes::only_trending());
+
+        assert!(isolated.arbiter.active_scanners.allows(ScannerId::MomentumIgnition));
+        assert!(!isolated.arbiter.active_scanners.allows(ScannerId::TrendPullback));
+        assert!(isolated.arbiter.active_regimes.allows(MarketRegime::Trending));
+        assert!(!isolated.arbiter.active_regimes.allows(MarketRegime::RangeBound));
+        assert_eq!(
+            isolated.defense_ledger.as_ref().unwrap().active_scanners,
+            ActiveScanners::only(ScannerId::MomentumIgnition)
+        );
     }
 }
