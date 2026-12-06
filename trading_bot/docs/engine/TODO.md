@@ -1,5 +1,13 @@
 # 📋 Bot Engine Development Task Tracker (TODO.md)
 
+> [!IMPORTANT]
+> **Cập nhật Lộ trình SDD Mới Nhất (4 Chặng Sạch — Không Chắp Vá):**  
+> - **Đã hoàn tất & commit (`PLAN 02`, `PLAN 03`, `PLAN 10 Part A+B`):** Nền Models/Schema v2, `DbWorkerHandle`, `OptimizerScheduler`, `MemoryGuard`, `PriorityOptQueue`, `evaluate_oos_chunk`.  
+> - **Chặng 1 (Bắt đầu ngay — [`001.../tasks.md`](../features/001-unified-multi-venue-core/tasks.md)):** Xóa sổ 100% `MarketFilter` & `margin_rate` trên toàn `src/` + `examples/`, thay bằng `AssetSpec` (`lot_step_size`, `market_lot_step_size`, `is_exchange_synced`), `trading_leverage: u32`, 1 hàm Sizing duy nhất, `OrderExecutionOutcome`, và đóng về Flat chờ nến sau.  
+> - **Chặng 2:** Dựng trọn bộ 5 nhóm bảng SQLite (`id` PK + `UPSERT` + `ON DELETE RESTRICT`), xóa `candles_1m`/`optimized_params`/`active_algo_orders` cũ, nối `DbWorkerHandle` + `OptCycleOutcome` ➔ **Mở khóa `OPT:Optimizer Phase 3`**.  
+> - **Chặng 3 (`PLAN 01` Cụm 2–4 + `PLAN 06/07`):** Sửa `b.cw` ở `ws_manager.rs:556`, 4 Ports, `WalletTreasury` + `Serial Entry Queue`, `PaperTrader` (`TP-None`, `portion`, `limit/stop`, `Liquidation`, Slippage/Funding), `Adopt & Protect`, Live `1s`.  
+> - **Chặng 4 (`PLAN 04, 05, 08, 09`):** `StrategyBridge` cắt `HeliosConfigV3` & `EngineCooldownGuard`, Risk `1s` dùng chung, `WsManager` GapFiller, `1s` OOS.
+
 Danh sách nhiệm vụ phát triển Lõi `bot_engine` Multi-Asset Server theo phương pháp Baby Steps. Đánh dấu `[x]` khi hoàn thành từng bước.
 
 ---

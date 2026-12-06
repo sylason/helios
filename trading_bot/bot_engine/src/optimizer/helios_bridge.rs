@@ -330,6 +330,26 @@ impl HeliosBridge {
         strategy: &mut dyn Strategy,
         paper_engine: &mut crate::execution::paper_engine::PaperExecutionEngine,
     ) -> Result<OosChunkReport, String> {
+        Self::evaluate_oos_chunk_with_policy(
+            symbol,
+            window_candles,
+            oos_start_idx,
+            strategy,
+            paper_engine,
+            false,
+        )
+        .await
+    }
+
+    /// Đánh giá Fast Chunked OOS kèm tùy chọn `block_new_entries` (chặn Buy/Sell khi `FLAT DEFENSE` nhưng vẫn cập nhật `DefenseLedger`).
+    pub async fn evaluate_oos_chunk_with_policy(
+        symbol: &str,
+        window_candles: &[Candle],
+        oos_start_idx: usize,
+        strategy: &mut dyn Strategy,
+        paper_engine: &mut crate::execution::paper_engine::PaperExecutionEngine,
+        block_new_entries: bool,
+    ) -> Result<OosChunkReport, String> {
         if window_candles.is_empty() {
             return Err("evaluate_oos_chunk: window_candles is empty".into());
         }
@@ -425,6 +445,15 @@ impl HeliosBridge {
             }
 
             for action in &actions_buffer {
+                if block_new_entries
+                    && matches!(
+                        action,
+                        ferro_trade::broker::actions::Action::Buy { .. }
+                            | ferro_trade::broker::actions::Action::Sell { .. }
+                    )
+                {
+                    continue;
+                }
                 paper_engine
                     .execute_action_ctx(
                         action,
@@ -521,6 +550,23 @@ impl HeliosBridge {
         config: &crate::models::config::EngineConfig,
         market_ctx: Option<ferro_trade::strategy::RuntimeMarketContext>,
     ) -> Result<ferro_trade::backtest::engine::BacktestResult, String> {
+        Self::diagnostic_backtest_with_context_for::<helios::strategy::HeliosStrategyV3>(
+            candles,
+            dna,
+            eval_start_bar,
+            config,
+            market_ctx,
+        )
+    }
+
+    /// [DIAGNOSTIC] Phiên bản generic theo kiểu `S: Strategy` (dùng cho chế độ cô lập trong Walk-Forward & Probe).
+    pub fn diagnostic_backtest_with_context_for<S: ferro_trade::strategy::Strategy>(
+        candles: &[Candle],
+        dna: &[f64],
+        eval_start_bar: Option<usize>,
+        config: &crate::models::config::EngineConfig,
+        market_ctx: Option<ferro_trade::strategy::RuntimeMarketContext>,
+    ) -> Result<ferro_trade::backtest::engine::BacktestResult, String> {
         if candles.is_empty() {
             return Err("Empty candles".into());
         }
@@ -555,8 +601,8 @@ impl HeliosBridge {
 
         let backtest = builder.build().map_err(|e| e.to_string())?;
 
-        // 3. Run với DNA
-        let result = backtest.run_with_dna::<helios::strategy::HeliosStrategyV3>(dna)
+        // 3. Run với DNA trên đúng kiểu Strategy `S`
+        let result = backtest.run_with_dna::<S>(dna)
             .map_err(|e| e.to_string())?;
 
         Ok(result)

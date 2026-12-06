@@ -172,7 +172,7 @@ impl ProspectorRunner {
         end_time: i64,
         seed_dna: Option<Vec<f64>>,
     ) -> Result<(), String> {
-        Self::run_optimization_cycle_range_internal(
+        Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
             symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, None, None
         ).await
     }
@@ -190,7 +190,7 @@ impl ProspectorRunner {
         seed_dna: Option<Vec<f64>>,
         validation_span_bars: Option<usize>,
     ) -> Result<(), String> {
-        Self::run_optimization_cycle_range_internal(
+        Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
             symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, None
         ).await
     }
@@ -209,7 +209,30 @@ impl ProspectorRunner {
         validation_span_bars: Option<usize>,
         market_ctx: Option<RuntimeMarketContext>,
     ) -> Result<(), String> {
-        Self::run_optimization_cycle_range_internal(
+        Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx
+        ).await
+    }
+
+    /// Phiên bản generic theo kiểu `S: Strategy` dùng chung cho cả GA, WFE Gate và In-Sample Breakdown
+    /// (phục vụ cô lập từng Scanner/Regime trong Walk-Forward mà không ảnh hưởng đường Production mặc định).
+    pub async fn run_optimization_cycle_range_for_strategy<S>(
+        symbol: &str,
+        strategy_id: &str,
+        db: Arc<SqliteStore>,
+        config_path: &str,
+        prospector_db_path: &str,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
+        start_time: i64,
+        end_time: i64,
+        seed_dna: Option<Vec<f64>>,
+        validation_span_bars: Option<usize>,
+        market_ctx: Option<RuntimeMarketContext>,
+    ) -> Result<(), String>
+    where
+        S: ferro_trade::strategy::Strategy + Clone + Send + Sync + std::fmt::Debug + 'static,
+    {
+        Self::run_optimization_cycle_range_internal::<S>(
             symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx
         ).await
     }
@@ -225,7 +248,7 @@ impl ProspectorRunner {
         start_time: i64,
         end_time: i64,
     ) -> Result<(), String> {
-        Self::run_optimization_cycle_range_internal(
+        Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
             symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, None, None
         ).await
     }
@@ -242,12 +265,12 @@ impl ProspectorRunner {
         end_time: i64,
         validation_span_bars: Option<usize>,
     ) -> Result<(), String> {
-        Self::run_optimization_cycle_range_internal(
+        Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
             symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, validation_span_bars, None
         ).await
     }
 
-    async fn run_optimization_cycle_range_internal(
+    async fn run_optimization_cycle_range_internal<S>(
         symbol: &str,
         strategy_id: &str,
         db: Arc<SqliteStore>,
@@ -259,7 +282,10 @@ impl ProspectorRunner {
         seed_dna: Option<Vec<f64>>,
         validation_span_bars: Option<usize>,
         market_ctx: Option<RuntimeMarketContext>,
-    ) -> Result<(), String> {
+    ) -> Result<(), String>
+    where
+        S: ferro_trade::strategy::Strategy + Clone + Send + Sync + std::fmt::Debug + 'static,
+    {
         info!("🧬 [Optimizer] Bắt đầu chu kỳ tối ưu hóa cho {} (Khoảng MS: {} -> {})...", symbol, start_time, end_time);
 
         let opt_start_timer = std::time::Instant::now();
@@ -435,7 +461,7 @@ impl ProspectorRunner {
             };
 
             info!("🧬 [Optimizer] Đang chạy thuật toán Di truyền (Genetic Algorithm)...");
-            prospector.run::<HeliosStrategyV3, _>(backtest, objective);
+            prospector.run::<S, _>(backtest, objective);
 
             // Top-K đã qua `DiverseTopKMerger` (3-Pass Soft Fallback + `min_gene_distance`) trong `prospector.champions`
             let champs = prospector.champions.read();
@@ -494,7 +520,7 @@ impl ProspectorRunner {
             wfe_cfg.commission_rate = effective_commission;
             wfe_cfg.margin_rate = effective_margin_rate;
             wfe_cfg.fractional_unit = account_cfg.fractional_unit;
-            match super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context(
+            match super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context_for::<S>(
                 &validation_slice,
                 &dna,
                 Some(eval_start_bar),
@@ -578,7 +604,7 @@ impl ProspectorRunner {
                 is_cfg.commission_rate = effective_commission;
                 is_cfg.margin_rate = effective_margin_rate;
                 is_cfg.fractional_unit = account_cfg.fractional_unit;
-                if let Ok(is_res) = super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context(
+                if let Ok(is_res) = super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context_for::<S>(
                     &candles[..num_train_candles],
                     &dna,
                     None,

@@ -1,6 +1,6 @@
 # 🗂️ MỤC LỤC BỘ 9 PLAN ĐỘC LẬP — TÁI CẤU TRÚC `bot_engine` (SẴN SÀNG CHO `/swarm-planner` & `/swarm`)
 
-> **Trạng thái:** 🟡 CHỜ DUYỆT (Review xong ➔ nạp thẳng vào `/swarm-planner` để chia luồng thực thi song song 0% xung đột file!)
+> **Trạng thái:** 🟢 `PLAN 02`, `PLAN 03`, `PLAN 10 (Part A+B)` ĐÃ XONG | 🟡 **ĐANG BẮT ĐẦU LỘ TRÌNH 4 CHẶNG SẠCH** (không chắp vá đồ tạm) tại [`001-unified-multi-venue-core/tasks.md`](../../features/001-unified-multi-venue-core/tasks.md)!
 
 ---
 
@@ -57,3 +57,15 @@ flowchart TD
 - Chủ đề 3: [`TOPIC_3_MULTI_BROKER_ARCHITECTURE.md`](../TOPIC_3_MULTI_BROKER_ARCHITECTURE.md)
 - Chủ đề 4: [`specs/models/README.md`](../specs/models/README.md)
 - Chủ đề 5: [`TOPIC_5_MEMORY_CPU_ANTI_BSOD.md`](../TOPIC_5_MEMORY_CPU_ANTI_BSOD.md)
+
+---
+
+## 🔄 Trạng Thái Kế Hoạch Hiện Hành — Lộ Trình 4 Chặng Sạch (0% Chắp Vá)
+
+| Chặng | Phạm vi hợp nhất & Plan liên quan | Kết quả dứt điểm khi xong chặng |
+| :---: | :--- | :--- |
+| **Đã xong** | **Plan 02, Plan 03, Plan 10 (Part A+B)** | Models đa sàn v2, `DbWorkerHandle`, `OptimizerScheduler`, `MemoryGuard`, `PriorityOptQueue`, `evaluate_oos_chunk` |
+| **Chặng 1** *(Bắt đầu ngay)* | [`001.../tasks.md#CHẶNG-1`](../../features/001-unified-multi-venue-core/tasks.md) *(xóa `MarketFilter` & `margin_rate`, gộp Cụm 1 `PLAN 01`)* | Toàn `bot_engine` (`src/` + `examples/`) sạch 100% `MarketFilter` & `margin_rate` ➔ dùng duy nhất `AssetSpec`, `trading_leverage: u32`, 1 hàm Sizing, `OrderExecutionOutcome`, đóng về Flat chờ nến sau |
+| **Chặng 2** | [`001.../tasks.md#CHẶNG-2`](../../features/001-unified-multi-venue-core/tasks.md) *(5 bảng DB sạch + Repo + `PriorityOptQueue`)* | Xóa `candles_1m` / `optimized_params` / `active_algo_orders` cũ ➔ dùng 5 bảng (`UPSERT` + `RESTRICT`) & `DbWorkerHandle`; **mở khóa sạch `OPT:Optimizer` Phase 3** |
+| **Chặng 3** | **Plan 01 (Cụm 2–4) + Plan 06 + Plan 07** | Bỏ bug `b.cw`, dựng **4 Ports** + `WalletTreasury` + `Serial Entry Queue` + `PaperTrader` đủ Cụm 2–4 + `Adopt & Protect` + Live `1s` |
+| **Chặng 4** | **Plan 04 + Plan 05 + Plan 08 + Plan 09** | `StrategyBridge` bỏ `HeliosConfigV3`/`Cooldown`, Risk `1s` dùng chung, `WsManager` GapFiller, `1s` OOS |

@@ -11,7 +11,7 @@
 // 5. [FEATURE B - TÙY CHỌN]: Tắt mặc định khi bật Paper Trading; bật lại bằng `ENABLE_DIAG_EVAL=true` hoặc `--with-diag-eval`.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -32,8 +32,8 @@ use bot_engine::models::repository::{CandleRepository, StrategyRepository};
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
 use bot_engine::optimizer::prospector_runner::ProspectorRunner;
 use bot_engine::telemetry::visual_report::VisualReportGenerator;
-use ferro_trade::broker::actions::Action;
-use ferro_trade::strategy::{RuntimeMarketContext, Strategy};
+use ferro_trade::strategy::{InitContext, RuntimeMarketContext, Strategy, TickContext};
+use helios::arbiter::{ActiveRegimes, ActiveScanners, ScannerId};
 use helios::strategy::HeliosStrategyV3;
 
 #[path = "common/mod.rs"]
@@ -95,6 +95,116 @@ struct WalkForwardOptions {
     reopt_interval_mins: i64,
     mode: WalkForwardMode,
     enable_diag_eval: bool,
+    active_scanners: ActiveScanners,
+    active_regimes: ActiveRegimes,
+}
+
+static WF_ACTIVE_SCANNERS: OnceLock<ActiveScanners> = OnceLock::new();
+static WF_ACTIVE_REGIMES: OnceLock<ActiveRegimes> = OnceLock::new();
+
+#[derive(Clone, Debug)]
+struct IsolatedHeliosStrategy(HeliosStrategyV3);
+
+impl Strategy for IsolatedHeliosStrategy {
+    fn new(params: &std::collections::HashMap<String, ferro_trade::optimizer::params::ParamValue>) -> Self {
+        let mut inner = HeliosStrategyV3::new(params);
+        if let Some(&scanners) = WF_ACTIVE_SCANNERS.get() {
+            inner.set_active_scanners(scanners);
+        }
+        if let Some(&regimes) = WF_ACTIVE_REGIMES.get() {
+            inner.set_active_regimes(regimes);
+        }
+        Self(inner)
+    }
+
+    fn update_from_dna(&mut self, dna: &[f64]) {
+        self.0.update_from_dna(dna);
+    }
+
+    fn update_market_context(&mut self, ctx: &RuntimeMarketContext) {
+        self.0.update_market_context(ctx);
+    }
+
+    fn init(&mut self, ctx: &mut InitContext) {
+        self.0.init(ctx);
+    }
+
+    fn next(&mut self, tick: &mut TickContext) {
+        self.0.next(tick);
+    }
+
+    fn set_telemetry_enabled(&mut self, enabled: bool) {
+        self.0.set_telemetry_enabled(enabled);
+    }
+
+    fn take_decision_telemetry(&mut self) -> Option<String> {
+        self.0.take_decision_telemetry()
+    }
+
+    fn get_defense_summary(&self) -> Option<String> {
+        self.0.get_defense_summary()
+    }
+
+    fn get_gatekeeper_zones_json(&self) -> Option<String> {
+        self.0.get_gatekeeper_zones_json()
+    }
+}
+
+fn parse_scanners_flag(raw: &str) -> ActiveScanners {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed == "all" {
+        return ActiveScanners::all();
+    }
+    if trimmed == "none" {
+        return ActiveScanners::all_disabled();
+    }
+    let mut mask = ActiveScanners::all_disabled();
+    for part in trimmed.split(',') {
+        match part.trim() {
+            "momentum" | "mom" | "momentum_ign" | "momentumignition" => {
+                mask = mask.with(ScannerId::MomentumIgnition, true);
+            }
+            "trend_pb" | "trendpb" | "pb" | "pullback" | "trendpullback" => {
+                mask = mask.with(ScannerId::TrendPullback, true);
+            }
+            "range" | "range_osc" | "rangeosc" | "rangeoscillator" => {
+                mask = mask.with(ScannerId::RangeOscillator, true);
+            }
+            "absorption" | "abs" | "absorptionscout" => {
+                mask = mask.with(ScannerId::AbsorptionScout, true);
+            }
+            "reversal" | "rev" | "climax" | "climaxreversal" => {
+                mask = mask.with(ScannerId::ClimaxReversal, true);
+            }
+            other if !other.is_empty() => {
+                warn!("⚠️ [--scanners] Không nhận diện được scanner '{}', bỏ qua.", other);
+            }
+            _ => {}
+        }
+    }
+    mask
+}
+
+fn parse_regimes_flag(raw: &str) -> ActiveRegimes {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed == "all" {
+        return ActiveRegimes::all();
+    }
+    if trimmed == "none" {
+        return ActiveRegimes::all_disabled();
+    }
+    let mut mask = ActiveRegimes::all_disabled();
+    for part in trimmed.split(',') {
+        match part.trim() {
+            "trending" | "trend" => mask = mask.with_trending(true),
+            "range" | "range_bound" | "rangebound" => mask = mask.with_range_bound(true),
+            other if !other.is_empty() => {
+                warn!("⚠️ [--regimes] Không nhận diện được regime '{}', bỏ qua.", other);
+            }
+            _ => {}
+        }
+    }
+    mask
 }
 
 #[derive(Debug, Default)]
@@ -141,6 +251,16 @@ fn parse_walk_forward_options() -> WalkForwardOptions {
         }
     }
 
+    let mut active_scanners = ActiveScanners::only(ScannerId::MomentumIgnition);
+    if let Ok(raw) = std::env::var("WF_SCANNERS") {
+        active_scanners = parse_scanners_flag(&raw);
+    }
+
+    let mut active_regimes = ActiveRegimes::only_trending();
+    if let Ok(raw) = std::env::var("WF_REGIMES") {
+        active_regimes = parse_regimes_flag(&raw);
+    }
+
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--parity-mode" {
@@ -151,6 +271,18 @@ fn parse_walk_forward_options() -> WalkForwardOptions {
             enable_diag_eval = true;
         } else if arg == "--no-diag-eval" {
             enable_diag_eval = false;
+        } else if arg == "--scanners" {
+            if let Some(val) = args.next() {
+                active_scanners = parse_scanners_flag(&val);
+            }
+        } else if let Some(val) = arg.strip_prefix("--scanners=") {
+            active_scanners = parse_scanners_flag(val);
+        } else if arg == "--regimes" {
+            if let Some(val) = args.next() {
+                active_regimes = parse_regimes_flag(&val);
+            }
+        } else if let Some(val) = arg.strip_prefix("--regimes=") {
+            active_regimes = parse_regimes_flag(val);
         } else if arg == "--reopt-mins" {
             if let Some(val) = args.next() {
                 if let Ok(parsed) = val.trim().parse::<i64>() {
@@ -172,6 +304,8 @@ fn parse_walk_forward_options() -> WalkForwardOptions {
         reopt_interval_mins,
         mode,
         enable_diag_eval,
+        active_scanners,
+        active_regimes,
     }
 }
 
@@ -207,7 +341,7 @@ fn run_diag_eval_on_slice(
         .to_string();
 
     let eval_start_instant = std::time::Instant::now();
-    match HeliosBridge::diagnostic_backtest_with_context(
+    match HeliosBridge::diagnostic_backtest_with_context_for::<IsolatedHeliosStrategy>(
         window_candles,
         current_dna_vec,
         None,
@@ -306,66 +440,22 @@ async fn apply_dna_state_to_strategy(
     }
 }
 
-async fn evaluate_flat_defense_chunk(
-    window_slice: &[Candle],
-    oos_start_idx: usize,
-    strategy_inst: &mut HeliosStrategyV3,
-    paper_engine: &mut PaperExecutionEngine,
-) -> Result<(usize, usize), Box<dyn std::error::Error>> {
-    let mut bars_evaluated = 0usize;
-    let mut actions_executed = 0usize;
-
-    for i in oos_start_idx..window_slice.len() {
-        if paper_engine.get_position().is_none() {
-            let last_c = &window_slice[window_slice.len() - 1];
-            if last_c.close.is_finite() && last_c.close > 0.0 {
-                paper_engine.last_close = last_c.close;
-            }
-            break;
-        }
-
-        paper_engine
-            .on_candle_ctx(&window_slice[i], i)
-            .await
-            .map_err(|e| format!("FlatDefense on_candle_ctx error: {}", e))?;
-
-        let current_equity = paper_engine.get_equity();
-        let live_position = paper_engine.get_position();
-        let last_closed_trade = paper_engine.paper_trader.take_last_closed_trade();
-
-        let actions = HeliosBridge::evaluate_live_tick(
-            SYMBOL,
-            &window_slice[..=i],
-            0,
-            live_position.as_ref(),
-            strategy_inst,
-            current_equity,
-            last_closed_trade.as_ref(),
-        );
-        for action in actions {
-            match action {
-                Action::Buy { .. } | Action::Sell { .. } => {
-                    // Chặn tuyệt đối mở lệnh mới trong trạng thái FlatDefense
-                }
-                _ => {
-                    paper_engine
-                        .execute_action_ctx(
-                            &action,
-                            window_slice[i].close,
-                            window_slice[i].timestamp,
-                            i,
-                        )
-                        .await
-                        .map_err(|e| format!("FlatDefense execute_action_ctx error: {}", e))?;
-                    actions_executed += 1;
-                }
-            }
-        }
-        let _ = strategy_inst.take_decision_telemetry();
-        bars_evaluated += 1;
-    }
-
-    Ok((bars_evaluated, actions_executed))
+fn log_champion_dna_snapshot(config: &helios::config::HeliosConfigV3, label: &str) {
+    let ind = &config.indicators;
+    let mr = &config.macro_regime;
+    let mom = &config.tactical_sniper.momentum;
+    info!("🧬 [CHAMPION DNA: {}] (GATEKEEPER + MOMENTUM):", label);
+    info!(
+        "   Gatekeeper: macro_tf={:?} | adx_p={} | min_er={:.2} | min_adx={:.1} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
+        ind.macro_timeframe, ind.adx.period, mr.min_trending_er, mr.min_trending_adx,
+        ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
+    );
+    info!(
+        "   Momentum  : bb_mom=({:?}, p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | clv={:.2} | max_ext={:.2} | max_adv={:.3} | sl_buf={:.2}",
+        ind.bbands_momentum.timeframe, ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
+        mom.squeeze_threshold, mom.vol_z_threshold, mom.min_clv,
+        mom.max_breakout_extension_atr, mom.max_adverse_force, mom.struct_sl_buffer_atr
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -391,6 +481,8 @@ async fn run_fast_chunked_oos(
     let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
     strategy_inst.debug_mode = true;
     strategy_inst.set_telemetry_enabled(true);
+    strategy_inst.set_active_scanners(options.active_scanners);
+    strategy_inst.set_active_regimes(options.active_regimes);
     strategy_inst.update_market_context(&shared_market_ctx);
 
     let mut is_flat_defense = false;
@@ -438,28 +530,27 @@ async fn run_fast_chunked_oos(
         let window_slice = &candles[warmup_start_idx..chunk_end_exclusive];
         let oos_start_idx = chunk_oos_idx - warmup_start_idx;
 
-        if !is_flat_defense {
-            let report = HeliosBridge::evaluate_oos_chunk(
+        let has_valid_dna = !current_dna_vec.is_empty();
+        if is_flat_defense && !has_valid_dna && paper_engine.get_position().is_none() {
+            // Chưa từng có DNA được WFE Gate duyệt: bỏ qua không vẽ thông tin Gatekeeper giả
+            if let Some(last_c) = window_slice.last() {
+                if last_c.close.is_finite() && last_c.close > 0.0 {
+                    paper_engine.last_close = last_c.close;
+                }
+            }
+        } else {
+            let report = HeliosBridge::evaluate_oos_chunk_with_policy(
                 SYMBOL,
                 window_slice,
                 oos_start_idx,
                 &mut strategy_inst,
                 &mut paper_engine,
+                is_flat_defense,
             )
             .await
-            .map_err(|e| format!("HeliosBridge::evaluate_oos_chunk error: {}", e))?;
+            .map_err(|e| format!("HeliosBridge::evaluate_oos_chunk_with_policy error: {}", e))?;
             stats.total_bars_evaluated += report.bars_evaluated;
             stats.total_actions_executed += report.actions_executed;
-        } else {
-            let (bars_eval, actions_exec) = evaluate_flat_defense_chunk(
-                window_slice,
-                oos_start_idx,
-                &mut strategy_inst,
-                &mut paper_engine,
-            )
-            .await?;
-            stats.total_bars_evaluated += bars_eval;
-            stats.total_actions_executed += actions_exec;
         }
 
         if options.enable_diag_eval {
@@ -520,7 +611,7 @@ async fn run_fast_chunked_oos(
                 None
             };
 
-            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_with_context(
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_for_strategy::<IsolatedHeliosStrategy>(
                 SYMBOL,
                 STRATEGY_ID,
                 db_store.clone(),
@@ -560,6 +651,14 @@ async fn run_fast_chunked_oos(
     paper_engine.paper_trader.log_final_summary(last_price);
     if let Some(summary) = strategy_inst.get_defense_summary() {
         info!(target: "quant_telemetry", "\n{}", summary);
+    }
+    if let Some(ref ledger) = strategy_inst.defense_ledger {
+        info!(target: "quant_telemetry", "{}", ledger.format_regime_distribution());
+    }
+    if !current_dna_vec.is_empty() {
+        log_champion_dna_snapshot(&strategy_inst.config, "FINAL ACTIVE");
+    } else {
+        info!("🧬 [CHAMPION DNA] Không có DNA nào vượt WFE Gate trong suốt phiên chạy.");
     }
 
     stats.run_output = ActorRunOutput {
@@ -607,6 +706,8 @@ async fn run_parity_actor_oos(
 
         let mut strategy_inst = HeliosStrategyV3::new(&std::collections::HashMap::new());
         strategy_inst.debug_mode = true;
+        strategy_inst.set_active_scanners(options.active_scanners);
+        strategy_inst.set_active_regimes(options.active_regimes);
         strategy_inst.update_market_context(&shared_market_ctx);
         let strategy = Box::new(strategy_inst);
 
@@ -712,7 +813,7 @@ async fn run_parity_actor_oos(
                 None
             };
 
-            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_with_context(
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_for_strategy::<IsolatedHeliosStrategy>(
                 SYMBOL,
                 STRATEGY_ID,
                 db_store.clone(),
@@ -747,6 +848,8 @@ async fn run_parity_actor_oos(
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let options = parse_walk_forward_options();
+    let _ = WF_ACTIVE_SCANNERS.set(options.active_scanners);
+    let _ = WF_ACTIVE_REGIMES.set(options.active_regimes);
 
     // 1. Khởi tạo Log hệ thống từ module dùng chung
     let guard = common::init_logging(STRATEGY_ID)?;
@@ -755,6 +858,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("🧪 BẮT ĐẦU ĐÁNH GIÁ CHIẾN LƯỢC TỊNH TIẾN CÓ SMART SEEDING 0.5%");
     info!("   Symbol: {}, Strategy: {}", SYMBOL, STRATEGY_ID);
     info!("   Mode: {} | Diag Eval (FEATURE B): {}", options.mode.as_str(), options.enable_diag_eval);
+    info!("   🔌 Isolation: ActiveScanners={:?} | ActiveRegimes={:?}", options.active_scanners, options.active_regimes);
     info!(
         "   Total Fetch: {} days | Train Window: {} days | WFE OOS: {} days ({} bars)",
         TOTAL_FETCH_DAYS, TRAIN_WINDOW_DAYS, VALIDATION_SPAN_DAYS, VALIDATION_SPAN_BARS
@@ -865,7 +969,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_path = common::resolve_strategy_config_path("helios");
     let (dna_tx, dna_rx) = tokio::sync::watch::channel(DnaChannelState::Pending);
 
-    ProspectorRunner::run_optimization_cycle_range_with_context(
+    ProspectorRunner::run_optimization_cycle_range_for_strategy::<IsolatedHeliosStrategy>(
         SYMBOL,
         STRATEGY_ID,
         db_store.clone(),
