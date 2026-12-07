@@ -17,7 +17,7 @@ use tracing::{error, info, warn};
 
 use crate::error::BotError;
 use crate::models::account_state::AccountEvent;
-use crate::models::market_info::{BracketTier, MarketFilter};
+use crate::models::asset_spec::{AssetSpec, MmrBracket};
 use crate::models::weight_monitor::WeightMonitor;
 
 /// Tóm tắt các lệnh Algo SL / TP đang mở trên sàn cho 1 symbol.
@@ -216,26 +216,23 @@ pub fn format_sl_price_decimal(
     tick_size: Option<f64>,
 ) -> Result<(rust_decimal::Decimal, f64), BotError> {
     if !price.is_finite() || price <= 0.0 {
-        return Err(BotError::MarketFilterError(format!(
+        return Err(BotError::AssetSpecError(format!(
             "Invalid emergency SL price: {}",
             price
         )));
     }
 
     let (rounded, decimals) = match tick_size.filter(|t| t.is_finite() && *t > 0.0) {
-        Some(ts) => {
-            let filter = MarketFilter {
-                tick_size: ts,
-                ..Default::default()
-            };
-            (filter.round_price(price), MarketFilter::count_decimals(ts))
-        }
+        Some(ts) => (
+            AssetSpec::round_price_with_tick(price, ts).unwrap_or(price),
+            AssetSpec::count_decimals(ts),
+        ),
         None => (price, infer_fallback_price_decimals(price)),
     };
 
     let dec = rust_decimal::Decimal::from_f64(rounded)
         .ok_or_else(|| {
-            BotError::MarketFilterError(format!(
+            BotError::AssetSpecError(format!(
                 "Cannot convert emergency SL price {} (rounded={}) to Decimal",
                 price, rounded
             ))
@@ -254,7 +251,7 @@ pub struct AccountManager {
     rest_client: Option<RestApi>,
     account_tx: broadcast::Sender<AccountEvent>,
     monitor: Arc<WeightMonitor>,
-    market_filter: Option<MarketFilter>,
+    asset_spec: Option<AssetSpec>,
 }
 
 impl AccountManager {
@@ -293,7 +290,7 @@ impl AccountManager {
             rest_client: Some(rest_client),
             account_tx,
             monitor,
-            market_filter: None,
+            asset_spec: None,
         })
     }
 
@@ -316,13 +313,13 @@ impl AccountManager {
             rest_client,
             account_tx,
             monitor,
-            market_filter: None,
+            asset_spec: None,
         }
     }
 
-    /// Gắn `MarketFilter` tùy chọn để làm tròn giá Emergency SL chính xác theo `tick_size`.
-    pub fn with_market_filter(mut self, filter: MarketFilter) -> Self {
-        self.market_filter = Some(filter);
+    /// Gắn `AssetSpec` tùy chọn để làm tròn giá Emergency SL chính xác theo `tick_size`.
+    pub fn with_asset_spec(mut self, spec: AssetSpec) -> Self {
+        self.asset_spec = Some(spec);
         self
     }
 
@@ -481,9 +478,9 @@ impl AccountManager {
                 existing_tp_algo_id,
             } => {
                 let tick_size = match self
-                    .market_filter
+                    .asset_spec
                     .as_ref()
-                    .map(|f| f.tick_size)
+                    .map(|s| s.tick_size)
                     .filter(|t| t.is_finite() && *t > 0.0)
                 {
                     Some(ts) => Some(ts),
@@ -809,7 +806,7 @@ impl AccountManager {
     }
 
     /// 🛡️ [TODO-AUDIT-NEW-32]: Truy vấn bảng quy định hạn mức và MMR (Notional and Leverage Brackets) của symbol từ Binance Futures
-    pub async fn fetch_leverage_brackets(&self, symbol: &str) -> Result<Vec<BracketTier>, BotError> {
+    pub async fn fetch_leverage_brackets(&self, symbol: &str) -> Result<Vec<MmrBracket>, BotError> {
         let rest = self.rest_client()?;
         let params = NotionalAndLeverageBracketsParams::builder()
             .symbol(symbol.to_string())
@@ -833,15 +830,16 @@ impl AccountManager {
             for item in items {
                 if let Some(brackets) = item.brackets {
                     for b in brackets {
-                        bracket_tiers.push(BracketTier {
+                        bracket_tiers.push(MmrBracket {
                             bracket: b.bracket.unwrap_or(1) as i32,
-                            initial_leverage: b.initial_leverage.unwrap_or(20) as i32,
+                            initial_leverage: b.initial_leverage.unwrap_or(20) as f64,
                             notional_cap: b.notional_cap.unwrap_or(50_000) as f64,
                             notional_floor: b.notional_floor.unwrap_or(0) as f64,
                             maint_margin_ratio: b
                                 .maint_margin_ratio
                                 .and_then(|d| ToPrimitive::to_f64(&d))
                                 .unwrap_or(0.01),
+                            cum_maintenance_amount: 0.0,
                         });
                     }
                 }
@@ -1038,7 +1036,7 @@ mod tests {
             rest_client: None,
             account_tx: tx,
             monitor,
-            market_filter: None,
+            asset_spec: None,
         };
 
         assert!(mgr_unavailable.initialize_account("BTCUSDT", 20).await.is_err());

@@ -1137,6 +1137,7 @@ impl SqliteStore {
         let price_prec: i64 = row.get(12).map_err(db_err)?;
         let qty_prec: i64 = row.get(13).map_err(db_err)?;
 
+        // TODO(Chặng 2 / 5-table DB): Nạp trực tiếp market_lot_step_size, base_interval_ms & spec_ext từ bảng con chuẩn
         Ok(Some(AssetSpec {
             asset_key: key.clone(),
             status,
@@ -1153,7 +1154,9 @@ impl SqliteStore {
             quote_to_account_rate: row.get(11).map_err(db_err)?,
             price_precision: u32::try_from(price_prec.max(0)).unwrap_or(0),
             qty_precision: u32::try_from(qty_prec.max(0)).unwrap_or(0),
+            is_exchange_synced: true,
             broker_limits_json: row.get(14).map_err(db_err)?,
+            ..AssetSpec::default()
         }))
     }
 

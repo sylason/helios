@@ -67,24 +67,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let monitor = Arc::new(WeightMonitor::new(2400));
     let syncer = InitialSync::new(db_store.clone(), monitor.clone());
 
-    info!("📥 [Market Info] Đang lấy bộ lọc thị trường (MarketFilter) từ Binance Testnet...");
-    let market_filter = match syncer.fetch_market_filter(SYMBOL).await {
-        Ok(filter) => filter,
-        Err(e) => {
-            warn!("⚠️ Không thể lấy MarketFilter trực tiếp: {}. Sử dụng MarketFilter mặc định.", e);
-            bot_engine::models::market_info::MarketFilter::default()
-        }
-    };
+    info!("📥 [AssetSpec] Đang lấy thông số giao dịch (AssetSpec) từ Binance Testnet...");
+    let asset_spec = syncer.fetch_asset_spec(SYMBOL).await.map_err(|e| {
+        warn!("❌ [FAIL-CLOSED] Không thể lấy AssetSpec cho {}: {}", SYMBOL, e);
+        e
+    })?;
 
-    info!("   📌 Tick Size (Giá): {}, Step Size (Size): {}, Min Qty: {}", 
-          market_filter.tick_size, market_filter.step_size, market_filter.min_qty);
+    info!(
+        "   📌 Tick Size: {}, Step Size: {}, Market Step: {:?}, Min Qty: {}",
+        asset_spec.tick_size, asset_spec.step_size, asset_spec.market_lot_step_size, asset_spec.min_qty
+    );
 
     // 3. Khởi tạo OrderExecutor ở chế độ Testnet
     let executor = OrderExecutor::new(
         api_key,
         api_secret,
         true, // use_testnet = true
-        market_filter.clone(),
+        asset_spec.clone(),
         db_store.clone(),
         monitor.clone(),
     );
@@ -107,24 +106,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("✅ [PRE-CLEAN] Tài khoản Testnet đã sẵn sàng sạch sẽ.");
 
     // ============================================================================
-    // 🧪 TESTCASE 1: MARKETFILTER PRECISION & ROUNDING
+    // 🧪 TESTCASE 1: ASSETSPEC PRECISION, ROUNDING & SIZING (1 NGUỒN DUY NHẤT)
     // ============================================================================
     info!("--------------------------------------------------------------------------------");
-    info!("🧪 [TESTCASE 1] Kiểm tra độ chính xác làm tròn chữ số thập phân (MarketFilter Precision)");
+    info!("🧪 [TESTCASE 1] Kiểm tra độ chính xác làm tròn & sizing (AssetSpec::prepare_entry_order)");
     
     let test_raw_price = 1738.123456789;
     let test_raw_qty = 0.123456789;
 
-    let rounded_price = market_filter.round_price(test_raw_price);
-    let rounded_qty = market_filter.round_qty(test_raw_qty);
+    let rounded_price = asset_spec.round_price(test_raw_price).unwrap_or(0.0);
+    let rounded_qty = asset_spec.floor_qty_for_order(test_raw_qty, true).unwrap_or(0.0);
 
     info!("   Raw Price: {} -> Rounded Price: {}", test_raw_price, rounded_price);
     info!("   Raw Qty:   {} -> Rounded Qty:   {}", test_raw_qty, rounded_qty);
 
-    let calc_qty = executor.calculate_order_size(10.0, current_price, 20.0)?;
-    info!("   Tính toán Order Size cho $10 đòn bẩy 20x @ {:.2}: {:.4} {}", current_price, calc_qty, SYMBOL);
-    assert!(calc_qty >= market_filter.min_qty, "Order size phải lớn hơn min_qty");
-    info!("✅ [TESTCASE 1 PASSED] Kiểm tra Precision thành công!");
+    let prep = match asset_spec.prepare_entry_order(true, 10.0, 1.0, current_price, None, None, 20.0, true, None) {
+        bot_engine::models::asset_spec::PreparedEntryResult::Approved(p) => p,
+        bot_engine::models::asset_spec::PreparedEntryResult::Vetoed { reason } => {
+            return Err(format!("AssetSpec::prepare_entry_order Vetoed: {}", reason).into());
+        }
+    };
+    info!("   Tính toán Order Size cho $10 đòn bẩy 20x @ {:.2}: {:.4} {}", current_price, prep.qty, SYMBOL);
+    assert!(prep.qty >= asset_spec.min_qty, "Order size phải lớn hơn min_qty");
+    info!("✅ [TESTCASE 1 PASSED] Kiểm tra Precision & Sizing thành công!");
 
     // ============================================================================
     // 🧪 TESTCASE 2: TRAILING SL ALGO ORDER EXECUTION (STOP_MARKET)

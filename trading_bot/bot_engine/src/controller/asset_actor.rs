@@ -12,7 +12,7 @@ use helios::config::HeliosConfigV3;
 use helios::risk::RiskManager;
 use crate::models::account_state::AccountEvent;
 use crate::models::config::EngineConfig;
-use crate::execution::engine::ExecutionEngine;
+use crate::execution::engine::{ExecutionEngine, OrderExecutionOutcome};
 use crate::execution::paper_trader::{ExitReason, PositionType};
 use crate::error::BotError;
 
@@ -215,16 +215,17 @@ impl AssetActor {
         actor
     }
 
-    /// 🛡️ [TODO-AUDIT-NEW-32]: Đồng bộ MMR theo quy mô vị thế Notional từ MarketFilter vào HeliosConfig & Strategy
+    /// 🛡️ [TODO-AUDIT-NEW-32]: Đồng bộ MMR theo quy mô vị thế Notional từ AssetSpec vào HeliosConfig & Strategy
     pub fn sync_dynamic_mmr(&mut self) {
         self.sync_runtime_market_context(0.0);
     }
 
-    /// 🛡️ [5A-Clean]: Đồng bộ duy nhất 1 nguồn `RuntimeMarketContext` từ `EngineConfig` & `MarketFilter`
+    /// 🛡️ [5A-Clean]: Đồng bộ duy nhất 1 nguồn `RuntimeMarketContext` từ `EngineConfig` & `AssetSpec`
     /// vào đồng thời `self.helios_config` và `self.strategy` (loại bỏ lệch pha 2 bản sao & lỗi thứ tự khởi tạo).
+    // TODO(Chặng 4 / PLAN_09): Gỡ bỏ self.helios_config & EngineCooldownGuard khi nối StrategyBridge sạch
     pub fn sync_runtime_market_context(&mut self, ref_price: f64) {
-        let leverage = if self.config.margin_rate.is_finite() && self.config.margin_rate > 0.0 {
-            (1.0 / self.config.margin_rate).clamp(1.0, 2000.0)
+        let leverage = if self.config.trading_leverage.is_finite() && self.config.trading_leverage >= 1.0 {
+            self.config.trading_leverage.clamp(1.0, 2000.0)
         } else {
             self.helios_config.risk_management.risk_base.leverage.max(1.0)
         };
@@ -247,9 +248,9 @@ impl AssetActor {
         let mut dynamic_min_order_usd: Option<f64> = None;
         let mut exchange_min_sl_pct: Option<f64> = None;
 
-        if let Some(mf) = self.execution_engine.get_market_filter() {
+        if let Some(spec) = self.execution_engine.get_asset_spec() {
             let notional = allocated * leverage;
-            dynamic_mmr = Some(mf.resolve_mmr_for_notional(notional));
+            dynamic_mmr = Some(spec.resolve_mmr_for_notional(notional));
 
             let effective_price = if ref_price.is_finite() && ref_price > 0.0 {
                 ref_price
@@ -257,17 +258,13 @@ impl AssetActor {
                 self.asset.ohlcv.back().map(|c| c.close).unwrap_or(0.0)
             };
 
-            let raw_min_notional = if effective_price > 0.0 {
-                mf.min_notional.max(mf.min_qty * effective_price)
-            } else {
-                mf.min_notional
-            };
+            let raw_min_notional = spec.min_effective_notional(effective_price);
             if raw_min_notional.is_finite() && raw_min_notional > 0.0 {
                 dynamic_min_order_usd = Some(raw_min_notional * 1.05);
             }
 
-            if effective_price > 0.0 && mf.tick_size.is_finite() && mf.tick_size > 0.0 {
-                let tick_guard = (2.0 * mf.tick_size) / effective_price;
+            if effective_price > 0.0 && spec.tick_size.is_finite() && spec.tick_size > 0.0 {
+                let tick_guard = (2.0 * spec.tick_size) / effective_price;
                 if tick_guard.is_finite() && tick_guard >= 0.0 && tick_guard < 0.20 {
                     exchange_min_sl_pct = Some(tick_guard);
                 }
@@ -359,14 +356,18 @@ impl AssetActor {
 
     /// 🛡️ [E-V2-07]: Kiểm tra ngân sách tối thiểu trước khi mở lệnh (`asset_budget * margin_pct * leverage < min_notional`).
     /// Tuyệt đối không nâng size! Trả về `Some((planned_notional, required_min_notional))` nếu không đủ kinh phí tối thiểu.
+    // TODO(Chặng 3 / PLAN_06): Kết nối kiểm tra ngân sách trực tiếp với WalletTreasury + AssetCapitalLedger
     pub fn check_insufficient_budget_for_entry(&self, ref_price: f64) -> Option<(f64, f64)> {
         let budget = {
-            let cap = self.execution_engine.get_allocated_capital();
-            if cap.is_finite() && cap > 0.0 {
-                cap
+            let eq = self.execution_engine.get_equity();
+            if self.execution_engine.get_position().is_none() && eq.is_finite() && eq >= 0.0 {
+                // Khi đang Flat: Paper trả `self.equity`, Live trả `min(allocated_capital, available_balance)`
+                eq
             } else {
-                let eq = self.execution_engine.get_equity();
-                if eq.is_finite() && eq > 0.0 {
+                let cap = self.execution_engine.get_allocated_capital();
+                if cap.is_finite() && cap > 0.0 {
+                    cap
+                } else if eq.is_finite() && eq > 0.0 {
                     eq
                 } else {
                     self.config.initial_cash
@@ -376,17 +377,13 @@ impl AssetActor {
         let leverage = self.helios_config.risk_management.risk_base.leverage;
         let margin_pct = self.max_capital_pct;
 
-        let required_min_notional = if let Some(mf) = self.execution_engine.get_market_filter() {
+        let required_min_notional = if let Some(spec) = self.execution_engine.get_asset_spec() {
             let effective_price = if ref_price.is_finite() && ref_price > 0.0 {
                 ref_price
             } else {
                 self.asset.ohlcv.back().map(|c| c.close).unwrap_or(0.0)
             };
-            let raw_min = if effective_price > 0.0 {
-                mf.min_notional.max(mf.min_qty * effective_price)
-            } else {
-                mf.min_notional
-            };
+            let raw_min = spec.min_effective_notional(effective_price);
             raw_min.max(self.helios_config.risk_management.risk_base.min_order_usd)
         } else {
             self.helios_config.risk_management.risk_base.min_order_usd
@@ -1077,13 +1074,25 @@ impl AssetActor {
                 if !valid_actions.is_empty() {
                     debug!("🎯 [{}] Executing {} valid actions on candle {}!", self.symbol, valid_actions.len(), current_close);
                     for action in valid_actions {
-                        if let Err(e) = self.execution_engine.execute_action_ctx(&action, current_close, candle.timestamp, current_bar_idx).await {
-                            error!("❌ [{}] Lỗi thực thi action {:?}: {:?}", self.symbol, action, e);
-                        } else {
-                            // 🎯 QUANT DECISION TELEMETRY: Xuất thẻ kiểm toán quyết định / cảnh báo Gatekeeper / Heartbeat
-                            // cho mọi action thành công (bao gồm cả UpdateSlTp và Close để không làm rơi cảnh báo trùng nến kéo TSL).
-                            if let Some(card) = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry()) {
-                                info!(target: "quant_telemetry", "\n{}", card);
+                        match self.execution_engine.execute_action_ctx(&action, current_close, candle.timestamp, current_bar_idx).await {
+                            Ok(OrderExecutionOutcome::Executed) => {
+                                // 🎯 QUANT DECISION TELEMETRY: Xuất thẻ kiểm toán quyết định / cảnh báo Gatekeeper / Heartbeat
+                                // cho mọi action thực thi thành công (bao gồm cả UpdateSlTp và Close).
+                                if let Some(card) = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry()) {
+                                    info!(target: "quant_telemetry", "\n{}", card);
+                                }
+                            }
+                            Ok(OrderExecutionOutcome::Vetoed { reason }) => {
+                                warn!(
+                                    "🛡️ [EXECUTION VETO] Symbol: {} | Action {:?} bị chặn bởi AssetSpec/Execution: {}",
+                                    self.symbol, action, reason
+                                );
+                                // Xả sạch telemetry buffer tránh in ORDER APPROVED giả hoặc rò sang nến sau
+                                let _ = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry());
+                            }
+                            Err(e) => {
+                                error!("❌ [{}] Lỗi thực thi action {:?}: {:?}", self.symbol, action, e);
+                                let _ = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry());
                             }
                         }
                     }
@@ -1129,10 +1138,16 @@ impl AssetActor {
             );
 
             let action = Action::ClosePosition { portion: 1.0 };
-            if let Err(e) = self.execution_engine.execute_action(&action, current_price).await {
-                error!("❌ [{}] Failed to execute emergency close: {:?}", self.symbol, e);
-            } else {
-                info!("✅ [{}] Emergency close action dispatched successfully.", self.symbol);
+            match self.execution_engine.execute_action(&action, current_price).await {
+                Ok(OrderExecutionOutcome::Executed) => {
+                    info!("✅ [{}] Emergency close action dispatched successfully.", self.symbol);
+                }
+                Ok(OrderExecutionOutcome::Vetoed { reason }) => {
+                    warn!("🛡️ [{}] Emergency close bị Veto: {}", self.symbol, reason);
+                }
+                Err(e) => {
+                    error!("❌ [{}] Failed to execute emergency close: {:?}", self.symbol, e);
+                }
             }
         } else {
             info!("ℹ️ [{}] Emergency stop requested but position is already Flat.", self.symbol);
@@ -1348,12 +1363,12 @@ mod tests {
 
     #[async_trait::async_trait]
     impl ExecutionEngine for MockExecutionEngine {
-        async fn execute_action(&mut self, action: &Action, _current_price: f64) -> Result<(), BotError> {
+        async fn execute_action(&mut self, action: &Action, _current_price: f64) -> Result<OrderExecutionOutcome, BotError> {
             self.executed_actions.push(action.clone());
             if let Action::ClosePosition { .. } = action {
                 self.position = None;
             }
-            Ok(())
+            Ok(OrderExecutionOutcome::Executed)
         }
 
         async fn on_candle(&mut self, _candle: &Candle) -> Result<(), BotError> {

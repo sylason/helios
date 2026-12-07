@@ -26,7 +26,7 @@ use bot_engine::execution::engine::{ExecutionCore, ExecutionEngine, ExecutionEng
 use bot_engine::execution::paper_engine::PaperExecutionEngine;
 use bot_engine::models::bus::EventBus;
 use bot_engine::models::config::EngineConfig;
-use bot_engine::models::market_info::MarketFilter;
+use bot_engine::models::asset_spec::AssetSpec;
 use bot_engine::models::models::{Candle, DnaChannelState};
 use bot_engine::models::repository::{CandleRepository, StrategyRepository};
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
@@ -472,7 +472,7 @@ async fn run_fast_chunked_oos(
     dna_rx: tokio::sync::watch::Receiver<DnaChannelState>,
     shared_market_ctx: RuntimeMarketContext,
     shared_engine_config: &EngineConfig,
-    market_filter: MarketFilter,
+    asset_spec: AssetSpec,
     mut current_dna_vec: Vec<f64>,
 ) -> Result<OosRunStats, Box<dyn std::error::Error>> {
     info!("--------------------------------------------------------------------------------");
@@ -498,7 +498,7 @@ async fn run_fast_chunked_oos(
 
     let core = ExecutionCore::new(
         SYMBOL.to_string(),
-        market_filter,
+        asset_spec,
         INITIAL_CASH,
         LEVERAGE,
     );
@@ -682,7 +682,7 @@ async fn run_parity_actor_oos(
     dna_rx: tokio::sync::watch::Receiver<DnaChannelState>,
     shared_market_ctx: RuntimeMarketContext,
     shared_engine_config: &EngineConfig,
-    market_filter: MarketFilter,
+    asset_spec: AssetSpec,
     mut current_dna_vec: Vec<f64>,
 ) -> Result<OosRunStats, Box<dyn std::error::Error>> {
     let (sync_tx, actor_handle) = if ENABLE_PAPER_TRADE {
@@ -718,7 +718,7 @@ async fn run_parity_actor_oos(
             INITIAL_CASH,
             LEVERAGE,
             COMMISSION_RATE,
-            market_filter,
+            asset_spec,
             Some(account_tx),
         );
 
@@ -906,18 +906,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .to_string();
     info!("📊 [Data Summary] Tổng số nến: {} | Từ {} -> Đến {}", candles.len(), start_date_str, end_date_str);
 
-    // 5. HUẤN LUYỆN ĐẦU TIÊN (IN-SAMPLE) — TẢI MARKET FILTER & DỰNG 1 RUNTIME CONTEXT DUY NHẤT (PARITY 1:1)
-    let market_filter = syncer.fetch_market_filter(SYMBOL).await.unwrap_or_default();
+    // 5. HUẤN LUYỆN ĐẦU TIÊN (IN-SAMPLE) — TẢI ASSETSPEC TỪ SÀN & DỰNG 1 RUNTIME CONTEXT DUY NHẤT (Fail-Closed)
+    let asset_spec = syncer.fetch_asset_spec(SYMBOL).await.map_err(|e| {
+        error!("❌ [FAIL-CLOSED] Không thể tải AssetSpec cho {} từ Binance: {}", SYMBOL, e);
+        e
+    })?;
     let ref_price = candles.last().map(|c| c.close).unwrap_or(0.0);
-    let raw_min_notional = if ref_price > 0.0 {
-        market_filter.min_notional.max(market_filter.min_qty * ref_price)
-    } else {
-        market_filter.min_notional
-    };
+    let raw_min_notional = asset_spec.min_effective_notional(ref_price);
     let dynamic_min_order_usd = (raw_min_notional * 1.05).max(0.0);
-    let dynamic_mmr = market_filter.resolve_mmr_for_notional(INITIAL_CASH * LEVERAGE);
-    let exchange_min_sl_pct = if ref_price > 0.0 && market_filter.tick_size > 0.0 {
-        Some(((2.0 * market_filter.tick_size) / ref_price).min(0.19))
+    let dynamic_mmr = asset_spec.resolve_mmr_for_notional(INITIAL_CASH * LEVERAGE);
+    let exchange_min_sl_pct = if ref_price > 0.0 && asset_spec.tick_size > 0.0 {
+        Some(((2.0 * asset_spec.tick_size) / ref_price).min(0.19))
     } else {
         None
     };
@@ -937,7 +936,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut shared_engine_config = EngineConfig::for_days(TRAIN_WINDOW_DAYS as u64);
     shared_engine_config.initial_cash = INITIAL_CASH;
     shared_engine_config.commission_rate = COMMISSION_RATE;
-    shared_engine_config.margin_rate = 1.0 / LEVERAGE;
+    shared_engine_config.trading_leverage = LEVERAGE;
     shared_engine_config.fractional_unit = Some(FRACTIONAL_UNIT);
     shared_engine_config.buffer_padding_bars = BUFFER_PADDING_BARS;
     #[allow(deprecated)]
@@ -1012,7 +1011,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             dna_rx,
             shared_market_ctx,
             &shared_engine_config,
-            market_filter,
+            asset_spec,
             current_dna_vec,
         )
         .await?
@@ -1030,7 +1029,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             dna_rx,
             shared_market_ctx,
             &shared_engine_config,
-            market_filter,
+            asset_spec,
             current_dna_vec,
         )
         .await?

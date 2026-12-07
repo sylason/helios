@@ -4,7 +4,8 @@ use binance_sdk::derivatives_trading_usds_futures::rest_api::{
     ExchangeInformationResponseSymbolsInner, KlineCandlestickDataIntervalEnum,
     KlineCandlestickDataItemInner, KlineCandlestickDataParams, RestApi,
 };
-use crate::models::market_info::MarketFilter;
+use crate::models::asset_key::AssetKey;
+use crate::models::asset_spec::{AssetSpec, CryptoPerpSpec, MarginModeSupported, MarketSpecExt, TradingStatus};
 use crate::models::models::{sanitize_taker_buy_volume, Candle, CandleExtras};
 use crate::models::repository::CandleRepository;
 use crate::models::weight_monitor::WeightMonitor;
@@ -102,16 +103,57 @@ where
         .filter(|&v| v.is_finite() && pred(v))
 }
 
-/// Giải mã toàn bộ filter của 1 symbol từ `exchangeInfo` sang `MarketFilter`.
-pub(crate) fn parse_symbol_market_filter(
+/// Giải mã toàn bộ filter của 1 symbol từ `exchangeInfo` sang `AssetSpec` chuẩn đa sàn.
+pub(crate) fn parse_symbol_asset_spec(
     symbol_info: &ExchangeInformationResponseSymbolsInner,
     exchange_filters: Option<&[String]>,
-) -> MarketFilter {
-    let mut filter_info = MarketFilter::default();
+) -> AssetSpec {
+    let symbol_name = symbol_info
+        .symbol
+        .as_deref()
+        .map(|s| s.trim().to_uppercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "UNKNOWN".to_string());
+
+    let mut spec = AssetSpec {
+        asset_key: AssetKey::binance_perp("default", &symbol_name),
+        is_exchange_synced: true,
+        base_interval_ms: 60_000,
+        spec_ext: Some(MarketSpecExt::CryptoPerp(CryptoPerpSpec {
+            contract_type: symbol_info
+                .contract_type
+                .clone()
+                .unwrap_or_else(|| "PERPETUAL".to_string()),
+            margin_asset: symbol_info
+                .margin_asset
+                .clone()
+                .unwrap_or_else(|| "USDT".to_string()),
+            margin_mode: MarginModeSupported::Both,
+            funding_interval_hours: 8,
+            liqu_clearance_fee: 0.0,
+        })),
+        ..AssetSpec::default()
+    };
+
+    if let Some(pp) = symbol_info.price_precision.and_then(|v| u32::try_from(v).ok()) {
+        spec.price_precision = pp;
+    }
+    if let Some(qp) = symbol_info.quantity_precision.and_then(|v| u32::try_from(v).ok()) {
+        spec.qty_precision = qp;
+    }
 
     if let Some(ref status) = symbol_info.status {
-        filter_info.is_trading_active = status.trim().eq_ignore_ascii_case("TRADING");
+        let trimmed = status.trim().to_ascii_uppercase();
+        spec.status = match trimmed.as_str() {
+            "TRADING" => TradingStatus::Trading,
+            "SETTLING" | "CLOSE" | "DELIVERING" => TradingStatus::Delisted,
+            _ => TradingStatus::Halted,
+        };
     }
+
+    let mut percent_price_up: Option<f64> = None;
+    let mut percent_price_down: Option<f64> = None;
+    let mut max_num_algo_orders: Option<u32> = None;
 
     if let Some(ref filters) = symbol_info.filters {
         for f in filters {
@@ -121,41 +163,43 @@ pub(crate) fn parse_symbol_market_filter(
             match filter_type.as_str() {
                 "PRICE_FILTER" => {
                     if let Some(tick) = parse_opt_f64_with(&f.tick_size, |v| v > 0.0) {
-                        filter_info.tick_size = tick;
+                        spec.tick_size = tick;
+                        spec.price_precision = AssetSpec::count_decimals(tick);
                     }
                 }
                 "LOT_SIZE" => {
                     if let Some(step) = parse_opt_f64_with(&f.step_size, |v| v > 0.0) {
-                        filter_info.step_size = step;
+                        spec.step_size = step;
+                        spec.qty_precision = AssetSpec::count_decimals(step);
                     }
                     if let Some(min_qty) = parse_opt_f64_with(&f.min_qty, |v| v >= 0.0) {
-                        filter_info.min_qty = min_qty;
+                        spec.min_qty = min_qty;
                     }
                     if let Some(max_qty) = parse_opt_f64_with(&f.max_qty, |v| v > 0.0) {
-                        filter_info.max_qty = max_qty;
+                        spec.max_qty = max_qty;
                     }
                 }
                 "MIN_NOTIONAL" => {
                     if let Some(notional) = parse_opt_f64_with(&f.notional, |v| v >= 0.0) {
-                        filter_info.min_notional = notional;
+                        spec.min_notional = notional;
                     }
                 }
                 "MARKET_LOT_SIZE" => {
                     if let Some(market_step) = parse_opt_f64_with(&f.step_size, |v| v > 0.0) {
-                        filter_info.market_step_size = Some(market_step);
+                        spec.market_lot_step_size = Some(market_step);
                     }
                 }
                 "PERCENT_PRICE" => {
                     if let Some(up) = parse_opt_f64_with(&f.multiplier_up, |v| v > 0.0) {
-                        filter_info.percent_price_multiplier_up = Some(up);
+                        percent_price_up = Some(up);
                     }
                     if let Some(down) = parse_opt_f64_with(&f.multiplier_down, |v| v > 0.0) {
-                        filter_info.percent_price_multiplier_down = Some(down);
+                        percent_price_down = Some(down);
                     }
                 }
                 "MAX_NUM_ALGO_ORDERS" => {
                     if let Some(limit) = f.limit.and_then(|v| u32::try_from(v).ok()) {
-                        filter_info.max_num_algo_orders = Some(limit);
+                        max_num_algo_orders = Some(limit);
                     }
                 }
                 _ => {}
@@ -164,13 +208,13 @@ pub(crate) fn parse_symbol_market_filter(
     }
 
     // Fallback: một số cấu hình sàn có thể đặt MAX_NUM_ALGO_ORDERS trong `exchange_filters`.
-    if filter_info.max_num_algo_orders.is_none() {
+    if max_num_algo_orders.is_none() {
         if let Some(ef_list) = exchange_filters {
             for raw in ef_list {
                 if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
                     if val.get("filterType").and_then(|v| v.as_str()) == Some("MAX_NUM_ALGO_ORDERS") {
                         if let Some(limit) = val.get("limit").and_then(|v| v.as_u64()).and_then(|v| u32::try_from(v).ok()) {
-                            filter_info.max_num_algo_orders = Some(limit);
+                            max_num_algo_orders = Some(limit);
                             break;
                         }
                     }
@@ -179,7 +223,21 @@ pub(crate) fn parse_symbol_market_filter(
         }
     }
 
-    filter_info
+    if percent_price_up.is_some() || percent_price_down.is_some() || max_num_algo_orders.is_some() {
+        let mut obj = serde_json::Map::new();
+        if let Some(up) = percent_price_up {
+            obj.insert("percent_price_multiplier_up".to_string(), serde_json::json!(up));
+        }
+        if let Some(down) = percent_price_down {
+            obj.insert("percent_price_multiplier_down".to_string(), serde_json::json!(down));
+        }
+        if let Some(limit) = max_num_algo_orders {
+            obj.insert("max_num_algo_orders".to_string(), serde_json::json!(limit));
+        }
+        spec.broker_limits_json = Some(serde_json::Value::Object(obj).to_string());
+    }
+
+    spec
 }
 
 pub struct InitialSync {
@@ -410,7 +468,7 @@ impl InitialSync {
         Ok(())
     }
 
-    pub async fn fetch_market_filter(&self, symbol: &str) -> Result<MarketFilter, Box<dyn std::error::Error>> {
+    pub async fn fetch_asset_spec(&self, symbol: &str) -> Result<AssetSpec, Box<dyn std::error::Error>> {
         let client = self.client()?;
         self.monitor.wait_if_needed(1).await;
         
@@ -433,7 +491,7 @@ impl InitialSync {
         for s in symbols {
             if let Some(s_name) = &s.symbol {
                 if s_name.eq_ignore_ascii_case(&target_symbol) {
-                    return Ok(parse_symbol_market_filter(&s, exchange_filters));
+                    return Ok(parse_symbol_asset_spec(&s, exchange_filters));
                 }
             }
         }
@@ -532,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_symbol_market_filter_full() {
+    fn test_parse_symbol_asset_spec_full() {
         use binance_sdk::derivatives_trading_usds_futures::rest_api::ExchangeInformationResponseSymbolsInnerFiltersInner as FilterInner;
 
         let symbol = ExchangeInformationResponseSymbolsInner {
@@ -576,21 +634,24 @@ mod tests {
             ..Default::default()
         };
 
-        let mf = parse_symbol_market_filter(&symbol, None);
-        assert!(mf.is_trading_active);
-        assert_eq!(mf.tick_size, 0.1);
-        assert_eq!(mf.step_size, 0.001);
-        assert_eq!(mf.min_qty, 0.001);
-        assert_eq!(mf.max_qty, 1000.0);
-        assert_eq!(mf.min_notional, 5.0);
-        assert_eq!(mf.market_step_size, Some(0.005));
-        assert_eq!(mf.percent_price_multiplier_up, Some(1.05));
-        assert_eq!(mf.percent_price_multiplier_down, Some(0.95));
-        assert_eq!(mf.max_num_algo_orders, Some(10));
+        let spec = parse_symbol_asset_spec(&symbol, None);
+        assert_eq!(spec.status, TradingStatus::Trading);
+        assert!(spec.is_exchange_synced);
+        assert_eq!(spec.tick_size, 0.1);
+        assert_eq!(spec.step_size, 0.001);
+        assert_eq!(spec.min_qty, 0.001);
+        assert_eq!(spec.max_qty, 1000.0);
+        assert_eq!(spec.min_notional, 5.0);
+        assert_eq!(spec.market_lot_step_size, Some(0.005));
+        let limits_str = spec.broker_limits_json.expect("broker_limits_json must be populated");
+        let limits: serde_json::Value = serde_json::from_str(&limits_str).unwrap();
+        assert_eq!(limits["percent_price_multiplier_up"].as_f64(), Some(1.05));
+        assert_eq!(limits["percent_price_multiplier_down"].as_f64(), Some(0.95));
+        assert_eq!(limits["max_num_algo_orders"].as_u64(), Some(10));
     }
 
     #[test]
-    fn test_parse_symbol_market_filter_inactive_and_exchange_filter_fallback() {
+    fn test_parse_symbol_asset_spec_inactive_and_exchange_filter_fallback() {
         let symbol = ExchangeInformationResponseSymbolsInner {
             symbol: Some("DELISTUSDT".to_string()),
             status: Some("SETTLING".to_string()),
@@ -599,12 +660,13 @@ mod tests {
         };
         let ef = vec![r#"{"filterType":"MAX_NUM_ALGO_ORDERS","limit":20}"#.to_string()];
 
-        let mf = parse_symbol_market_filter(&symbol, Some(&ef));
-        assert!(!mf.is_trading_active);
-        assert_eq!(mf.market_step_size, None);
-        assert_eq!(mf.percent_price_multiplier_up, None);
-        assert_eq!(mf.percent_price_multiplier_down, None);
-        assert_eq!(mf.max_num_algo_orders, Some(20));
+        let spec = parse_symbol_asset_spec(&symbol, Some(&ef));
+        assert_eq!(spec.status, TradingStatus::Delisted);
+        assert!(spec.is_exchange_synced);
+        assert_eq!(spec.market_lot_step_size, None);
+        let limits_str = spec.broker_limits_json.expect("fallback broker_limits_json must exist");
+        let limits: serde_json::Value = serde_json::from_str(&limits_str).unwrap();
+        assert_eq!(limits["max_num_algo_orders"].as_u64(), Some(20));
     }
 
     #[test]

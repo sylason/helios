@@ -154,12 +154,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let _monitor = Arc::new(WeightMonitor::new(2400));
 
-    let market_filter = bot_engine::models::market_info::MarketFilter::default();
+    let eth_spec = bot_engine::models::asset_spec::AssetSpec {
+        asset_key: bot_engine::models::asset_key::AssetKey::binance_perp("paper", "ETHUSDT"),
+        tick_size: 0.01,
+        step_size: 0.001,
+        min_qty: 0.001,
+        is_exchange_synced: true,
+        ..Default::default()
+    };
+    let btc_spec = bot_engine::models::asset_spec::AssetSpec {
+        asset_key: bot_engine::models::asset_key::AssetKey::binance_perp("paper", "BTCUSDT"),
+        tick_size: 0.1,
+        step_size: 0.001,
+        min_qty: 0.001,
+        is_exchange_synced: true,
+        ..Default::default()
+    };
 
     let config_eth = EngineConfig {
         initial_cash: 60.0,
         commission_rate: 0.0004,
-        margin_rate: 1.0 / 20.0,
+        trading_leverage: 20.0,
         fractional_unit: Some(0.0001),
         max_live_mem_candles: 15000,
         historical_sync_days: 33,
@@ -172,7 +187,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         60.0,
         20.0,
         0.0004,
-        market_filter.clone(),
+        eth_spec,
         Some(account_tx.clone()),
     );
 
@@ -194,7 +209,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_btc = EngineConfig {
         initial_cash: 100.0,
         commission_rate: 0.0004,
-        margin_rate: 1.0 / 20.0,
+        trading_leverage: 20.0,
         fractional_unit: Some(0.0001),
         max_live_mem_candles: 15000,
         historical_sync_days: 33,
@@ -207,7 +222,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         100.0,
         20.0,
         0.0004,
-        market_filter,
+        btc_spec,
         Some(account_tx.clone()),
     );
 

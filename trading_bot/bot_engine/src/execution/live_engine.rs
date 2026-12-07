@@ -5,8 +5,9 @@ use tracing::{info, warn, error};
 use crate::error::BotError;
 use crate::models::models::Candle;
 use crate::models::account_state::{AccountState, PositionState, AccountEvent};
+use crate::models::asset_spec::{AssetSpec, PreparedEntryResult};
 use crate::controller::asset_actor::{compute_price_return, LivePositionState};
-use crate::execution::engine::{ExecutionEngine, ExecutionCore};
+use crate::execution::engine::{ExecutionEngine, ExecutionCore, OrderExecutionOutcome};
 use crate::execution::order_executor::OrderExecutor;
 use ferro_trade::broker::actions::Action;
 
@@ -157,6 +158,7 @@ impl BinanceLiveExecutionEngine {
     }
 
     /// Vốn khả dụng thực tế bị giới hạn bởi allocated_capital và available_balance của sàn.
+    // TODO(Chặng 3 / PLAN_06): Thay bằng đọc trực tiếp từ WalletTreasury + Serial Entry Queue
     fn usable_capital(&self) -> f64 {
         if self.account_state.available_balance > 0.0 {
             self.core.allocated_capital.min(self.account_state.available_balance)
@@ -176,7 +178,7 @@ impl BinanceLiveExecutionEngine {
 
     /// Sai số tối thiểu theo tick_size để so sánh siết chặt SL đơn điệu.
     fn sl_price_epsilon(&self) -> f64 {
-        let tick = self.core.market_filter.tick_size;
+        let tick = self.core.asset_spec.tick_size;
         if tick.is_finite() && tick > 0.0 {
             (tick * 0.5).max(1e-12)
         } else {
@@ -321,7 +323,7 @@ impl BinanceLiveExecutionEngine {
                 .execute_action(&symbol, action_clone, current_price, usable_capital, position_amt, leverage)
                 .await
             {
-                Ok(()) => {
+                Ok(OrderExecutionOutcome::Executed) => {
                     let sl_price = executor_clone.get_active_sl(&symbol).await;
                     let tp_price = executor_clone.get_active_tp(&symbol).await;
                     let sl_algo_id = executor_clone.get_active_algo_id(&symbol).await;
@@ -333,6 +335,9 @@ impl BinanceLiveExecutionEngine {
                         sl_algo_id,
                         tp_algo_id,
                     });
+                }
+                Ok(OrderExecutionOutcome::Vetoed { reason }) => {
+                    let _ = account_tx_clone.send(AccountEvent::SlUpdateRejected { symbol, reason });
                 }
                 Err(e) => {
                     error!("❌ [{}] Lỗi cập nhật SL/TP API: {:?}", symbol, e);
@@ -346,25 +351,14 @@ impl BinanceLiveExecutionEngine {
 
         Ok(())
     }
-
-    /// Kiểm tra lệnh Entry (Buy/Sell) có đang bị chặn bởi vị thế cùng chiều hoặc lệnh entry/exit khác hay không.
-    fn is_entry_blocked(&mut self, action: &Action) -> bool {
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        self.refresh_entry_or_exit_watchdog(now_ms);
-        let position_amt = self.position_state.position_amt;
-        match action {
-            Action::Buy { .. } => position_amt > 0.0 || self.is_entry_or_exit_pending,
-            Action::Sell { .. } => position_amt < 0.0 || self.is_entry_or_exit_pending,
-            _ => false,
-        }
-    }
 }
 
 #[async_trait]
 impl ExecutionEngine for BinanceLiveExecutionEngine {
-    async fn execute_action(&mut self, action: &Action, current_price: f64) -> Result<(), BotError> {
+    async fn execute_action(&mut self, action: &Action, current_price: f64) -> Result<OrderExecutionOutcome, BotError> {
         if let Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } = action {
-            return self.dispatch_sl_tp_update(*new_sl_price, *new_tp_price, current_price);
+            self.dispatch_sl_tp_update(*new_sl_price, *new_tp_price, current_price)?;
+            return Ok(OrderExecutionOutcome::Executed);
         }
 
         let now_ms = chrono::Utc::now().timestamp_millis();
@@ -372,28 +366,62 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
         let position_amt = self.position_state.position_amt;
 
         // Kiểm tra Exclusive Order cho Entry (Buy/Sell)
-        if let Action::Buy { .. } = action {
-            if position_amt > 0.0 || self.is_entry_or_exit_pending {
-                info!("ℹ️ [{}] Đang có vị thế Long hoặc đang gửi lệnh. Bỏ qua Action Buy.", self.core.symbol);
-                return Ok(());
+        match action {
+            Action::Buy { .. } => {
+                if position_amt > 0.0 || self.is_entry_or_exit_pending {
+                    let reason = format!(
+                        "[{}] Bỏ qua Action Buy: position_amt={}, is_entry_or_exit_pending={}",
+                        self.core.symbol, position_amt, self.is_entry_or_exit_pending
+                    );
+                    info!("ℹ️ {}", reason);
+                    return Ok(OrderExecutionOutcome::Vetoed { reason });
+                }
             }
-        } else if let Action::Sell { .. } = action {
-            if position_amt < 0.0 || self.is_entry_or_exit_pending {
-                info!("ℹ️ [{}] Đang có vị thế Short hoặc đang gửi lệnh. Bỏ qua Action Sell.", self.core.symbol);
-                return Ok(());
+            Action::Sell { .. } => {
+                if position_amt < 0.0 || self.is_entry_or_exit_pending {
+                    let reason = format!(
+                        "[{}] Bỏ qua Action Sell: position_amt={}, is_entry_or_exit_pending={}",
+                        self.core.symbol, position_amt, self.is_entry_or_exit_pending
+                    );
+                    info!("ℹ️ {}", reason);
+                    return Ok(OrderExecutionOutcome::Vetoed { reason });
+                }
             }
-        } else if matches!(
-            action,
-            Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. }
-        ) {
-            // Thoát lệnh có ưu tiên cao nhất -> xóa ngay hàng đợi SL/TP cũ
-            self.queued_next_sl = None;
-            self.queued_next_tp = None;
+            Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. } => {
+                // Thoát lệnh có ưu tiên cao nhất -> xóa ngay hàng đợi SL/TP cũ
+                self.queued_next_sl = None;
+                self.queued_next_tp = None;
+            }
+            _ => {}
         }
 
         // [E-V2-02] Khóa vốn thực thi theo đúng asset_budget (allocated_capital), kẹp không vượt available_balance thật trên sàn nếu > 0.0
         let usable_capital = self.usable_capital();
         let leverage = self.core.leverage;
+
+        // Tiền kiểm đồng bộ trước khi bật is_entry_or_exit_pending cho lệnh mở vị thế mới từ Flat
+        if position_amt == 0.0 {
+            if let Action::Buy { size, .. } | Action::Sell { size, .. } = action {
+                let is_long = matches!(action, Action::Buy { .. });
+                let sl = OrderExecutor::extract_sl_price(action);
+                let tp = OrderExecutor::extract_tp_price(action);
+                if let PreparedEntryResult::Vetoed { reason } = self.core.asset_spec.prepare_entry_order(
+                    is_long,
+                    usable_capital,
+                    *size,
+                    current_price,
+                    sl,
+                    tp,
+                    leverage.max(1.0),
+                    true,
+                    None,
+                ) {
+                    warn!("🛡️ [LIVE PRE-FLIGHT VETO] Symbol: {} | {}", self.core.symbol, reason);
+                    return Ok(OrderExecutionOutcome::Vetoed { reason });
+                }
+            }
+        }
+
         let symbol = self.core.symbol.clone();
         let action_clone = action.clone();
         let executor_clone = self.executor.clone();
@@ -402,26 +430,45 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
         self.is_entry_or_exit_pending = true;
         self.entry_or_exit_sent_at_ms = now_ms;
 
+        // TODO(Chặng 3 / PLAN_06 & PLAN_07): Đẩy qua Serial Entry Queue & Live Dual-Clock 1s
         tokio::spawn(async move {
-            if let Err(e) = executor_clone.execute_action(&symbol, action_clone, current_price, usable_capital, position_amt, leverage).await {
-                error!("❌ [{}] Lỗi gửi lệnh API: {:?}", symbol, e);
-                // Bắn event REJECTED để reset cờ chống Deadlock
-                let _ = account_tx_clone.send(AccountEvent::OrderTradeUpdate {
-                    symbol,
-                    side: "".into(),
-                    order_type: "".into(),
-                    order_status: "REJECTED".into(),
-                    avg_price: 0.0,
-                    orig_qty: 0.0,
-                    executed_qty: 0.0,
-                    client_order_id: "".into(),
-                    order_id: 0,
-                    realized_pnl: 0.0,
-                });
+            match executor_clone.execute_action(&symbol, action_clone, current_price, usable_capital, position_amt, leverage).await {
+                Ok(OrderExecutionOutcome::Executed) => {}
+                Ok(OrderExecutionOutcome::Vetoed { reason }) => {
+                    warn!("🛡️ [{}] Lệnh Live bị Veto trước khi gửi: {}", symbol, reason);
+                    let _ = account_tx_clone.send(AccountEvent::OrderTradeUpdate {
+                        symbol,
+                        side: "".into(),
+                        order_type: "".into(),
+                        order_status: "REJECTED".into(),
+                        avg_price: 0.0,
+                        orig_qty: 0.0,
+                        executed_qty: 0.0,
+                        client_order_id: "".into(),
+                        order_id: 0,
+                        realized_pnl: 0.0,
+                    });
+                }
+                Err(e) => {
+                    error!("❌ [{}] Lỗi gửi lệnh API: {:?}", symbol, e);
+                    // Bắn event REJECTED để reset cờ chống Deadlock
+                    let _ = account_tx_clone.send(AccountEvent::OrderTradeUpdate {
+                        symbol,
+                        side: "".into(),
+                        order_type: "".into(),
+                        order_status: "REJECTED".into(),
+                        avg_price: 0.0,
+                        orig_qty: 0.0,
+                        executed_qty: 0.0,
+                        client_order_id: "".into(),
+                        order_id: 0,
+                        realized_pnl: 0.0,
+                    });
+                }
             }
         });
 
-        Ok(())
+        Ok(OrderExecutionOutcome::Executed)
     }
 
     /// [TODO-STAB-06] Thực thi Action với ngữ cảnh nến để đồng bộ Stop Loss & Opening Playbook Tag
@@ -431,14 +478,24 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
         current_price: f64,
         _timestamp: i64,
         bar_idx: usize,
-    ) -> Result<(), BotError> {
+    ) -> Result<OrderExecutionOutcome, BotError> {
         match action {
             Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } => {
                 // Không ghi đè Phantom SL/TP vào live_position trước khi sàn xác nhận qua SlTpSynced
-                return self.dispatch_sl_tp_update(*new_sl_price, *new_tp_price, current_price);
+                self.dispatch_sl_tp_update(*new_sl_price, *new_tp_price, current_price)?;
+                return Ok(OrderExecutionOutcome::Executed);
             }
-            Action::Buy { tag, .. } | Action::Sell { tag, .. } => {
-                if !self.is_entry_blocked(action) {
+            Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. } => {
+                self.queued_next_sl = None;
+                self.queued_next_tp = None;
+            }
+            _ => {}
+        }
+
+        let outcome = self.execute_action(action, current_price).await?;
+        if outcome == OrderExecutionOutcome::Executed {
+            if let Action::Buy { tag, .. } | Action::Sell { tag, .. } = action {
+                if self.position_state.position_amt == 0.0 {
                     self.pending_playbook_tag = tag.clone();
                     let initial_sl = OrderExecutor::extract_sl_price(action);
                     let initial_tp = OrderExecutor::extract_tp_price(action);
@@ -458,13 +515,8 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
                     }
                 }
             }
-            Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. } => {
-                self.queued_next_sl = None;
-                self.queued_next_tp = None;
-            }
         }
-
-        self.execute_action(action, current_price).await
+        Ok(outcome)
     }
 
     async fn on_candle(&mut self, candle: &Candle) -> Result<(), BotError> {
@@ -690,12 +742,12 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
         self.recently_closed_trade.take()
     }
 
-    fn get_market_filter(&self) -> Option<crate::models::market_info::MarketFilter> {
-        Some(self.core.market_filter.clone())
+    fn get_asset_spec(&self) -> Option<AssetSpec> {
+        Some(self.core.asset_spec.clone())
     }
 
-    fn update_market_filter(&mut self, filter: crate::models::market_info::MarketFilter) {
-        self.core.market_filter = filter;
+    fn update_asset_spec(&mut self, spec: AssetSpec) {
+        self.core.asset_spec = spec;
     }
 
     fn get_allocated_capital(&self) -> f64 {
@@ -706,19 +758,19 @@ impl ExecutionEngine for BinanceLiveExecutionEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::market_info::MarketFilter;
+    use crate::models::asset_spec::AssetSpec;
 
     fn create_test_engine() -> BinanceLiveExecutionEngine {
-        let filter = MarketFilter::default();
+        let spec = AssetSpec::for_unit_test("BTCUSDT");
         let core = ExecutionCore::new(
             "BTCUSDT".to_string(),
-            filter.clone(),
+            spec.clone(),
             100.0,
             20.0,
         );
         let db_store = Arc::new(crate::data_engine::sqlite_impl::SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = Arc::new(OrderExecutor::new("dummy".into(), "dummy".into(), true, filter, db_store, monitor));
+        let executor = Arc::new(OrderExecutor::new("dummy".into(), "dummy".into(), true, spec, db_store, monitor));
         let (account_tx, _) = broadcast::channel(100);
         BinanceLiveExecutionEngine::new(core, executor, account_tx)
     }

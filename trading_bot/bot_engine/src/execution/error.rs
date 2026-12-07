@@ -13,8 +13,8 @@ pub enum ExecutionError {
     #[error("Margin error: {0}")]
     Margin(String),
 
-    #[error("Market filter error: {0}")]
-    MarketFilter(String),
+    #[error("Asset spec error: {0}")]
+    AssetSpec(String),
 
     #[error("Order rejected: {0}")]
     OrderRejected(String),

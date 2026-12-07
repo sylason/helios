@@ -145,13 +145,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    let market_filter = syncer.fetch_market_filter(SYMBOL).await.unwrap_or_default();
+    let asset_spec = syncer.fetch_asset_spec(SYMBOL).await.map_err(|e| {
+        tracing::error!("❌ [FAIL-CLOSED] Không thể tải AssetSpec cho {}: {}", SYMBOL, e);
+        e
+    })?;
     let strategy = Box::new(HeliosStrategyV3::new(&std::collections::HashMap::new()));
 
     let engine_config = EngineConfig {
         initial_cash: INITIAL_CAPITAL,
         commission_rate: 0.0004,
-        margin_rate: 1.0 / LEVERAGE,
+        trading_leverage: LEVERAGE,
         fractional_unit: Some(0.0001),
         max_live_mem_candles: MAX_LIVE_MEM_CANDLES,
         historical_sync_days: TOTAL_FETCH_DAYS as u64,
@@ -164,7 +167,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         INITIAL_CAPITAL,
         LEVERAGE,
         0.0004,
-        market_filter,
+        asset_spec,
         Some(account_tx.clone()),
     );
 

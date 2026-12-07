@@ -305,8 +305,8 @@ pub struct EngineConfig {
     pub initial_cash: f64,
     /// Tỷ lệ phí giao dịch (Ví dụ: 0.0004 = 0.04% Taker fee)
     pub commission_rate: f64,
-    /// Tỷ lệ ký quỹ (Ví dụ: 0.05 = đòn bẩy 20x, 1.0 = Spot)
-    pub margin_rate: f64,
+    /// Đòn bẩy giao dịch mục tiêu (Single Source of Truth thay thế `margin_rate`, mặc định 20x)
+    pub trading_leverage: f64,
     /// Đơn vị làm tròn số lượng nhỏ nhất (Fractional Unit)
     pub fractional_unit: Option<f64>,
     /// Số lượng nến 1m tối đa lưu trữ trong Rolling Buffer RAM
@@ -326,7 +326,7 @@ impl Default for EngineConfig {
         Self {
             initial_cash: 60.0,
             commission_rate: 0.0004,
-            margin_rate: 0.05,
+            trading_leverage: 20.0,
             fractional_unit: Some(0.0001),
             max_live_mem_candles: 43_200, // [TODO-AUDIT-NEW-15] Chuẩn hóa 30 ngày mặc định (30 * 1440 nến 1m)
             historical_sync_days: 30,
@@ -355,6 +355,18 @@ impl EngineConfig {
         ResourceProfileConfig::from_env_or_auto_detect()
     }
 
+    /// Quy đổi đòn bẩy sang tỷ lệ ký quỹ chỉ dùng khi truyền vào `ferro_trade::BacktestBuilder::margin(...)`.
+    #[inline]
+    pub fn margin_rate(&self) -> f64 {
+        1.0 / self.trading_leverage.max(1.0)
+    }
+
+    /// Đòn bẩy nguyên chuẩn Binance Futures API / WS (`clamp(1, 2000)`).
+    #[inline]
+    pub fn binance_leverage_int(&self) -> i64 {
+        self.trading_leverage.round().clamp(1.0, 2000.0) as i64
+    }
+
     /// Kiểm định tính hợp lệ của cấu hình
     pub fn validate(&self) -> Result<(), String> {
         if self.initial_cash <= 0.0 {
@@ -362,6 +374,9 @@ impl EngineConfig {
         }
         if self.commission_rate < 0.0 {
             return Err("commission_rate cannot be negative".to_string());
+        }
+        if !self.trading_leverage.is_finite() || self.trading_leverage < 1.0 {
+            return Err("trading_leverage must be finite and >= 1.0".to_string());
         }
         if self.max_live_mem_candles < 1000 {
             return Err("max_live_mem_candles must be at least 1000 for MTF warmup".to_string());

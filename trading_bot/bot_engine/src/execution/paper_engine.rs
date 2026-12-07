@@ -1,8 +1,9 @@
 use async_trait::async_trait;
 use crate::error::BotError;
 use crate::models::models::Candle;
+use crate::models::asset_spec::AssetSpec;
 use crate::controller::asset_actor::LivePositionState;
-use crate::execution::engine::{ExecutionEngine, ExecutionCore};
+use crate::execution::engine::{ExecutionEngine, ExecutionCore, OrderExecutionOutcome};
 use crate::execution::paper_trader::{PaperTrader, PositionType};
 use ferro_trade::broker::actions::Action;
 use crate::models::account_state::AccountEvent;
@@ -26,7 +27,12 @@ impl PaperExecutionEngine {
         commission_rate: f64,
         account_tx: Option<broadcast::Sender<AccountEvent>>,
     ) -> Self {
-        let mut paper_trader = PaperTrader::new(core.symbol.clone(), initial_equity, commission_rate);
+        let mut paper_trader = PaperTrader::new_with_spec(
+            core.symbol.clone(),
+            initial_equity,
+            commission_rate,
+            core.asset_spec.clone(),
+        );
         paper_trader.leverage = core.leverage;
 
         Self {
@@ -47,7 +53,7 @@ impl ExecutionEngine for PaperExecutionEngine {
         current_price: f64, 
         timestamp: i64, 
         bar_idx: usize
-    ) -> Result<(), BotError> {
+    ) -> Result<OrderExecutionOutcome, BotError> {
         debug!("📝 [{}] [PAPER ENGINE] Process Action: {:?}", self.core.symbol, action);
 
         // Trích xuất tag từ action (SL/TP được đọc trực tiếp từ paper_trader sau khi qua Ratchet Guard)
@@ -61,8 +67,10 @@ impl ExecutionEngine for PaperExecutionEngine {
             self.last_close = current_price;
         }
 
-        // Xử lý action trong PaperTrader (đã tích hợp Monotonic Ratchet Guard & Pessimistic Matching)
-        self.paper_trader.process_action(action.clone(), current_price, timestamp, bar_idx, self.account_tx.as_ref());
+        // Xử lý action trong PaperTrader (Close-to-Flat Reversal & AssetSpec::prepare_entry_order)
+        let outcome = self
+            .paper_trader
+            .process_action(action.clone(), current_price, timestamp, bar_idx, self.account_tx.as_ref())?;
 
         // Đồng bộ hóa trạng thái vị thế sang LivePositionState cho Strategy
         if self.paper_trader.position_type != PositionType::None {
@@ -109,10 +117,10 @@ impl ExecutionEngine for PaperExecutionEngine {
             self.live_position = None;
         }
 
-        Ok(())
+        Ok(outcome)
     }
 
-    async fn execute_action(&mut self, action: &Action, current_price: f64) -> Result<(), BotError> {
+    async fn execute_action(&mut self, action: &Action, current_price: f64) -> Result<OrderExecutionOutcome, BotError> {
         let now_ts = chrono::Utc::now().timestamp_millis();
         self.execute_action_ctx(action, current_price, now_ts, 0).await
     }
@@ -124,6 +132,7 @@ impl ExecutionEngine for PaperExecutionEngine {
         }
 
         // Quét nến real-time kiểm tra Trailing SL/TP
+        // TODO(Chặng 3 / PLAN_01): Bổ sung đồng bộ highest_favorable_price trên nến mở lệnh & SubTick 1s
         if self.paper_trader.on_candle(candle, bar_idx, self.account_tx.as_ref()) {
             if self.paper_trader.position_type == PositionType::None {
                 self.live_position = None;
@@ -199,12 +208,13 @@ impl ExecutionEngine for PaperExecutionEngine {
         self.paper_trader.closed_trades.clone()
     }
 
-    fn get_market_filter(&self) -> Option<crate::models::market_info::MarketFilter> {
-        Some(self.core.market_filter.clone())
+    fn get_asset_spec(&self) -> Option<AssetSpec> {
+        Some(self.core.asset_spec.clone())
     }
 
-    fn update_market_filter(&mut self, filter: crate::models::market_info::MarketFilter) {
-        self.core.market_filter = filter;
+    fn update_asset_spec(&mut self, spec: AssetSpec) {
+        self.core.asset_spec = spec.clone();
+        self.paper_trader.asset_spec = spec;
     }
 
     fn get_allocated_capital(&self) -> f64 {
@@ -215,13 +225,13 @@ impl ExecutionEngine for PaperExecutionEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::market_info::MarketFilter;
+    use crate::models::asset_spec::AssetSpec;
     use ferro_trade::broker::actions::Action;
 
     fn create_test_engine(initial_equity: f64, leverage: f64) -> PaperExecutionEngine {
         let core = ExecutionCore::new(
             "BTCUSDT".to_string(),
-            MarketFilter::default(),
+            AssetSpec::for_unit_test("BTCUSDT"),
             initial_equity,
             leverage,
         );

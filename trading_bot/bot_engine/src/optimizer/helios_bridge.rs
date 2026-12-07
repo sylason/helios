@@ -454,7 +454,7 @@ impl HeliosBridge {
                 {
                     continue;
                 }
-                paper_engine
+                match paper_engine
                     .execute_action_ctx(
                         action,
                         window_candles[i].close,
@@ -462,8 +462,20 @@ impl HeliosBridge {
                         i,
                     )
                     .await
-                    .map_err(|e| e.to_string())?;
-                report.actions_executed += 1;
+                {
+                    Ok(crate::execution::engine::OrderExecutionOutcome::Executed) => {
+                        report.actions_executed += 1;
+                    }
+                    Ok(crate::execution::engine::OrderExecutionOutcome::Vetoed { reason }) => {
+                        tracing::debug!(
+                            "🛡️ [OOS VETO] Symbol: {} | Bar {} | Bỏ qua lệnh bị Veto và tiếp tục đánh giá OOS: {}",
+                            symbol,
+                            i,
+                            reason
+                        );
+                    }
+                    Err(e) => return Err(e.to_string()),
+                }
             }
             let _ = strategy.take_decision_telemetry();
             report.bars_evaluated += 1;
@@ -579,7 +591,7 @@ impl HeliosBridge {
             .raw_data(raw_cache)
             .cash(config.initial_cash)
             .commission(config.commission_rate)
-            .margin(config.margin_rate)
+            .margin(config.margin_rate())
             .fractional_unit(config.fractional_unit)
             .trade_on_close(true)
             .exclusive_orders(true)
@@ -913,9 +925,11 @@ mod tests {
     }
 
     fn make_test_paper_engine() -> crate::execution::paper_engine::PaperExecutionEngine {
+        let mut spec = crate::models::asset_spec::AssetSpec::for_unit_test("BTCUSDT");
+        spec.taker_fee = 0.0004;
         let core = crate::execution::engine::ExecutionCore::new(
             "BTCUSDT".to_string(),
-            crate::models::market_info::MarketFilter::default(),
+            spec,
             1000.0,
             5.0,
         );
@@ -1082,5 +1096,29 @@ mod tests {
         .await
         .expect("Insufficient warmup should gracefully return default report");
         assert_eq!(short_report, OosChunkReport::default());
+    }
+
+    #[tokio::test]
+    async fn test_evaluate_oos_chunk_continues_cleanly_when_order_vetoed() {
+        let candles = build_deterministic_candles(240);
+        // Spec với min_notional rất lớn để ép lệnh Buy trong OOS bị Vetoed
+        let mut strict_spec = crate::models::asset_spec::AssetSpec::for_unit_test("BTCUSDT");
+        strict_spec.min_notional = 50_000.0;
+        let core = crate::execution::engine::ExecutionCore::new(
+            "BTCUSDT".to_string(),
+            strict_spec,
+            1000.0,
+            5.0,
+        );
+        let mut engine = crate::execution::paper_engine::PaperExecutionEngine::new(core, 1000.0, 0.0004, None);
+        let mut strat = MockParityStrategy::new(200, false, true);
+
+        let report = HeliosBridge::evaluate_oos_chunk("BTCUSDT", &candles, 210, &mut strat, &mut engine)
+            .await
+            .expect("evaluate_oos_chunk must NOT abort when order is Vetoed by AssetSpec");
+        assert!(!report.aborted_infeasible);
+        assert_eq!(report.bars_evaluated, 30);
+        assert_eq!(report.actions_executed, 0);
+        assert_eq!(engine.paper_trader.closed_trades.len(), 0);
     }
 }

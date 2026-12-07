@@ -66,15 +66,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!("⚠️ Lỗi đồng bộ dữ liệu lịch sử Forward: {}. Bot sẽ tiếp tục với dữ liệu hiện có.", e);
     }
 
-    // 6. Lấy Market Filter từ sàn (Tick size, step size...)
-    let mut market_filter = match syncer.fetch_market_filter(&symbol).await {
-        Ok(filter) => filter,
-        Err(e) => {
-            warn!("⚠️ Không lấy được Market Filter cho {}: {}. Sử dụng mặc định.", symbol, e);
-            crate::models::market_info::MarketFilter::default()
-        }
-    };
-    info!("📊 Market Filter: Tick={}, Step={}, MinQty={}", market_filter.tick_size, market_filter.step_size, market_filter.min_qty);
+    // 6. Lấy AssetSpec chuẩn từ sàn (Fail-Closed nếu lỗi — không fallback mặc định mù)
+    let mut asset_spec = syncer.fetch_asset_spec(&symbol).await.map_err(|e| {
+        tracing::error!("❌ [FAIL-CLOSED] Không thể tải AssetSpec cho {} từ Binance: {}. Dừng khởi động để bảo toàn vốn.", symbol, e);
+        e
+    })?;
+    info!(
+        "📊 AssetSpec [{}]: Tick={}, Step={}, MarketStep={:?}, MinQty={}, MinNotional={}",
+        symbol,
+        asset_spec.tick_size,
+        asset_spec.step_size,
+        asset_spec.market_lot_step_size,
+        asset_spec.min_qty,
+        asset_spec.min_notional
+    );
 
     // 7. Thiết lập "Hệ thần kinh" (Event Bus)
     let (event_bus, _trade_rx, emergency_rx, mut status_rx) = EventBus::new();
@@ -139,7 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _config.api_key.clone(),
         _config.api_secret.clone(),
         _config.use_testnet,
-        market_filter.clone(),
+        asset_spec.clone(),
         db_store.clone(),
         monitor.clone()
     ));
@@ -166,13 +171,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 🛡️ [TODO-AUDIT-NEW-32]: Tải bảng Leverage Brackets từ sàn để động hóa Maintenance Margin Rate
     match account_manager.fetch_leverage_brackets(&symbol).await {
         Ok(brackets) => {
-            market_filter.brackets = brackets;
-            market_filter.maintenance_margin_rate = market_filter.resolve_mmr_for_notional(60.0 * 20.0);
+            asset_spec.mmr_brackets = brackets;
+            let init_mmr = asset_spec.resolve_mmr_for_notional(60.0 * 20.0);
             tracing::info!(
                 "✅ [{}] Đã nạp thành công {} Brackets MMR từ sàn (MMR ban đầu: {:.4})",
                 symbol,
-                market_filter.brackets.len(),
-                market_filter.maintenance_margin_rate
+                asset_spec.mmr_brackets.len(),
+                init_mmr
             );
         }
         Err(e) => {
@@ -188,7 +193,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine_config = EngineConfig {
         initial_cash: 60.0,
         commission_rate: 0.0004,
-        margin_rate: 1.0 / 20.0,
+        trading_leverage: 20.0,
         fractional_unit: Some(0.0001),
         max_live_mem_candles: 43_200,
         historical_sync_days: 30,
@@ -200,7 +205,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &symbol,
         60.0,
         20.0,
-        market_filter,
+        asset_spec,
         executor,
         account_tx,
     );

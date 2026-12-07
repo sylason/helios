@@ -96,15 +96,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!("⚠️ Lỗi đồng bộ dữ liệu lịch sử Forward: {}. Bot sẽ tiếp tục với dữ liệu hiện có.", e);
     }
 
-    // 6. Lấy Market Filter từ sàn (Tick size, step size...)
-    let market_filter = match syncer.fetch_market_filter(SYMBOL).await {
-        Ok(filter) => filter,
-        Err(e) => {
-            warn!("⚠️ Không lấy được Market Filter cho {}: {}. Sử dụng mặc định.", SYMBOL, e);
-            bot_engine::models::market_info::MarketFilter::default()
-        }
-    };
-    info!("📊 Market Filter: Tick={}, Step={}, MinQty={}", market_filter.tick_size, market_filter.step_size, market_filter.min_qty);
+    // 6. Lấy AssetSpec chuẩn từ sàn (Fail-Closed nếu lỗi — không fallback mặc định)
+    let asset_spec = syncer.fetch_asset_spec(SYMBOL).await.map_err(|e| {
+        tracing::error!("❌ [FAIL-CLOSED] Không thể lấy AssetSpec cho {}: {}", SYMBOL, e);
+        e
+    })?;
+    info!(
+        "📊 AssetSpec [{}]: Tick={}, Step={}, MinQty={}",
+        SYMBOL, asset_spec.tick_size, asset_spec.step_size, asset_spec.min_qty
+    );
 
     // 7. Thiết lập "Hệ thần kinh" (Event Bus)
     let (event_bus, _trade_rx, emergency_rx, mut status_rx) = EventBus::new();
@@ -274,7 +274,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 INITIAL_CASH,
                 LEVERAGE,
                 COMMISSION_RATE,
-                market_filter,
+                asset_spec,
                 Some(account_tx),
             )
         }
@@ -295,7 +295,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _config.api_key.clone(),
                 _config.api_secret.clone(),
                 use_testnet,
-                market_filter.clone(),
+                asset_spec.clone(),
                 db_store.clone(),
                 monitor.clone()
             ));
@@ -304,7 +304,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 SYMBOL,
                 INITIAL_CASH,
                 LEVERAGE,
-                market_filter,
+                asset_spec,
                 executor,
                 account_tx,
             )
@@ -323,7 +323,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine_config = EngineConfig {
         initial_cash: INITIAL_CASH,
         commission_rate: COMMISSION_RATE,
-        margin_rate: 1.0 / LEVERAGE,
+        trading_leverage: LEVERAGE,
         fractional_unit: Some(FRACTIONAL_UNIT),
         max_live_mem_candles: MAX_LIVE_MEM_CANDLES,
         historical_sync_days: HISTORICAL_SYNC_DAYS as u64,

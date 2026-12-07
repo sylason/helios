@@ -4,7 +4,6 @@ pub mod models;
 pub mod error;
 pub mod repository;
 pub mod weight_monitor;
-pub mod market_info;
 pub mod account_state;
 pub mod asset_key;
 pub mod asset_spec;

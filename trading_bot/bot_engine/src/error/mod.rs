@@ -31,8 +31,8 @@ pub enum BotError {
     #[error("Margin Error: {0}")]
     MarginError(String),
 
-    #[error("Market Filter Error: {0}")]
-    MarketFilterError(String),
+    #[error("Asset Spec Error: {0}")]
+    AssetSpecError(String),
 
     #[error("Parse Error: {0}")]
     ParseError(String),

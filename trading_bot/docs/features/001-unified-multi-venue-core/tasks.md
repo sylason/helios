@@ -5,33 +5,32 @@
 
 ---
 
-## 🎯 CHẶNG 1: Hợp Nhất Luật Sàn (`AssetSpec`), Đòn Bẩy (`trading_leverage: u32`) & Lõi Sizing/Veto
+## ✅ CHẶNG 1: Hợp Nhất Luật Sàn (`AssetSpec`), Đòn Bẩy (`trading_leverage: f64`) & Lõi Sizing/Veto
 
-**Mục tiêu Chặng 1:** Xóa sổ 100% `MarketFilter` ([`market_info.rs`](../../../bot_engine/src/models/market_info.rs)) và `margin_rate` khỏi `bot_engine`; thay bằng 1 nguồn sự thật duy nhất `AssetSpec` + `trading_leverage: u32` + 1 hàm Sizing thuần + `OrderExecutionOutcome` + luật đóng về Flat chờ nến sau.
+**Mục tiêu Chặng 1:** Xóa sổ 100% `MarketFilter` (`models/market_info.rs`) và `margin_rate` khỏi `bot_engine`; thay bằng 1 nguồn sự thật duy nhất `AssetSpec` + `trading_leverage: f64` (`margin_rate()` / `binance_leverage_int()`) + 1 hàm Sizing thuần `prepare_entry_order` + `OrderExecutionOutcome` + luật đóng về Flat chờ nến sau.
 
-- [ ] **C1-T01: Nâng cấp `AssetSpec` cha-con & `EngineConfig.trading_leverage: u32`**
-  - **File sở hữu:** `models/asset_key.rs`, `models/asset_spec.rs`, `models/config.rs`, `models/models.rs`, `models/mod.rs`, `models/market_info.rs` `[DELETE]`, `error/mod.rs`, `execution/error.rs`
-  - **Nội dung:**
-    - `AssetSpec`: đổi `step_size` ➔ `lot_step_size` (`LOT_SIZE.stepSize`), thêm `market_lot_step_size: Option<f64>` (`MARKET_LOT_SIZE.stepSize`), `is_exchange_synced: bool`, `base_interval_ms: i64`, tách `MarketSpecExt::CryptoPerp(CryptoPerpSpec)` (`mmr_brackets`, `max_num_algo_orders`, `funding_interval_hours`).
-    - Thêm `OrderExecutionOutcome` (`Executed` / `Vetoed { reason }`) và hàm sizing thuần `prepare_entry_order(...)` (kiểm tra `is_exchange_synced`, chừa phí trước `floor`, ưu tiên `market_lot_step_size` khi Market, Veto nếu `sl_price == exec_price` sau làm tròn `tick_size`).
-    - `EngineConfig`: bỏ `margin_rate: f64`, dùng **`trading_leverage: u32`** + helper `effective_margin_rate(&self) -> f64` chỉ gọi ở cửa vào `ferro_trade`. Xóa `market_info.rs` (`MarketFilter`).
+- [x] **C1-T01: Nâng cấp `AssetSpec` & `EngineConfig.trading_leverage: f64`**
+  - **File sở hữu:** `models/asset_spec.rs`, `models/config.rs`, `models/mod.rs`, `models/market_info.rs` `[DELETED]`, `error/mod.rs`, `execution/error.rs`, `helios_optimizer_config.json`
+  - **Nội dung đã hoàn tất:**
+    - `AssetSpec`: giữ `step_size` (`LOT_SIZE.stepSize`), bổ sung `market_lot_step_size: Option<f64>` (`MARKET_LOT_SIZE.stepSize`), `is_exchange_synced: bool` (`Default = false`, `#[cfg(test)] AssetSpec::for_unit_test`), `base_interval_ms: i64`, `MarketSpecExt::CryptoPerp(CryptoPerpSpec)`, `count_decimals`, `resolve_mmr_for_notional`, `floor_qty_for_order` & `floor_qty_unbounded`.
+    - Thêm `PreparedEntryOrder`, `PreparedEntryResult` & hàm sizing thuần `prepare_entry_order(...)` (kiểm tra `is_exchange_synced`, chừa 1x phí mở lệnh trước `floor`, ưu tiên `market_lot_step_size` khi Market, Veto nếu `sl_price` sau làm tròn trùng `exec_price`).
+    - `EngineConfig` & `AccountOptimizerConfig`: bỏ `margin_rate: f64`, dùng `trading_leverage: f64` + helper `margin_rate()` & `binance_leverage_int()`. Xóa `market_info.rs`.
 
-- [ ] **C1-T02: Cập nhật `binance_rest.rs` & `account_manager.rs` sang `AssetSpec` & `trading_leverage: u32`**
-  - **File sở hữu:** `data_engine/binance_rest.rs`, `execution/account_manager.rs`
-  - **Nội dung:** Parse `exchangeInfo` trả thẳng `AssetSpec` thật (`is_exchange_synced = true`, `LOT_SIZE` / `MARKET_LOT_SIZE`, `CryptoPerpSpec`); bỏ fallback `Default::default()`; sửa `account_manager` dùng `AssetSpec` & `u32` leverage.
+- [x] **C1-T02: Cập nhật `binance_rest.rs` & `account_manager.rs` sang `AssetSpec`**
+  - **File sở hữu:** `data_engine/binance_rest.rs`, `execution/account_manager.rs`, `data_engine/sqlite_impl.rs`
+  - **Nội dung đã hoàn tất:** Parse `exchangeInfo` trả `AssetSpec` (`is_exchange_synced = true`, `LOT_SIZE`, `MARKET_LOT_SIZE`, `CryptoPerpSpec`); `AccountManager::fetch_leverage_brackets` trả `Vec<MmrBracket>`.
 
-- [ ] **C1-T03: Thống nhất Sizing, `OrderExecutionOutcome` & Luật "Đóng về Flat chờ nến sau" across Execution, Actor, Bridge & Prospector**
+- [x] **C1-T03: Thống nhất Sizing, `OrderExecutionOutcome` & Luật "Đóng về Flat chờ nến sau" across Execution, Actor, Bridge & Prospector**
   - **File sở hữu:** `execution/engine.rs`, `execution/paper_engine.rs`, `execution/paper_trader.rs`, `execution/live_engine.rs`, `execution/order_executor.rs`, `controller/asset_actor.rs`, `optimizer/helios_bridge.rs`, `optimizer/prospector_runner.rs`
-  - **Nội dung:**
-    - `ExecutionCore` & toàn bộ Live/Paper dùng `AssetSpec` + `trading_leverage: u32`; `execute_action_ctx` trả `Result<OrderExecutionOutcome, BotError>`.
-    - `PaperTrader`: dùng `prepare_entry_order` + `self.equity` độc lập 1:1 `ferro_trade`.
-    - `OrderExecutor` & `LiveEngine`: xóa hàm `calculate_order_size` copy riêng và **xóa nhánh cộng gộp đảo chiều `target_qty + position_amt.abs()`**; cả Paper lẫn Live khi gặp tín hiệu ngược chiều chỉ **đóng sạch về Flat + bật `closed_intra_candle` chờ nến sau**.
-    - `AssetActor`: không in `ORDER APPROVED` khi nhận `Vetoed`; `evaluate_oos_chunk` đi tiếp nến sau khi gặp `Vetoed`.
+  - **Nội dung đã hoàn tất:**
+    - `ExecutionCore` & Live/Paper dùng `AssetSpec`; `execute_action_ctx` trả `Result<OrderExecutionOutcome, BotError>` (`Executed` | `Vetoed { reason }`).
+    - `PaperTrader`: dùng `prepare_entry_order` + `self.equity`.
+    - `OrderExecutor` & `LiveEngine`: xóa `calculate_order_size` trùng lặp & **xóa nhánh cộng gộp đảo chiều `target_qty + position_amt.abs()`**; cả Paper lẫn Live khi gặp tín hiệu ngược chiều chỉ đóng về Flat + chờ nến sau.
+    - `AssetActor`: xả telemetry sạch không in `ORDER APPROVED` giả khi `Vetoed`; `evaluate_oos_chunk` đi tiếp nến sau khi gặp `Vetoed`.
 
-- [ ] **C1-T04: Đồng bộ `main.rs` & toàn bộ `examples/*.rs` + Verification Gate**
+- [x] **C1-T04: Đồng bộ `main.rs` & 6 `examples/*.rs` + Verification Gate**
   - **File sở hữu:** `src/main.rs`, `examples/binance_execution_test.rs`, `examples/live_demo_runner.rs`, `examples/paper_forward_test.rs`, `examples/resilience_recovery_test.rs`, `examples/walk_forward_evaluator.rs`, `examples/walk_forward_smart_seed.rs`
-  - **Nội dung:** Bỏ toàn bộ `.unwrap_or_default()` khi tải Spec từ sàn; cập nhật hết sang `AssetSpec` & `trading_leverage: u32` & `OrderExecutionOutcome`.
-  - **DoD Chặng 1:** `cargo test --manifest-path trading_bot/bot_engine/Cargo.toml --lib --jobs 1` và `cargo check --manifest-path trading_bot/bot_engine/Cargo.toml --examples --jobs 1` xanh 100% (`market_info.rs` đã xóa sạch).
+  - **Nội dung đã hoàn tất:** Fail-Closed `fetch_asset_spec(...).await?` trên `main.rs` & 5 examples nối Binance (mock tường minh ở `resilience_recovery_test.rs`); xanh 156/156 unit tests (`--lib`, 1 ignored sẵn), 7/7 `trailing_sl_test`, và `cargo check` sạch trên `--bin bot_engine`, 6 examples & `bot_desktop_client`.
 
 ---
 

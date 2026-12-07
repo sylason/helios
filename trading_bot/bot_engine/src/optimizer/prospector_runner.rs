@@ -25,15 +25,15 @@ pub struct AccountOptimizerConfig {
     pub initial_cash: f64,
     #[serde(default = "default_commission")]
     pub commission_rate: f64,
-    #[serde(default = "default_margin")]
-    pub margin_rate: f64,
+    #[serde(default = "default_trading_leverage")]
+    pub trading_leverage: f64,
     #[serde(default = "default_fractional_unit")]
     pub fractional_unit: Option<f64>,
 }
 
 fn default_initial_cash() -> f64 { 60.0 }
 fn default_commission() -> f64 { 0.0004 }
-fn default_margin() -> f64 { 1.0 / 20.0 }
+fn default_trading_leverage() -> f64 { 20.0 }
 fn default_fractional_unit() -> Option<f64> { Some(0.0001) }
 
 impl Default for AccountOptimizerConfig {
@@ -41,9 +41,16 @@ impl Default for AccountOptimizerConfig {
         Self {
             initial_cash: default_initial_cash(),
             commission_rate: default_commission(),
-            margin_rate: default_margin(),
+            trading_leverage: default_trading_leverage(),
             fractional_unit: default_fractional_unit(),
         }
+    }
+}
+
+impl AccountOptimizerConfig {
+    #[inline]
+    pub fn margin_rate(&self) -> f64 {
+        1.0 / self.trading_leverage.max(1.0)
     }
 }
 
@@ -344,7 +351,7 @@ impl ProspectorRunner {
         let leverage = market_ctx
             .and_then(|c| c.leverage)
             .filter(|v| v.is_finite() && *v >= 1.0)
-            .unwrap_or_else(|| (1.0 / account_cfg.margin_rate).max(1.0));
+            .unwrap_or_else(|| account_cfg.trading_leverage.max(1.0));
         let effective_margin_rate = 1.0 / leverage;
         let effective_commission = market_ctx
             .and_then(|c| c.taker_fee_rate)
@@ -518,7 +525,7 @@ impl ProspectorRunner {
             let mut wfe_cfg = crate::models::config::EngineConfig::default();
             wfe_cfg.initial_cash = account_cfg.initial_cash;
             wfe_cfg.commission_rate = effective_commission;
-            wfe_cfg.margin_rate = effective_margin_rate;
+            wfe_cfg.trading_leverage = leverage;
             wfe_cfg.fractional_unit = account_cfg.fractional_unit;
             match super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context_for::<S>(
                 &validation_slice,
@@ -602,7 +609,7 @@ impl ProspectorRunner {
                 let mut is_cfg = crate::models::config::EngineConfig::default();
                 is_cfg.initial_cash = account_cfg.initial_cash;
                 is_cfg.commission_rate = effective_commission;
-                is_cfg.margin_rate = effective_margin_rate;
+                is_cfg.trading_leverage = leverage;
                 is_cfg.fractional_unit = account_cfg.fractional_unit;
                 if let Ok(is_res) = super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context_for::<S>(
                     &candles[..num_train_candles],

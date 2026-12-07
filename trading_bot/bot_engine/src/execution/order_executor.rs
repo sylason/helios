@@ -31,7 +31,8 @@ use binance_sdk::config::ConfigurationRestApi;
 use chrono::Utc;
 
 use crate::models::account_state::AccountEvent;
-use crate::models::market_info::MarketFilter;
+use crate::models::asset_spec::{AssetSpec, PreparedEntryResult};
+use crate::execution::engine::OrderExecutionOutcome;
 use crate::error::BotError;
 use ferro_trade::broker::actions::Action;
 use ferro_trade::broker::policies::RiskPolicy;
@@ -56,7 +57,7 @@ pub struct OrderExecutor {
     pub ws_api: Arc<RwLock<Option<WebsocketApi>>>,
     pub active_algo_ids: Arc<RwLock<HashMap<String, i64>>>,
     pub active_tp_algo_ids: Arc<RwLock<HashMap<String, i64>>>,
-    market_filter: MarketFilter,
+    pub asset_spec: AssetSpec,
     db_store: Arc<SqliteStore>,
     #[allow(dead_code)]
     monitor: Arc<WeightMonitor>,
@@ -68,10 +69,11 @@ pub struct OrderExecutor {
 impl OrderExecutor {
     fn from_parts(
         rest_client: Option<RestApi>,
-        market_filter: MarketFilter,
+        asset_spec: AssetSpec,
         db_store: Arc<SqliteStore>,
         monitor: Arc<WeightMonitor>,
     ) -> Self {
+        // TODO(Chặng 2 / 5-table DB): Chuyển active_algo_orders sang active_positions_and_orders theo AssetKey/asset_id
         // 1. Phục hồi active algo orders từ SQLite nếu có (Persistence Guard sau khi restart bot)
         let (initial_algo_ids, initial_sl_prices) = match db_store.get_all_active_algo_orders() {
             Ok(list) => {
@@ -96,7 +98,7 @@ impl OrderExecutor {
             ws_api: Arc::new(RwLock::new(None)),
             active_algo_ids: Arc::new(RwLock::new(initial_algo_ids)),
             active_tp_algo_ids: Arc::new(RwLock::new(HashMap::new())),
-            market_filter,
+            asset_spec,
             db_store,
             monitor,
             active_sl_prices: Arc::new(RwLock::new(initial_sl_prices)),
@@ -110,7 +112,7 @@ impl OrderExecutor {
         api_key: String,
         api_secret: String,
         use_testnet: bool,
-        market_filter: MarketFilter,
+        asset_spec: AssetSpec,
         db_store: Arc<SqliteStore>,
         monitor: Arc<WeightMonitor>,
     ) -> Result<Self, BotError> {
@@ -126,10 +128,10 @@ impl OrderExecutor {
             binance_sdk::derivatives_trading_usds_futures::DerivativesTradingUsdsFuturesRestApi::production(rest_conf)
         };
 
-        Ok(Self::from_parts(Some(rest_client), market_filter, db_store, monitor))
+        Ok(Self::from_parts(Some(rest_client), asset_spec, db_store, monitor))
     }
 
-    pub fn new(api_key: String, api_secret: String, use_testnet: bool, market_filter: MarketFilter, db_store: Arc<SqliteStore>, monitor: Arc<WeightMonitor>) -> Self {
+    pub fn new(api_key: String, api_secret: String, use_testnet: bool, asset_spec: AssetSpec, db_store: Arc<SqliteStore>, monitor: Arc<WeightMonitor>) -> Self {
         let rest_client = match ConfigurationRestApi::builder()
             .api_key(api_key)
             .api_secret(api_secret)
@@ -149,7 +151,7 @@ impl OrderExecutor {
             }
         };
 
-        Self::from_parts(rest_client, market_filter, db_store, monitor)
+        Self::from_parts(rest_client, asset_spec, db_store, monitor)
     }
 
     /// Gắn kênh broadcast AccountEvent để phát SlTpSynced / SlUpdateRejected
@@ -352,7 +354,7 @@ impl OrderExecutor {
         Self::evaluate_ratchet_sl_with_tick(is_long, old_sl, new_sl_price, has_position, 0.0)
     }
 
-    /// 🛡️ [E-V2-04] Phiên bản nhận `tick_size` từ `MarketFilter` để chống đóng băng Trailing SL trên Memecoin
+    /// 🛡️ [E-V2-04] Phiên bản nhận `tick_size` từ `AssetSpec` để chống đóng băng Trailing SL trên Memecoin
     /// đồng thời tránh spam API Weight khi thay đổi nhỏ hơn nửa tick.
     pub fn evaluate_ratchet_sl_with_tick(
         is_long: bool,
@@ -590,7 +592,7 @@ impl OrderExecutor {
         tp_price: f64,
     ) -> Result<(), BotError> {
         if !tp_price.is_finite() || tp_price <= 0.0 {
-            return Err(BotError::MarketFilterError(format!("Invalid TP price: {}", tp_price)));
+            return Err(BotError::AssetSpecError(format!("Invalid TP price: {}", tp_price)));
         }
         let rounded_tp = self.format_price_decimal(tp_price)?;
         let p_tp = self.build_conditional_algo_params(
@@ -683,7 +685,7 @@ impl OrderExecutor {
         qty_abs: f64,
         label: &str,
     ) -> Result<(), BotError> {
-        let dec_qty = self.format_qty_decimal(qty_abs)?;
+        let dec_qty = self.format_qty_decimal(qty_abs, true)?;
         let ws_close_side = if is_long {
             WsNewOrderSideEnum::Sell
         } else {
@@ -820,67 +822,17 @@ impl OrderExecutor {
         }
     }
 
-    /// Tính toán khối lượng giao dịch hợp lệ
-    pub fn calculate_order_size(&self, risk_usdt: f64, current_price: f64, leverage: f64) -> Result<f64, BotError> {
-        if !current_price.is_finite() || current_price <= 0.0 {
-            return Err(BotError::Internal("Giá thị trường không hợp lệ".to_string()));
-        }
-        if !risk_usdt.is_finite() || risk_usdt <= 0.0 || !leverage.is_finite() || leverage <= 0.0 {
-            return Err(BotError::MarketFilterError(format!(
-                "Tham số khối lượng không hợp lệ (risk_usdt={}, leverage={})",
-                risk_usdt, leverage
-            )));
-        }
-
-        // Tính số lượng Coin (Qty)
-        let raw_qty = (risk_usdt * leverage) / current_price;
-        
-        // Làm tròn theo Market Filter step_size
-        let qty = self.market_filter.round_qty(raw_qty);
-
-        // [E-V2-04] Kiểm tra min_qty & max_qty động từ MarketFilter
-        if !qty.is_finite() || qty <= 0.0 || qty < self.market_filter.min_qty {
-            return Err(BotError::MarketFilterError(format!(
-                "Khối lượng lệnh ({}) nhỏ hơn Min Qty ({})",
-                qty, self.market_filter.min_qty
-            )));
-        }
-        if self.market_filter.max_qty > 0.0 && qty > self.market_filter.max_qty {
-            return Err(BotError::MarketFilterError(format!(
-                "Khối lượng lệnh ({}) vượt quá Max Qty ({})",
-                qty, self.market_filter.max_qty
-            )));
-        }
-
-        // [E-V2-04] Kiểm tra Min Notional động từ MarketFilter thay vì hardcode $5.0
-        let min_notional = if self.market_filter.min_notional.is_finite() && self.market_filter.min_notional > 0.0 {
-            self.market_filter.min_notional
-        } else {
-            5.0
-        };
-        let notional = qty * current_price;
-        if notional < min_notional {
-            return Err(BotError::MarketFilterError(format!(
-                "Giá trị lệnh ({:.2} USDT) nhỏ hơn Min Notional ({:.2} USDT)",
-                notional, min_notional
-            )));
-        }
-
-        Ok(qty)
-    }
-
-    /// [E-V2-04] Làm tròn giá thành Decimal chuẩn theo tick_size của sàn (Fail-Closed, loại bỏ .unwrap())
+    /// [E-V2-04] Làm tròn giá thành Decimal chuẩn theo `tick_size` của `AssetSpec` (Fail-Closed, loại bỏ `.unwrap()`)
     fn format_price_decimal(&self, price: f64) -> Result<rust_decimal::Decimal, BotError> {
-        if !price.is_finite() || price <= 0.0 {
-            return Err(BotError::MarketFilterError(format!(
-                "Giá không hợp lệ để chuyển sang Decimal: {}",
-                price
-            )));
-        }
-        let rounded = self.market_filter.round_price(price);
-        let decimals = MarketFilter::count_decimals(self.market_filter.tick_size);
+        let rounded = self.asset_spec.round_price(price).ok_or_else(|| {
+            BotError::AssetSpecError(format!(
+                "Giá không hợp lệ để chuyển sang Decimal theo tick_size {}: {}",
+                self.asset_spec.tick_size, price
+            ))
+        })?;
+        let decimals = AssetSpec::count_decimals(self.asset_spec.tick_size);
         let dec = rust_decimal::Decimal::from_f64(rounded).ok_or_else(|| {
-            BotError::MarketFilterError(format!(
+            BotError::AssetSpecError(format!(
                 "Không thể chuyển đổi giá {} (rounded={}) sang Decimal",
                 price, rounded
             ))
@@ -888,18 +840,18 @@ impl OrderExecutor {
         Ok(dec.round_dp(decimals))
     }
 
-    /// [E-V2-04] Làm tròn khối lượng thành Decimal chuẩn theo step_size của sàn (Fail-Closed, loại bỏ .unwrap())
-    fn format_qty_decimal(&self, qty: f64) -> Result<rust_decimal::Decimal, BotError> {
-        if !qty.is_finite() || qty <= 0.0 {
-            return Err(BotError::MarketFilterError(format!(
-                "Khối lượng không hợp lệ để chuyển sang Decimal: {}",
-                qty
-            )));
-        }
-        let rounded = self.market_filter.round_qty(qty);
-        let decimals = MarketFilter::count_decimals(self.market_filter.step_size);
+    /// [E-V2-04] Làm tròn khối lượng thành Decimal chuẩn theo `MARKET_LOT_SIZE` / `LOT_SIZE` của `AssetSpec`
+    fn format_qty_decimal(&self, qty: f64, is_market_order: bool) -> Result<rust_decimal::Decimal, BotError> {
+        let eff_step = self.asset_spec.effective_step_size(is_market_order);
+        let rounded = self.asset_spec.floor_qty_unbounded(qty, is_market_order).ok_or_else(|| {
+            BotError::AssetSpecError(format!(
+                "Khối lượng không hợp lệ để chuyển sang Decimal (qty={}, step={})",
+                qty, eff_step
+            ))
+        })?;
+        let decimals = AssetSpec::count_decimals(eff_step);
         let dec = rust_decimal::Decimal::from_f64(rounded).ok_or_else(|| {
-            BotError::MarketFilterError(format!(
+            BotError::AssetSpecError(format!(
                 "Không thể chuyển đổi khối lượng {} (rounded={}) sang Decimal",
                 qty, rounded
             ))
@@ -926,12 +878,12 @@ impl OrderExecutor {
             old_sl,
             new_sl_price,
             has_position,
-            self.market_filter.tick_size,
+            self.asset_spec.tick_size,
         );
 
         let old_tp = self.get_active_tp(symbol).await;
-        let tp_eps = if self.market_filter.tick_size.is_finite() && self.market_filter.tick_size > 0.0 {
-            self.market_filter.tick_size * 0.5
+        let tp_eps = if self.asset_spec.tick_size.is_finite() && self.asset_spec.tick_size > 0.0 {
+            self.asset_spec.tick_size * 0.5
         } else {
             1e-12
         };
@@ -1064,9 +1016,9 @@ impl OrderExecutor {
                                 symbol, rounded_sl, attempt
                             );
                             let mark_price = self.fetch_mark_price(symbol).await.unwrap_or(current_price);
-                            match Self::decide_trailing_sl_recovery(is_long, mark_price, old_sl, self.market_filter.tick_size) {
+                            match Self::decide_trailing_sl_recovery(is_long, mark_price, old_sl, self.asset_spec.tick_size) {
                                 TrailingSlRecoveryAction::RePlaceAtSafePrice(safe_sl) => {
-                                    let rounded_safe_f64 = self.market_filter.round_price(safe_sl);
+                                    let rounded_safe_f64 = self.asset_spec.round_price(safe_sl).unwrap_or(0.0);
                                     let still_valid_side = if is_long {
                                         rounded_safe_f64 > 0.0 && rounded_safe_f64 < mark_price
                                     } else {
@@ -1223,7 +1175,8 @@ impl OrderExecutor {
         Ok(())
     }
 
-    /// Thực thi tín hiệu giao dịch
+    /// Thực thi tín hiệu giao dịch (dùng 1 nguồn sizing `AssetSpec::prepare_entry_order` & Close-to-Flat Reversal).
+    // TODO(Chặng 3 / PLAN_06): Gắn qua Serial Entry Queue + WalletTreasury trước khi đặt lệnh vào sàn
     pub async fn execute_action(
         &self, 
         symbol: &str, 
@@ -1232,15 +1185,16 @@ impl OrderExecutor {
         available_balance: f64,
         position_amt: f64,
         leverage: f64
-    ) -> Result<(), BotError> {
+    ) -> Result<OrderExecutionOutcome, BotError> {
         if let Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } = &action {
-            return self.handle_update_trade_sl_tp(
+            self.handle_update_trade_sl_tp(
                 symbol,
                 *new_sl_price,
                 *new_tp_price,
                 current_price,
                 position_amt,
-            ).await;
+            ).await?;
+            return Ok(OrderExecutionOutcome::Executed);
         }
 
         let initial_sl = Self::extract_sl_price(&action);
@@ -1249,14 +1203,32 @@ impl OrderExecutor {
         let mut tp_price_to_set = None;
         let (side, is_close_all, risk_percentage) = match action {
             Action::Buy { size, .. } => {
-                sl_price_to_set = initial_sl;
-                tp_price_to_set = initial_tp;
-                (WsNewOrderSideEnum::Buy, false, size)
+                if position_amt < 0.0 {
+                    // Luật Đảo Chiều Close-to-Flat: Đang giữ Short nhận Buy -> CHỈ đóng Short về Flat
+                    info!("🔄 [{}] Đảo chiều Buy khi đang Short ({}): thực thi Close-to-Flat trước rồi chờ nến mới.", symbol, position_amt);
+                    (WsNewOrderSideEnum::Buy, true, 0.0)
+                } else if position_amt > 0.0 {
+                    info!("ℹ️ [{}] Đang có vị thế Long, bỏ qua Action Buy.", symbol);
+                    return Ok(OrderExecutionOutcome::Executed);
+                } else {
+                    sl_price_to_set = initial_sl;
+                    tp_price_to_set = initial_tp;
+                    (WsNewOrderSideEnum::Buy, false, size)
+                }
             },
             Action::Sell { size, .. } => {
-                sl_price_to_set = initial_sl;
-                tp_price_to_set = initial_tp;
-                (WsNewOrderSideEnum::Sell, false, size)
+                if position_amt > 0.0 {
+                    // Luật Đảo Chiều Close-to-Flat: Đang giữ Long nhận Sell -> CHỈ đóng Long về Flat
+                    info!("🔄 [{}] Đảo chiều Sell khi đang Long ({}): thực thi Close-to-Flat trước rồi chờ nến mới.", symbol, position_amt);
+                    (WsNewOrderSideEnum::Sell, true, 0.0)
+                } else if position_amt < 0.0 {
+                    info!("ℹ️ [{}] Đang có vị thế Short, bỏ qua Action Sell.", symbol);
+                    return Ok(OrderExecutionOutcome::Executed);
+                } else {
+                    sl_price_to_set = initial_sl;
+                    tp_price_to_set = initial_tp;
+                    (WsNewOrderSideEnum::Sell, false, size)
+                }
             },
             Action::ClosePosition { .. } | Action::CloseLongs { .. } | Action::CloseShorts { .. } => {
                 // Đảo ngược vị thế hiện tại để đóng lệnh
@@ -1266,13 +1238,39 @@ impl OrderExecutor {
                     (WsNewOrderSideEnum::Buy, true, 0.0)
                 } else {
                     info!("ℹ️ [{}] Nhận tín hiệu Close nhưng đang không có vị thế mở.", symbol);
-                    return Ok(());
+                    return Ok(OrderExecutionOutcome::Executed);
                 }
             },
             _ => {
                 info!("ℹ️ [{}] Bỏ qua Action không hỗ trợ: {:?}", symbol, action);
-                return Ok(());
+                return Ok(OrderExecutionOutcome::Executed);
             }
+        };
+
+        let qty = if is_close_all {
+            position_amt.abs()
+        } else {
+            let is_long = matches!(side, WsNewOrderSideEnum::Buy);
+            let prep = match self.asset_spec.prepare_entry_order(
+                is_long,
+                available_balance,
+                risk_percentage,
+                current_price,
+                sl_price_to_set,
+                tp_price_to_set,
+                leverage.max(1.0),
+                true,
+                None,
+            ) {
+                PreparedEntryResult::Approved(p) => p,
+                PreparedEntryResult::Vetoed { reason } => {
+                    warn!("🛡️ [LIVE SIZING VETO] Symbol: {} | {}", symbol, reason);
+                    return Ok(OrderExecutionOutcome::Vetoed { reason });
+                }
+            };
+            sl_price_to_set = prep.sl_price;
+            tp_price_to_set = prep.tp_price;
+            prep.qty
         };
 
         // Fail-closed pre-check SL price trước khi gửi Market Order vào sàn
@@ -1281,36 +1279,9 @@ impl OrderExecutor {
             None => None,
         };
 
-        let qty = if is_close_all {
-            position_amt.abs()
-        } else {
-            let risk_usdt = available_balance * risk_percentage;
-            let target_qty = self.calculate_order_size(risk_usdt, current_price, leverage)?;
-            
-            // Binance One-way Mode logic: to reverse a position, we must add the current position size
-            match side {
-                WsNewOrderSideEnum::Buy => {
-                    if position_amt < 0.0 {
-                        // Đang Short, muốn Buy -> Phải đóng Short trước rồi mới mở Long
-                        target_qty + position_amt.abs()
-                    } else {
-                        target_qty
-                    }
-                }
-                WsNewOrderSideEnum::Sell => {
-                    if position_amt > 0.0 {
-                        // Đang Long, muốn Sell -> Phải đóng Long trước rồi mới mở Short
-                        target_qty + position_amt
-                    } else {
-                        target_qty
-                    }
-                }
-            }
-        };
-
         info!("🚀 [{}] Chuẩn bị gửi lệnh: {:?} Qty: {:.4} @ Market (WebSocket API)", symbol, side, qty);
 
-        let dec_qty = self.format_qty_decimal(qty)?;
+        let dec_qty = self.format_qty_decimal(qty, true)?;
 
         let mut params_builder = WsNewOrderParams::builder(
             symbol.to_string(),
@@ -1441,18 +1412,6 @@ impl OrderExecutor {
                                 symbol, tp, e
                             );
                         }
-                    } else {
-                        let is_reversal = match side {
-                            WsNewOrderSideEnum::Buy => position_amt < 0.0,
-                            WsNewOrderSideEnum::Sell => position_amt > 0.0,
-                        };
-                        if is_reversal {
-                            if let Some(old_tp_id) = self.get_active_tp_algo_id(symbol).await {
-                                self.cancel_ws_algo_order(&ws, symbol, old_tp_id, "TP cũ khi đảo chiều").await;
-                                self.clear_active_tp_algo_id(symbol).await;
-                            }
-                            self.clear_active_tp(symbol).await;
-                        }
                     }
                     self.emit_sl_tp_synced(symbol).await;
                 }
@@ -1479,7 +1438,7 @@ impl OrderExecutor {
                     self.emit_sl_tp_synced(symbol).await;
                 }
 
-                Ok(())
+                Ok(OrderExecutionOutcome::Executed)
             },
             Err(e) => {
                 error!("❌ [{}] Lỗi gửi lệnh qua WebSocket API: {:?}", symbol, e);
@@ -1494,63 +1453,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_calculate_order_size_btc() {
-        let filter = MarketFilter {
-            tick_size: 0.1,
-            step_size: 0.001,
-            min_qty: 0.001,
-            max_qty: 1000.0,
-            min_notional: 5.0,
-            ..Default::default()
-        };
-        let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
-        let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+    fn test_prepare_entry_order_btc_via_asset_spec() {
+        let mut spec = AssetSpec::for_unit_test("BTCUSDT");
+        spec.tick_size = 0.1;
+        spec.step_size = 0.001;
+        spec.min_qty = 0.001;
+        spec.max_qty = 1000.0;
+        spec.min_notional = 5.0;
+        spec.taker_fee = 0.0;
 
-        // Giả sử có 100 USDT, Risk 1.0 (100%), đòn bẩy x1, giá BTC = 60000.5
-        // Qty mong muốn: 100 / 60000.5 = 0.001666...
-        // Làm tròn floor theo step_size 0.001 -> 0.001
-        let qty = executor.calculate_order_size(100.0, 60000.5, 1.0).unwrap();
-        assert_eq!(qty, 0.001);
-    }
-
-    #[test]
-    fn test_calculate_order_size_doge() {
-        let filter = MarketFilter {
-            tick_size: 0.00001,
-            step_size: 1.0,
-            min_qty: 1.0,
-            max_qty: 10000000.0,
-            min_notional: 5.0,
-            ..Default::default()
-        };
-        let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
-        let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
-
-        // Giả sử rủi ro 10 USDT, đòn bẩy x10 (thành 100 USDT), giá DOGE = 0.12345
-        // Qty mong muốn: 100 / 0.12345 = 810.04455...
-        // Làm tròn step_size 1.0 -> 810.0
-        let qty = executor.calculate_order_size(10.0, 0.12345, 10.0).unwrap();
-        assert_eq!(qty, 810.0);
-    }
-
-    #[test]
-    fn test_calculate_order_size_min_notional_fail() {
-        let filter = MarketFilter::default();
-        let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
-        let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
-
-        // Rủi ro chỉ 1 USDT, đòn bẩy x1, giá 60000
-        // Qty = 0.000016 -> làm tròn thành 0.0 (không đủ min qty) hoặc 0.000
-        // Notional = 0 < 5.0 -> lỗi MinNotional
-        let res = executor.calculate_order_size(1.0, 60000.0, 1.0);
-        assert!(res.is_err());
-        match res {
-            Err(BotError::MarketFilterError(_)) => (),
-            _ => panic!("Phải trả về MarketFilterError"),
+        // 100 USDT, Risk 1.0, đòn bẩy x1, giá 60000.5 -> 100 / 60000.5 = 0.001666 -> floor 0.001
+        match spec.prepare_entry_order(true, 100.0, 1.0, 60000.5, None, None, 1.0, true, None) {
+            PreparedEntryResult::Approved(prep) => assert_eq!(prep.qty, 0.001),
+            other => panic!("Expected Approved BTC order, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_prepare_entry_order_doge_via_asset_spec() {
+        let mut spec = AssetSpec::for_unit_test("DOGEUSDT");
+        spec.tick_size = 0.00001;
+        spec.step_size = 1.0;
+        spec.min_qty = 1.0;
+        spec.max_qty = 10_000_000.0;
+        spec.min_notional = 5.0;
+        spec.taker_fee = 0.0;
+
+        // Rủi ro 10 USDT, đòn bẩy x10, giá 0.12345 -> 100 / 0.12345 = 810.04455 -> floor 810.0
+        match spec.prepare_entry_order(true, 10.0, 1.0, 0.12345, None, None, 10.0, true, None) {
+            PreparedEntryResult::Approved(prep) => assert_eq!(prep.qty, 810.0),
+            other => panic!("Expected Approved DOGE order, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn test_prepare_entry_order_min_notional_veto() {
+        let spec = AssetSpec::for_unit_test("BTCUSDT");
+        // Rủi ro 1 USDT, đòn bẩy x1, giá 60000 -> không đạt min_qty & min_notional -> Vetoed
+        let res = spec.prepare_entry_order(true, 1.0, 1.0, 60000.0, None, None, 1.0, true, None);
+        assert!(matches!(res, PreparedEntryResult::Vetoed { .. }));
     }
 
     #[tokio::test]
@@ -1565,17 +1506,15 @@ mod tests {
             return;
         }
 
-        let filter = MarketFilter {
-            tick_size: 0.00001,
-            step_size: 1.0,
-            min_qty: 1.0,
-            max_qty: 10000000.0,
-            min_notional: 5.0,
-            ..Default::default()
-        };
+        let mut spec = AssetSpec::for_unit_test("DOGEUSDT");
+        spec.tick_size = 0.00001;
+        spec.step_size = 1.0;
+        spec.min_qty = 1.0;
+        spec.max_qty = 10_000_000.0;
+        spec.min_notional = 5.0;
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new(api_key, api_secret, true, filter, db_store, monitor);
+        let executor = OrderExecutor::new(api_key, api_secret, true, spec, db_store, monitor);
 
         let action = Action::Buy {
             size: 1.0, // Sử dụng 100% của mức rủi ro truyền vào
@@ -1630,10 +1569,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_order_executor_wait_ws_ready_timeout() {
-        let filter = MarketFilter::default();
+        let spec = AssetSpec::for_unit_test("BTCUSDT");
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, spec, db_store, monitor);
 
         // Khi ws_api chưa được gán (None), wait_ws_ready phải trả về None sau thời gian chờ
         let ws = executor.wait_ws_ready(100).await;
@@ -1642,10 +1581,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_order_executor_algo_id_tracking() {
-        let filter = MarketFilter::default();
+        let spec = AssetSpec::for_unit_test("BTCUSDT");
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, spec, db_store, monitor);
 
         assert_eq!(executor.get_active_algo_id("BTCUSDT").await, None);
 
@@ -1658,7 +1597,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_order_executor_persistence_recovery() {
-        let filter = MarketFilter::default();
+        let spec = AssetSpec::for_unit_test("BTCUSDT");
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
 
@@ -1667,7 +1606,7 @@ mod tests {
         db_store.save_active_algo_order("ETHUSDT", 55667788, Some(3_100.0)).unwrap();
 
         // 2. Bot restart: Khởi tạo OrderExecutor mới với cùng db_store
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, spec, db_store, monitor);
 
         // 3. Xác minh: Executor mới lập tức khôi phục 100% algo_id và SL từ SQLite vào RAM
         assert_eq!(executor.get_active_algo_id("BTCUSDT").await, Some(11223344));
@@ -1777,36 +1716,42 @@ mod tests {
     }
 
     #[test]
-    fn test_calculate_order_size_dynamic_min_notional_and_min_qty() {
-        let filter = MarketFilter {
-            tick_size: 0.01,
-            step_size: 0.1,
-            min_qty: 1.0,
-            max_qty: 1000.0,
-            min_notional: 20.0, // Sàn yêu cầu tối thiểu $20 (không phải $5 hardcode)
-            ..Default::default()
-        };
+    fn test_asset_spec_decimal_formatting_guards_and_fee_buffer() {
+        let mut spec = AssetSpec::for_unit_test("ASSET");
+        spec.tick_size = 0.01;
+        spec.step_size = 0.1;
+        spec.min_qty = 1.0;
+        spec.max_qty = 1000.0;
+        spec.min_notional = 20.0; // Sàn yêu cầu tối thiểu $20
+        spec.taker_fee = 0.0;
+
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, spec.clone(), db_store, monitor);
 
-        // 1. Notional = $10 >= $5 cũ nhưng < min_notional $20 -> PHẢI lỗi MarketFilterError
-        let err_notional = executor.calculate_order_size(10.0, 10.0, 1.0);
-        assert!(matches!(err_notional, Err(BotError::MarketFilterError(_))));
+        // 1. Notional = $10 < min_notional $20 -> Vetoed
+        assert!(matches!(
+            spec.prepare_entry_order(true, 10.0, 1.0, 10.0, None, None, 1.0, true, None),
+            PreparedEntryResult::Vetoed { .. }
+        ));
 
-        // 2. Qty = 0.5 < min_qty 1.0 (dù notional = $50 >= $20) -> PHẢI lỗi MarketFilterError
-        let err_qty = executor.calculate_order_size(50.0, 100.0, 1.0);
-        assert!(matches!(err_qty, Err(BotError::MarketFilterError(_))));
+        // 2. Qty = 0.5 < min_qty 1.0 (dù notional = $50 >= $20) -> Vetoed
+        assert!(matches!(
+            spec.prepare_entry_order(true, 50.0, 1.0, 100.0, None, None, 1.0, true, None),
+            PreparedEntryResult::Vetoed { .. }
+        ));
 
-        // 3. Hợp lệ: qty = 2.5 >= 1.0, notional = $25 >= $20 -> Ok(2.5)
-        let ok_qty = executor.calculate_order_size(25.0, 10.0, 1.0).unwrap();
-        assert_eq!(ok_qty, 2.5);
+        // 3. Hợp lệ: qty = 2.5 >= 1.0, notional = $25 >= $20 -> Approved
+        match spec.prepare_entry_order(true, 25.0, 1.0, 10.0, None, None, 1.0, true, None) {
+            PreparedEntryResult::Approved(prep) => assert_eq!(prep.qty, 2.5),
+            other => panic!("Expected Approved, got {:?}", other),
+        }
 
         // 4. format_price_decimal / format_qty_decimal Fail-Closed trên NaN / Inf / <= 0 (không panic)
-        assert!(executor.format_price_decimal(f64::NAN).is_err());
-        assert!(executor.format_price_decimal(-10.0).is_err());
-        assert!(executor.format_qty_decimal(f64::INFINITY).is_err());
-        assert!(executor.format_qty_decimal(0.0).is_err());
+        assert!(matches!(executor.format_price_decimal(f64::NAN), Err(BotError::AssetSpecError(_))));
+        assert!(matches!(executor.format_price_decimal(-10.0), Err(BotError::AssetSpecError(_))));
+        assert!(matches!(executor.format_qty_decimal(f64::INFINITY, true), Err(BotError::AssetSpecError(_))));
+        assert!(matches!(executor.format_qty_decimal(0.0, true), Err(BotError::AssetSpecError(_))));
     }
 
     #[test]
@@ -1856,10 +1801,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_order_executor_tp_tracking() {
-        let filter = MarketFilter::default();
+        let spec = AssetSpec::for_unit_test("BTCUSDT");
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
-        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, filter, db_store, monitor);
+        let executor = OrderExecutor::new("".to_string(), "".to_string(), true, spec, db_store, monitor);
 
         assert_eq!(executor.get_active_tp("BTCUSDT").await, None);
         assert_eq!(executor.get_active_tp_algo_id("BTCUSDT").await, None);
@@ -1886,7 +1831,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_order_executor_with_account_tx_events() {
-        let filter = MarketFilter::default();
+        let spec = AssetSpec::for_unit_test("ETHUSDT");
         let db_store = Arc::new(SqliteStore::new(":memory:").unwrap());
         let monitor = Arc::new(crate::models::weight_monitor::WeightMonitor::new(2400));
         let (tx, mut rx) = broadcast::channel(8);
@@ -1895,7 +1840,7 @@ mod tests {
             "".to_string(),
             "".to_string(),
             true,
-            filter,
+            spec,
             db_store,
             monitor,
         )

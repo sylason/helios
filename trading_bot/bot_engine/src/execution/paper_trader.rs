@@ -1,6 +1,9 @@
 use tracing::{info, warn, error};
 use ferro_trade::broker::actions::Action;
+use crate::error::BotError;
+use crate::execution::engine::OrderExecutionOutcome;
 use crate::models::account_state::AccountEvent;
+use crate::models::asset_spec::{AssetSpec, PreparedEntryResult};
 use serde::{Serialize, Deserialize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -73,6 +76,7 @@ pub struct PaperTrader {
     pub commission_rate: f64,
     pub entry_commission: f64, // Phí mở lệnh của vị thế hiện tại
     pub leverage: f64,
+    pub asset_spec: AssetSpec,
     pub initial_sl_price: Option<f64>, // Mức giá StopLoss ban đầu khi mở lệnh
     pub current_sl_price: Option<f64>, // Mức giá Trailing StopLoss bảo vệ
     pub current_tp_price: Option<f64>, // Mức giá TakeProfit chốt lời
@@ -91,7 +95,7 @@ pub struct PaperTrader {
 }
 
 impl PaperTrader {
-    pub fn new(symbol: String, initial_equity: f64, commission_rate: f64) -> Self {
+    pub fn new_with_spec(symbol: String, initial_equity: f64, commission_rate: f64, asset_spec: AssetSpec) -> Self {
         Self {
             symbol,
             equity: initial_equity,
@@ -102,6 +106,7 @@ impl PaperTrader {
             commission_rate,
             entry_commission: 0.0,
             leverage: 1.0,
+            asset_spec,
             initial_sl_price: None,
             current_sl_price: None,
             current_tp_price: None,
@@ -118,6 +123,19 @@ impl PaperTrader {
             peak_timestamp: 0,
             last_logged_trade_idx: AtomicUsize::new(0),
         }
+    }
+
+    #[cfg(test)]
+    pub fn new(symbol: String, initial_equity: f64, commission_rate: f64) -> Self {
+        let mut spec = AssetSpec::for_unit_test(&symbol);
+        // Hỗ trợ cả ETHUSDT ($2000) và Memecoin sub-cent ($0.00001045) trong unit test nội bộ
+        spec.tick_size = 1e-8;
+        spec.step_size = 1e-8;
+        spec.min_qty = 1e-8;
+        spec.max_qty = 1e12;
+        spec.price_precision = 8;
+        spec.qty_precision = 8;
+        Self::new_with_spec(symbol, initial_equity, commission_rate, spec)
     }
 
 
@@ -450,7 +468,9 @@ impl PaperTrader {
         self.log_open_position("FINAL OPEN POSITION", current_price);
     }
 
-    /// Mở vị thế mới (Tôn trọng size_pct & policy từ Action của Strategy)
+    // TODO(Chặng 3 / PLAN_01): Bổ sung Liquidation Watchdog thực tế trên MarkPrice cho PaperTrader
+
+    /// Mở vị thế mới (Dùng chung hàm `AssetSpec::prepare_entry_order` với Live — dự trữ phí mở lệnh & Veto SL==Entry)
     pub fn open_position(
         &mut self, 
         pos_type: PositionType, 
@@ -462,31 +482,59 @@ impl PaperTrader {
         entry_timestamp: i64,
         entry_bar_index: usize,
         account_tx: Option<&tokio::sync::broadcast::Sender<AccountEvent>>
-    ) {
+    ) -> OrderExecutionOutcome {
         if self.position_type != PositionType::None {
             self.close_position(current_price, ExitReason::StrategySignalClose, entry_timestamp, entry_bar_index, account_tx);
+            return OrderExecutionOutcome::Executed;
         }
 
+        let is_long = match pos_type {
+            PositionType::Long => true,
+            PositionType::Short => false,
+            PositionType::None => {
+                return OrderExecutionOutcome::Vetoed {
+                    reason: "Không thể mở vị thế với PositionType::None".to_string(),
+                };
+            }
+        };
         let size_ratio = size_pct.filter(|&s| s > 0.0).unwrap_or(1.0);
-        let trade_value = self.equity * size_ratio * self.leverage;
+        let prep = match self.asset_spec.prepare_entry_order(
+            is_long,
+            self.equity,
+            size_ratio,
+            current_price,
+            initial_sl,
+            initial_tp,
+            self.leverage.max(1.0),
+            true,
+            Some(self.commission_rate),
+        ) {
+            PreparedEntryResult::Approved(p) => p,
+            PreparedEntryResult::Vetoed { reason } => {
+                warn!("🛡️ [PAPER VETO] Symbol: {} | {}", self.symbol, reason);
+                return OrderExecutionOutcome::Vetoed { reason };
+            }
+        };
+
+        let trade_value = prep.qty * prep.exec_price * self.asset_spec.contract_size * self.asset_spec.quote_to_account_rate;
         let commission = trade_value * self.commission_rate;
         self.entry_commission = commission;
         
         // Trừ phí mở lệnh
-        self.equity -= commission;
+        self.equity = (self.equity - commission).max(0.0);
         
-        // Tính size
-        self.position_size = trade_value / current_price;
-        self.entry_price = current_price;
+        // Cập nhật vị thế theo thông số đã làm tròn chuẩn sàn
+        self.position_size = prep.qty;
+        self.entry_price = prep.exec_price;
         self.position_type = pos_type;
-        self.initial_sl_price = initial_sl;
-        self.current_sl_price = initial_sl;
-        self.current_tp_price = initial_tp;
+        self.initial_sl_price = prep.sl_price;
+        self.current_sl_price = prep.sl_price;
+        self.current_tp_price = prep.tp_price;
         self.entry_timestamp = entry_timestamp;
         self.entry_bar_index = entry_bar_index;
         self.opening_playbook_tag = tag;
-        self.highest_price_seen = current_price;
-        self.lowest_price_seen = current_price;
+        self.highest_price_seen = prep.exec_price;
+        self.lowest_price_seen = prep.exec_price;
         self.peak_timestamp = entry_timestamp;
 
         let (icon, side_str) = match self.position_type {
@@ -528,6 +576,7 @@ impl PaperTrader {
         );
 
         self.broadcast_account_events(account_tx);
+        OrderExecutionOutcome::Executed
     }
 
     /// Tính số nến nắm giữ vị thế từ chỉ số bar hoặc chênh lệch thời gian.
@@ -664,7 +713,7 @@ impl PaperTrader {
         false
     }
 
-    /// Xử lý tín hiệu (Action) từ Strategy
+    /// Xử lý tín hiệu (Action) từ Strategy — thực thi Close-to-Flat khi đảo chiều để khớp 1:1 với Live.
     pub fn process_action(
         &mut self, 
         action: Action, 
@@ -672,37 +721,51 @@ impl PaperTrader {
         timestamp: i64,
         bar_index: usize,
         account_tx: Option<&tokio::sync::broadcast::Sender<AccountEvent>>
-    ) {
+    ) -> Result<OrderExecutionOutcome, BotError> {
         use ferro_trade::broker::policies::RiskPolicy;
 
         match action {
             Action::Buy { size, policy, tag, .. } => {
-                if self.position_type != PositionType::Long {
+                if self.position_type == PositionType::Short {
+                    // Luật Đảo Chiều Close-to-Flat: Chỉ đóng Short về Flat và chờ nến mới
+                    self.close_position(current_price, ExitReason::StrategySignalClose, timestamp, bar_index, account_tx);
+                    return Ok(OrderExecutionOutcome::Executed);
+                }
+                if self.position_type == PositionType::None {
                     let (initial_sl, initial_tp) = match policy {
                         Some(RiskPolicy::FixedPrice { sl_price, tp_price }) => (sl_price, tp_price),
                         _ => (None, None),
                     };
-                    self.open_position(PositionType::Long, current_price, Some(size), initial_sl, initial_tp, tag, timestamp, bar_index, account_tx);
+                    return Ok(self.open_position(PositionType::Long, current_price, Some(size), initial_sl, initial_tp, tag, timestamp, bar_index, account_tx));
                 }
+                Ok(OrderExecutionOutcome::Executed)
             }
             Action::Sell { size, policy, tag, .. } => {
-                if self.position_type != PositionType::Short {
+                if self.position_type == PositionType::Long {
+                    // Luật Đảo Chiều Close-to-Flat: Chỉ đóng Long về Flat và chờ nến mới
+                    self.close_position(current_price, ExitReason::StrategySignalClose, timestamp, bar_index, account_tx);
+                    return Ok(OrderExecutionOutcome::Executed);
+                }
+                if self.position_type == PositionType::None {
                     let (initial_sl, initial_tp) = match policy {
                         Some(RiskPolicy::FixedPrice { sl_price, tp_price }) => (sl_price, tp_price),
                         _ => (None, None),
                     };
-                    self.open_position(PositionType::Short, current_price, Some(size), initial_sl, initial_tp, tag, timestamp, bar_index, account_tx);
+                    return Ok(self.open_position(PositionType::Short, current_price, Some(size), initial_sl, initial_tp, tag, timestamp, bar_index, account_tx));
                 }
+                Ok(OrderExecutionOutcome::Executed)
             }
             Action::CloseLongs { .. } => {
                 if self.position_type == PositionType::Long {
                     self.close_position(current_price, ExitReason::StrategySignalClose, timestamp, bar_index, account_tx);
                 }
+                Ok(OrderExecutionOutcome::Executed)
             }
             Action::CloseShorts { .. } => {
                 if self.position_type == PositionType::Short {
                     self.close_position(current_price, ExitReason::StrategySignalClose, timestamp, bar_index, account_tx);
                 }
+                Ok(OrderExecutionOutcome::Executed)
             }
             Action::ClosePosition { .. } => {
                 if self.position_type != PositionType::None {
@@ -717,6 +780,7 @@ impl PaperTrader {
                     );
                     self.close_position(current_price, ExitReason::StrategySignalClose, timestamp, bar_index, account_tx);
                 }
+                Ok(OrderExecutionOutcome::Executed)
             }
             Action::UpdateTradeSlTp { new_sl_price, new_tp_price, .. } => {
                 if new_sl_price.is_some() || new_tp_price.is_some() || self.current_sl_price.is_some() || self.current_tp_price.is_some() {
@@ -860,6 +924,7 @@ impl PaperTrader {
                     self.current_tp_price = new_tp_price;
                     self.broadcast_account_events(account_tx);
                 }
+                Ok(OrderExecutionOutcome::Executed)
             }
         }
     }
@@ -900,18 +965,26 @@ mod tests {
     fn test_paper_trader_long() {
         let mut trader = PaperTrader::new("BTCUSDT".to_string(), 1000.0, 0.001);
 
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy: None, tag: None }, 100.0, 1600000000, 0, None);
+        let outcome = trader
+            .process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy: None, tag: None }, 100.0, 1600000000, 0, None)
+            .unwrap();
+        assert_eq!(outcome, OrderExecutionOutcome::Executed);
         assert_eq!(trader.position_type, PositionType::Long);
         assert_eq!(trader.entry_price, 100.0);
-        assert_eq!(trader.position_size, 1000.0 / 100.0);
-        assert_eq!(trader.equity, 999.0);
+        // Dự trữ 1x phí mở lệnh (0.1%): usable_margin = 1000 / 1.001 => qty = 9.99000999
+        assert!((trader.position_size - 9.99000999).abs() < 1e-8);
+        assert!((trader.equity - (1000.0 - trader.position_size * 100.0 * 0.001)).abs() < 1e-8);
 
-        assert_eq!(trader.get_unrealized_pnl(110.0), 100.0);
-        assert_eq!(trader.get_total_equity(110.0), 1099.0);
+        let expected_upnl = trader.position_size * 10.0;
+        assert!((trader.get_unrealized_pnl(110.0) - expected_upnl).abs() < 1e-8);
+        assert!((trader.get_total_equity(110.0) - (trader.equity + expected_upnl)).abs() < 1e-8);
 
-        trader.process_action(Action::CloseLongs { portion: 1.0 }, 110.0, 1600000300, 5, None);
+        let _ = trader
+            .process_action(Action::CloseLongs { portion: 1.0 }, 110.0, 1600000300, 5, None)
+            .unwrap();
         assert_eq!(trader.position_type, PositionType::None);
-        assert_eq!(trader.equity, 1097.9);
+        // Net sau 2 chiều phí (0.1% mở + 0.1% đóng trên 9.99000999 @ 100 -> 110): ~1097.8022
+        assert!((trader.equity - 1097.8021978).abs() < 1e-4);
         assert_eq!(trader.closed_trades[0].bars_held, 5);
     }
 
@@ -921,11 +994,11 @@ mod tests {
         let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
 
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1900.0), tp_price: None });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
         assert_eq!(trader.current_sl_price, Some(1900.0));
 
         // Nến 1: Giá lên 2100, Trailing SL dời lên 2050
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(2050.0), new_tp_price: None }, 2100.0, 1600000060, 1, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(2050.0), new_tp_price: None }, 2100.0, 1600000060, 1, None);
         assert_eq!(trader.current_sl_price, Some(2050.0));
 
         // Nến 2: Giá rớt về 2040 -> chạm Trailing SL 2050
@@ -955,11 +1028,11 @@ mod tests {
         let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
 
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1950.0), tp_price: None });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
         assert_eq!(trader.current_sl_price, Some(1950.0));
 
         // Cố tình hủy SL bằng cách truyền None -> Bị Naked Position Guard chặn đứng, bảo tồn SL 1950.0
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: None, new_tp_price: None }, 2000.0, 1600000120, 2, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: None, new_tp_price: None }, 2000.0, 1600000120, 2, None);
         assert_eq!(trader.current_sl_price, Some(1950.0), "Naked Position Guard phải giữ nguyên SL không cho phép xóa sổ để tránh rủi ro Naked Position!");
 
         let candle = crate::models::models::Candle {
@@ -985,7 +1058,7 @@ mod tests {
         let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
 
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1900.0), tp_price: Some(2100.0) });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
         assert_eq!(trader.current_sl_price, Some(1900.0));
         assert_eq!(trader.current_tp_price, Some(2100.0));
 
@@ -1013,7 +1086,7 @@ mod tests {
         let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
 
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1900.0), tp_price: None });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
 
         // SL chưa từng được dời (vẫn là 1900.0) -> chạm 1890.0
         let candle = crate::models::models::Candle {
@@ -1037,10 +1110,10 @@ mod tests {
         let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
 
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1900.0), tp_price: None });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
 
         // Dời SL lên 1950.0 để giảm rủi ro (vẫn dưới entry 2000.0)
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1950.0), new_tp_price: None }, 2020.0, 1600000060, 1, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1950.0), new_tp_price: None }, 2020.0, 1600000060, 1, None);
 
         // Giá quay đầu dính SL tại 1950.0
         let candle = crate::models::models::Candle {
@@ -1065,23 +1138,23 @@ mod tests {
 
         // Long 1 ETH tại 2000, SL ban đầu 1900
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1900.0), tp_price: None });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
         assert_eq!(trader.current_sl_price, Some(1900.0));
 
         // 1. Siết SL lên 1950 -> Hợp lệ, SL được nâng lên 1950
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1950.0), new_tp_price: None }, 2020.0, 1600000060, 1, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1950.0), new_tp_price: None }, 2020.0, 1600000060, 1, None);
         assert_eq!(trader.current_sl_price, Some(1950.0));
 
         // 2. Cố tình lùi/nới lỏng SL về 1920 -> BỊ MONOTONIC RATCHET CHẶN ĐỨNG! SL vẫn giữ 1950
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1920.0), new_tp_price: None }, 2010.0, 1600000120, 2, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1920.0), new_tp_price: None }, 2010.0, 1600000120, 2, None);
         assert_eq!(trader.current_sl_price, Some(1950.0), "Monotonic Ratchet Guard phải giữ mức SL chặt hơn (1950.0)!");
 
         // 3. Cố tình xóa sổ SL với None -> BỊ NAKED POSITION GUARD CHẶN ĐỨNG! SL vẫn giữ 1950
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: None, new_tp_price: None }, 2010.0, 1600000180, 3, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: None, new_tp_price: None }, 2010.0, 1600000180, 3, None);
         assert_eq!(trader.current_sl_price, Some(1950.0), "Naked Position Guard phải giữ nguyên SL không cho xóa sổ!");
 
         // 4. Siết tiếp SL lên 1980 -> Hợp lệ, SL lên 1980
-        trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1980.0), new_tp_price: None }, 2030.0, 1600000240, 4, None);
+        let _ = trader.process_action(Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(1980.0), new_tp_price: None }, 2030.0, 1600000240, 4, None);
         assert_eq!(trader.current_sl_price, Some(1980.0));
     }
 
@@ -1092,7 +1165,7 @@ mod tests {
 
         // Long tại 2000, SL = 1950, TP = 2050
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1950.0), tp_price: Some(2050.0) });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None }, 2000.0, 1600000000, 0, None);
 
         // Nến biến động cực mạnh quét cả TP (2060 > 2050) và SL (1940 < 1950).
         // Giá Open = 2045 (rất gần TP 2050, cách chỉ 5 điểm, trong khi cách SL 95 điểm).
@@ -1124,7 +1197,7 @@ mod tests {
 
         // Mở Long tại 2000, SL 1900, TP 2200
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(1900.0), tp_price: Some(2200.0) });
-        trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: Some("TREND_PB".to_string()) }, 2000.0, 1600000000, 0, None);
+        let _ = trader.process_action(Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: Some("TREND_PB".to_string()) }, 2000.0, 1600000000, 0, None);
 
         // Nến 1: Giá tăng lên High 2100, Low 1980 (MFE = +5%, MAE = -1%)
         let candle1 = crate::models::models::Candle {
@@ -1179,7 +1252,7 @@ mod tests {
 
         // Mở Long tại 50000, SL 49000
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(49000.0), tp_price: None });
-        trader.process_action(
+        let _ = trader.process_action(
             Action::Buy { size: 0.1, limit: None, stop: None, policy, tag: Some("TEST".to_string()) },
             50000.0,
             1600000000,
@@ -1210,7 +1283,7 @@ mod tests {
 
         // Memecoin giá $0.00001000, SL ban đầu $0.00000950
         let policy = Some(RiskPolicy::FixedPrice { sl_price: Some(0.00000950), tp_price: None });
-        trader.process_action(
+        let _ = trader.process_action(
             Action::Buy { size: 1.0, limit: None, stop: None, policy, tag: None },
             0.00001000,
             1600000000,
@@ -1219,7 +1292,7 @@ mod tests {
         );
 
         // Siết SL lên $0.00000980 -> Hợp lệ
-        trader.process_action(
+        let _ = trader.process_action(
             Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(0.00000980), new_tp_price: None },
             0.00001050,
             1600000060,
@@ -1229,7 +1302,7 @@ mod tests {
         assert_eq!(trader.current_sl_price, Some(0.00000980));
 
         // Cố tình lùi SL về $0.00000960 (chênh 2e-7 << 1e-4 cũ) -> PHẢI bị Monotonic Ratchet chặn đứng!
-        trader.process_action(
+        let _ = trader.process_action(
             Action::UpdateTradeSlTp { trade_id: 0, new_sl_price: Some(0.00000960), new_tp_price: None },
             0.00001020,
             1600000120,
@@ -1249,14 +1322,14 @@ mod tests {
         let mut trader = PaperTrader::new("ETHUSDT".to_string(), 1000.0, 0.0);
 
         // 1. Trường hợp pnl > 0.0: PHẢI ghi nhận StrategySignalClose (không đoán mò TrailingTakeProfit)
-        trader.process_action(
+        let _ = trader.process_action(
             Action::Buy { size: 1.0, limit: None, stop: None, policy: None, tag: Some("TREND_PB".to_string()) },
             2000.0,
             1600000000,
             0,
             None,
         );
-        trader.process_action(
+        let _ = trader.process_action(
             Action::ClosePosition { portion: 1.0 },
             2100.0,
             1600000300,
@@ -1269,14 +1342,14 @@ mod tests {
         assert_ne!(trader.closed_trades[0].exit_reason, ExitReason::TrailingTakeProfit);
 
         // 2. Trường hợp pnl <= 0.0: PHẢI ghi nhận StrategySignalClose (không đoán mò StagnantDecay)
-        trader.process_action(
+        let _ = trader.process_action(
             Action::Sell { size: 1.0, limit: None, stop: None, policy: None, tag: Some("RANGE_OSC".to_string()) },
             2100.0,
             1600000600,
             10,
             None,
         );
-        trader.process_action(
+        let _ = trader.process_action(
             Action::ClosePosition { portion: 1.0 },
             2150.0,
             1600000900,
@@ -1308,7 +1381,7 @@ mod tests {
 
         // Chạy đầy đủ luồng PaperTrader trên giá Memecoin sub-cent để đảm bảo các hàm log không panic/mất dữ liệu
         let mut trader = PaperTrader::new("1000PEPEUSDT".to_string(), 1000.0, 0.0);
-        trader.process_action(
+        let _ = trader.process_action(
             Action::Buy { size: 1.0, limit: None, stop: None, policy: None, tag: Some("MOM_IGN".to_string()) },
             pepe_entry,
             1600000000,
@@ -1317,7 +1390,7 @@ mod tests {
         );
         trader.log_cumulative_report(pepe_exit, "1m");
         trader.log_all_trades(pepe_exit);
-        trader.process_action(Action::ClosePosition { portion: 1.0 }, pepe_exit, 1600000060, 1, None);
+        let _ = trader.process_action(Action::ClosePosition { portion: 1.0 }, pepe_exit, 1600000060, 1, None);
         trader.log_all_trades(pepe_exit);
         trader.log_final_summary(pepe_exit);
 
@@ -1331,6 +1404,91 @@ mod tests {
             helios::telemetry::format_adaptive_price(trader.closed_trades[0].exit_price),
             "0.00001120"
         );
+    }
+
+    #[test]
+    fn test_paper_close_to_flat_reversal_waits_next_bar() {
+        use ferro_trade::broker::policies::RiskPolicy;
+        let mut trader = PaperTrader::new("BTCUSDT".to_string(), 1000.0, 0.0004);
+        let long_policy = Some(RiskPolicy::FixedPrice {
+            sl_price: Some(95.0),
+            tp_price: None,
+        });
+        let open_res = trader
+            .process_action(
+                Action::Buy {
+                    size: 1.0,
+                    limit: None,
+                    stop: None,
+                    policy: long_policy,
+                    tag: Some("TREND_PB".to_string()),
+                },
+                100.0,
+                1_600_000_000,
+                1,
+                None,
+            )
+            .unwrap();
+        assert_eq!(open_res, OrderExecutionOutcome::Executed);
+        assert_eq!(trader.position_type, PositionType::Long);
+
+        // Nhận tín hiệu Sell ngược chiều -> CHỈ đóng Long về Flat (không mở Short cùng nến)
+        let short_policy = Some(RiskPolicy::FixedPrice {
+            sl_price: Some(110.0),
+            tp_price: None,
+        });
+        let rev_res = trader
+            .process_action(
+                Action::Sell {
+                    size: 1.0,
+                    limit: None,
+                    stop: None,
+                    policy: short_policy,
+                    tag: Some("REVERSAL".to_string()),
+                },
+                105.0,
+                1_600_000_060,
+                2,
+                None,
+            )
+            .unwrap();
+        assert_eq!(rev_res, OrderExecutionOutcome::Executed);
+        assert_eq!(trader.position_type, PositionType::None);
+        assert_eq!(trader.closed_trades.len(), 1);
+        assert_eq!(trader.closed_trades[0].exit_reason, ExitReason::StrategySignalClose);
+    }
+
+    #[test]
+    fn test_paper_vetoed_when_sl_collides_with_exec_price() {
+        use ferro_trade::broker::policies::RiskPolicy;
+        let mut coarse_spec = AssetSpec::for_unit_test("COARSE");
+        coarse_spec.tick_size = 1.0;
+        coarse_spec.step_size = 0.001;
+        coarse_spec.min_qty = 0.001;
+
+        let mut trader = PaperTrader::new_with_spec("COARSE".to_string(), 100.0, 0.0004, coarse_spec);
+        let policy = Some(RiskPolicy::FixedPrice {
+            sl_price: Some(100.1),
+            tp_price: None,
+        });
+        let outcome = trader
+            .process_action(
+                Action::Buy {
+                    size: 1.0,
+                    limit: None,
+                    stop: None,
+                    policy,
+                    tag: Some("TIGHT_SL".to_string()),
+                },
+                100.2,
+                1_600_000_000,
+                1,
+                None,
+            )
+            .unwrap();
+        assert!(matches!(outcome, OrderExecutionOutcome::Vetoed { .. }));
+        assert_eq!(trader.position_type, PositionType::None);
+        assert_eq!(trader.equity, 100.0);
     }
 }
 
