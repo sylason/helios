@@ -25,7 +25,6 @@
 use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
 use crate::config::HeliosConfigV3;
 use crate::matrix::MarketMatrixV3;
-use crate::risk::RiskManager;
 use crate::sensors::normalizer::sat_unbounded;
 use crate::sensors::HeliosSensors;
 use ferro_trade::strategy::TickContext;
@@ -75,7 +74,6 @@ impl TacticalScanner for ReversalScanner {
         let kama_mid = sensors.kama_reversal.get(i).copied().unwrap_or(f64::NAN);
         let kama_atr = sensors.kama_reversal_atr.get(i).copied().unwrap_or(f64::NAN);
         let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
-        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         // Chốt <= 1e-12 thay cho .max(1e-5) / 1e-6 để bảo toàn độ chính xác cho token giá siêu nhỏ ($0.000010)
         if !open.is_finite()
@@ -96,8 +94,6 @@ impl TacticalScanner for ReversalScanner {
             || kama_atr <= 0.0
             || !atr_signal.is_finite()
             || atr_signal <= 0.0
-            || !atr_sl.is_finite()
-            || atr_sl <= 0.0
         {
             return None;
         }
@@ -242,39 +238,22 @@ impl TacticalScanner for ReversalScanner {
             return None;
         }
 
-        // Neo SL ngoài cực trị của cả cụm 2 nến (i và i - 1) bằng `atr_sl` độc quyền Tầng Risk
-        let wick_buffer = atr_sl * rev_cfg.wick_sl_buffer_atr.clamp(0.10, 2.50);
-        let (signal_type, raw_sl) = if is_long {
-            (SignalType::Long, low.min(prev_low) - wick_buffer)
+        // Neo Stop Loss cấu trúc thuần ngoài cực trị cụm 2 nến (i và i - 1).
+        // Tầng Risk (`InitialSlResolver`) sẽ cộng `sl_buffer_atr * atr_sl` và áp `SL_Floor`/`SL_Ceiling`;
+        // Arbiter kiểm tra `min_rr_ratio` sau khi giải quyết `Initial SL`.
+        let (signal_type, sl_anchor) = if is_long {
+            (SignalType::Long, low.min(prev_low))
         } else {
-            (SignalType::Short, high.max(prev_high) + wick_buffer)
+            (SignalType::Short, high.max(prev_high))
         };
-        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
-        let sanitized_sl = RiskManager::sanitize_structural_sl(
-            is_long,
-            close,
-            raw_sl,
-            min_sl_pct,
-            wick_buffer,
-        );
-
-        // NOTE: Giữ kiểm tra hình học R:R thích nghi (DNA) vì Arbiter::ev_hurdle chỉ kiểm tra |TP - Price| / Price
-        let min_rr = rev_cfg.min_rr_ratio.clamp(0.50, 2.50);
-        let tp_dist = if is_long { kama_mid - close } else { close - kama_mid };
-        let sl_dist = if is_long { close - sanitized_sl } else { sanitized_sl - close };
-        if !sl_dist.is_finite() || sl_dist <= 1e-12 || !tp_dist.is_finite() || tp_dist <= 0.0 {
-            return None;
-        }
-        if (tp_dist / sl_dist) < min_rr {
-            return None;
-        }
 
         Some(Proposal {
             signal_type,
             raw_score,
             scanner_id: self.id(),
-            suggested_sl: Some(sanitized_sl),
+            sl_anchor: Some(sl_anchor),
             suggested_tp: Some(kama_mid),
+            min_rr_ratio: Some(rev_cfg.min_rr_ratio),
         })
     }
 }

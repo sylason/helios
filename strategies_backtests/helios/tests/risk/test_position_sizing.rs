@@ -11,27 +11,33 @@ use ferro_trade::data::{DataView, RawDataCache};
 use ferro_trade::strategy::TickContext;
 
 use helios::arbiter::{ArbiterDecision, AuctionCandidate, AuctionStatus, Proposal, ScannerId, SignalType};
-use helios::config::{HeliosConfigV3, RiskBaseParams};
+use helios::config::{HeliosConfigV3, RiskBaseParams, RiskStopParams};
 use helios::matrix::MarketMatrixV3;
-use helios::risk::{RiskManager, SlValidationResult};
+use helios::risk::{
+    EntryPreparationResult, EntryRejectReason, InitialSlVetoReason, RiskManager, SizingResult,
+    SlValidationResult,
+};
 use helios::strategy::sensors::HeliosSensors;
 use helios::telemetry::DecisionCardFormatter;
 
 fn base_risk(lev: f64, mmr: f64) -> RiskBaseParams {
     RiskBaseParams {
+        risk_per_trade_pct: 0.015,
+        max_margin_pct: 0.25,
         leverage: lev,
-        maintenance_margin_rate: mmr,
+        min_order_usd: 21.0,
         taker_fee_rate: 0.0004,
         slippage_allowance_pct: 0.0002,
-        liquidation_buffer_ratio: 0.15,
-        max_margin_pct: 0.25,
-        min_order_usd: 21.0,
         live_spread_pct: 0.0,
         exchange_min_sl_pct: 0.0,
+        maintenance_margin_rate: mmr,
+        liquidation_buffer_ratio: 0.15,
         max_notional_usd: 0.0,
         max_effective_leverage: 0.0,
-        defense_scale: 1.0,
-        max_margin_loss_ratio: 0.0,
+        sl_floor_atr_mult: 1.0,
+        sl_floor_friction_mult: 2.5,
+        sl_ceiling_atr_mult: 5.0,
+        max_sl_price_pct: 0.05,
     }
 }
 
@@ -148,164 +154,179 @@ fn test_validate_structural_sl_directional_and_inverted() {
 }
 
 #[test]
-fn test_sanitize_structural_sl_exhaustive_including_micro_token() {
-    let entry_price = 100.0;
-    let min_dist = 0.002;
-    let fallback_buffer = 0.50;
-
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 99.0, min_dist, fallback_buffer), 99.0);
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 99.95, min_dist, fallback_buffer), 99.80);
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 100.0, min_dist, fallback_buffer), 99.50);
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, 105.0, min_dist, fallback_buffer), 99.50);
-    assert_eq!(RiskManager::sanitize_structural_sl(true, entry_price, f64::NAN, min_dist, fallback_buffer), 99.50);
-
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 101.0, min_dist, fallback_buffer), 101.0);
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 100.05, min_dist, fallback_buffer), 100.20);
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 100.0, min_dist, fallback_buffer), 100.50);
-    assert_eq!(RiskManager::sanitize_structural_sl(false, entry_price, 95.0, min_dist, fallback_buffer), 100.50);
-
-    // Token mệnh giá siêu nhỏ ($0.000010): không panic min > max hay bị ép sai sàn
-    let micro_price = 0.000010;
-    let micro_sl = RiskManager::sanitize_structural_sl(true, micro_price, 0.0000095, 0.001, 0.0000005);
-    assert!((micro_sl - 0.0000095).abs() < 1e-12);
-}
-
-#[test]
-fn test_clamp_sl_price_returns_none_on_kamikaze_and_bounds_safe() {
-    // 1. 20x Crypto: safe_liq = (0.05 - 0.01 - 0.001) * 0.85 = 0.03315
+fn test_initial_sl_resolver_floor_ceiling_chasing_and_micro_token() {
     let rb = base_risk(20.0, 0.01);
-    let price = 2000.0;
-    let clamped = RiskManager::clamp_sl_price(price, 1800.0, true, &rb).expect("20x hợp lệ");
-    let expected = price * (1.0 - 0.03315);
-    assert!((clamped - expected).abs() < 1e-6);
+    let mut stop_cfg = RiskStopParams::default();
+    stop_cfg.sl_buffer_atr = 0.50;
 
-    // Quá sát entry (< min_sl 0.10%) bị đẩy ra min_sl
-    let clamped_min = RiskManager::clamp_sl_price(price, 1999.5, true, &rb).expect("20x hợp lệ");
-    assert!((clamped_min - price * (1.0 - 0.0010)).abs() < 1e-6);
+    let entry = 100.0;
+    let atr_sl = 0.50; // atr_pct = 0.50%, SL_Floor = 0.50%, SL_Ceiling = min(2.50%, 5%, 3.315%) = 2.50%
 
-    // 2. Spot 1x: SL cách 10% giữ nguyên, SL > 99% bị kẹp về 99%
-    let spot = base_risk(1.0, 0.0);
-    assert_eq!(RiskManager::clamp_sl_price(100.0, 90.0, true, &spot), Some(90.0));
-    assert!((RiskManager::clamp_sl_price(100.0, 0.5, true, &spot).unwrap() - 1.0).abs() < 1e-9);
+    // 1. Anchor hợp lệ trong [SL_Floor, SL_Ceiling]: anchor = 99.0, buffer = 0.25 -> SL = 98.75 (was_widened_to_floor = false)
+    let ok = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(99.0), &rb, &stop_cfg)
+        .expect("Anchor hợp lệ phải được duyệt");
+    assert!(!ok.was_widened_to_floor);
+    assert!((ok.sl_price - 98.75).abs() < 1e-12);
 
-    // 3. Kamikaze 100x MMR 1.0% -> PHẢI trả về None (không tự bịa SL!)
-    let kamikaze = base_risk(100.0, 0.01);
-    assert_eq!(RiskManager::clamp_sl_price(2000.0, 1998.0, true, &kamikaze), None);
+    // 2. Anchor quá sát (< SL_Floor 0.50%): anchor = 99.95 -> raw 99.70 (0.30%) -> nới lên 99.50 (was_widened_to_floor = true)
+    let widened = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(99.95), &rb, &stop_cfg)
+        .expect("SL hẹp phải được nới ra SL_Floor");
+    assert!(widened.was_widened_to_floor);
+    assert!((widened.sl_price - 99.50).abs() < 1e-12);
+
+    // 3. Không cắt cụt SL vượt trần đuổi giá (> SL_Ceiling 2.50% và < safe_liq 3.315%) -> ChasingExceedsCeiling
+    let chase = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(97.0), &rb, &stop_cfg);
+    assert!(matches!(chase, Err(InitialSlVetoReason::ChasingExceedsCeiling { .. })));
+
+    // 4. Vượt safe_liq_dist (3.315%) -> LiquidationRisk
+    let liq = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(96.0), &rb, &stop_cfg);
+    assert!(matches!(liq, Err(InitialSlVetoReason::LiquidationRisk { .. })));
+
+    // 5. Anchor sai phía (Long: anchor > entry, Short: anchor < entry) -> InvalidPriceOrAnchor
+    assert_eq!(
+        RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(100.5), &rb, &stop_cfg),
+        Err(InitialSlVetoReason::InvalidPriceOrAnchor)
+    );
+    assert_eq!(
+        RiskManager::resolve_initial_sl(false, entry, atr_sl, Some(99.5), &rb, &stop_cfg),
+        Err(InitialSlVetoReason::InvalidPriceOrAnchor)
+    );
+    assert_eq!(
+        RiskManager::resolve_initial_sl(true, entry, 0.0, Some(99.0), &rb, &stop_cfg),
+        Err(InitialSlVetoReason::InvalidPriceOrAnchor)
+    );
+
+    // 6. Bão nhỏ làm SL_Floor (2.5x friction = 0.25%) > SL_Ceiling (5.0 * 0.04% = 0.20%) -> StormFloorExceedsCeiling
+    let storm = RiskManager::resolve_initial_sl(true, entry, 0.04, Some(99.85), &rb, &stop_cfg);
+    assert!(matches!(storm, Err(InitialSlVetoReason::StormFloorExceedsCeiling { .. })));
+
+    // 7. sl_anchor = None -> fallback base_sl_atr * atr_sl (2.0 * 0.50 = 1.00 -> SL = 99.0)
+    let fallback = RiskManager::resolve_initial_sl(true, entry, atr_sl, None, &rb, &stop_cfg)
+        .expect("Fallback None phải dùng base_sl_atr * atr_sl");
+    assert!((fallback.sl_price - 99.0).abs() < 1e-12);
+
+    // 8. Token mệnh giá siêu nhỏ ($0.000010) giữ độ chính xác 1e-12
+    let micro_price = 0.000010;
+    let micro_res = RiskManager::resolve_initial_sl(
+        true,
+        micro_price,
+        0.0000001,
+        Some(0.0000099),
+        &rb,
+        &stop_cfg,
+    )
+    .expect("Token sub-cent phải hoạt động chính xác");
+    assert!((micro_res.sl_price - 0.00000985).abs() < 1e-12);
 }
 
 #[test]
-fn test_dynamic_risk_parity_after_friction_and_caps() {
+fn test_equity_risk_parity_sizing_below_min_notional_and_fail_closed() {
     let equity = 1000.0;
     let price = 100.0;
 
-    // [H-V2-01 & H-V3-14]: Mặc định maintenance_margin_rate == 0.0 và max_margin_loss_ratio == 0.20 (PA S2 Non-DNA)
+    // 1. Mặc định M1: risk_per_trade_pct = 0.015, max_margin_pct = 0.10, maintenance_margin_rate = 0.0
     let default_rb = RiskBaseParams::default();
+    assert!((default_rb.risk_per_trade_pct - 0.015).abs() < 1e-12);
+    assert!((default_rb.max_margin_pct - 0.10).abs() < 1e-12);
     assert_eq!(default_rb.maintenance_margin_rate, 0.0);
-    assert!((default_rb.max_margin_loss_ratio - 0.20).abs() < 1e-12);
-    let mut default_100x = default_rb.clone();
-    default_100x.leverage = 100.0;
-    assert!(
-        RiskManager::calculate_safe_sl_distance(&default_100x).is_some(),
-        "Default MMR=0.0 phải cho phép 100x không bị đóng băng!"
-    );
 
-    // [H-V3-14 PA S2 Non-DNA]: Mặc định max_margin_loss_ratio = 0.20 bóp mượt Size khi SL rộng (như #016 SL 2.0% ở 20x)
-    // Equity $1000, cọc chuẩn 10% = $100 -> trần lỗ = $20 (2% tổng ví).
-    // SL 2.0% + friction 0.1% = 2.1% -> target_notional = $20 / 0.021 = $952.38 (< $2000 chuẩn) -> size = 952.38 / 20000 = 0.047619
-    let size_wide_default = RiskManager::calculate_dynamic_size(1000.0, 100.0, 98.0, &default_rb);
-    assert!(size_wide_default > 0.0 && size_wide_default < default_rb.max_margin_pct);
-    let actual_loss_wide = (1000.0 * size_wide_default * default_rb.leverage) * (0.02 + 0.001);
-    assert!((actual_loss_wide - 20.0).abs() < 1e-9, "Van PA S2 mặc định 0.20 phải giữ lỗ đúng $20 (2% ví), nhận {}", actual_loss_wide);
-    // Cú sập lớn trên ví nhỏ ($60, cọc $6 -> trần lỗ $1.20): SL 8% + 0.1% = 8.1% -> notional $14.81 < min_order_usd $21 -> tự hủy (0.0)!
-    assert_eq!(
-        RiskManager::calculate_dynamic_size(60.0, 100.0, 92.0, &default_rb),
-        0.0,
-        "Van PA S2 mặc định 0.20 phải tự hủy lệnh khi notional sau bóp tụt dưới min_order_usd ($21)!"
-    );
+    // 2. Equity Risk-Parity: equity=$1000, risk=1.5% ($15), SL=2.0%, friction=0.1% -> total=2.1%
+    //    target_notional = $15 / 0.021 = $714.285714 (< max_margin $2000) -> size = 714.285714 / 20000
+    let res_wide = RiskManager::calculate_position_size(equity, price, 98.0, &default_rb);
+    match res_wide {
+        SizingResult::Sized {
+            size_fraction,
+            target_notional,
+            was_capped_by_margin,
+        } => {
+            assert!(!was_capped_by_margin);
+            let actual_loss = target_notional * (0.02 + 0.001);
+            assert!((actual_loss - 15.0).abs() < 1e-9, "Lỗ chuẩn tại SL+friction phải đúng $15 (1.5% ví), nhận {}", actual_loss);
+            assert!((size_fraction - target_notional / (equity * default_rb.leverage)).abs() < 1e-12);
+        }
+        other => panic!("Kỳ vọng Sized cho SL 2%, nhận {:?}", other),
+    }
 
-    // Kịch bản A [H-V2-11 PA 3-Safe — van TẮT (max_margin_loss_ratio == 0.0)]:
-    // Đánh đúng equity * max_margin_pct * leverage = 1000 * 0.25 * 20 = $5000 -> size_fraction = 0.25
-    let mut rb = base_risk(20.0, 0.01);
-    rb.max_margin_pct = 0.25;
-    rb.max_margin_loss_ratio = 0.0;
-    rb.min_order_usd = 21.0;
-    let size_a = RiskManager::calculate_dynamic_size(equity, price, 99.10, &rb);
-    assert!((size_a - 0.25).abs() < 1e-9, "PA 3-Safe (van tắt) phải đánh đúng max_margin_pct 0.25, nhận {}", size_a);
+    // 3. Cầu chì max_margin_pct kẹp trần cho SL hẹp: SL=0.4%, total=0.5% -> risk_notional=$3000 > max_margin=$2000 -> cap $2000 (0.10)
+    let res_tight = RiskManager::calculate_position_size(equity, price, 99.6, &default_rb);
+    assert!(matches!(
+        res_tight,
+        SizingResult::Sized { size_fraction, target_notional, was_capped_by_margin: true }
+        if (size_fraction - 0.10).abs() < 1e-12 && (target_notional - 2000.0).abs() < 1e-9
+    ));
 
-    // Kịch bản B [H-V2-11 PA 3-Safe — van BẬT (max_margin_loss_ratio == 0.08 của tiền cọc $250 = $20)]:
-    // SL cách 0.90%, friction = 0.10% -> total_risk_dist = 1.00%
-    // max_loss_usd = $250 * 0.08 = $20 -> target_notional = $20 / 0.01 = $2000 -> size_fraction = 0.10
-    rb.max_margin_loss_ratio = 0.08;
-    let size_b1 = RiskManager::calculate_dynamic_size(equity, price, 99.10, &rb);
-    assert!((size_b1 - 0.10).abs() < 1e-9, "Size B1 (van 8% cọc) phải là 0.10, nhận {}", size_b1);
-    let actual_loss_b1 = (equity * size_b1 * rb.leverage) * (0.009 + 0.001);
-    assert!((actual_loss_b1 - 20.0).abs() < 1e-9);
+    // 4. BelowMinNotional: ví nhỏ $60, risk 1.5% ($0.90), SL=5.0%, total=5.1% -> notional=$17.65 < $21.0 -> KHÔNG upsize!
+    let res_small = RiskManager::calculate_position_size(60.0, price, 95.0, &default_rb);
+    assert!(matches!(
+        res_small,
+        SizingResult::Rejected(EntryRejectReason::BelowMinNotional { target_notional, min_order_usd })
+        if target_notional < 21.0 && (min_order_usd - 21.0).abs() < 1e-12
+    ));
+    assert_eq!(RiskManager::calculate_dynamic_size(60.0, price, 95.0, &default_rb), 0.0);
 
-    // Khi live_spread tăng mạnh làm friction tăng -> van tự bóp size lại để giữ trần lỗ $20
-    rb.live_spread_pct = 0.0012; // friction = 2*0.0004 + 0.0012 = 0.0020; total = 0.0110
-    let size_b2 = RiskManager::calculate_dynamic_size(equity, price, 99.10, &rb);
-    assert!(size_b2 < size_b1);
-    let actual_loss_b2 = (equity * size_b2 * rb.leverage) * (0.009 + 0.002);
-    assert!((actual_loss_b2 - 20.0).abs() < 1e-9);
-
-    // Kịch bản C: Spot 1x với max_margin_pct = 1.0 PHẢI bị khóa cứng <= 0.99 (tránh bug ferro_trade unit vs fraction)
+    // 5. Spot 1x với max_margin_pct = 0.99 & risk_per_trade_pct = 0.50 -> khóa trần <= 0.99
     let mut spot_rb = base_risk(1.0, 0.0);
-    spot_rb.max_margin_pct = 1.0;
+    spot_rb.max_margin_pct = 0.99;
+    spot_rb.risk_per_trade_pct = 0.50;
     spot_rb.min_order_usd = 0.0;
     let spot_size = RiskManager::calculate_dynamic_size(1000.0, 100.0, 99.0, &spot_rb);
-    assert!(spot_size <= 0.99 + 1e-12 && spot_size > 0.98, "Spot size phải <= 0.99, thực tế {}", spot_size);
+    assert!(spot_size <= 0.99 + 1e-12 && spot_size > 0.98);
 
-    // Kịch bản D: Forex 500x với min_order_usd = 0.0 và SL 0.04% + van 2% tiền cọc ($500 * 0.02 = $10)
-    // total = 0.04% + 0.01% = 0.05% -> notional = $20,000 -> margin $40 (0.04)
+    // 6. Forex 500x (min_order_usd = 0.0, 0 fee, spread 0.01%), SL 0.04% + risk 1.5% ($15) -> total 0.05% -> notional $30,000 -> size 0.06
     let mut fx_rb = base_risk(500.0, 0.0);
     fx_rb.taker_fee_rate = 0.0;
     fx_rb.slippage_allowance_pct = 0.0;
-    fx_rb.live_spread_pct = 0.0001; // 0.01%
+    fx_rb.live_spread_pct = 0.0001;
     fx_rb.min_order_usd = 0.0;
     fx_rb.max_margin_pct = 0.50;
-    fx_rb.max_margin_loss_ratio = 0.02;
     let fx_size = RiskManager::calculate_dynamic_size(1000.0, 1.0, 0.9996, &fx_rb);
-    assert!((fx_size - 0.04).abs() < 1e-6, "Forex size phải là 0.04, nhận {}", fx_size);
+    assert!((fx_size - 0.06).abs() < 1e-6, "Forex size phải là 0.06, nhận {}", fx_size);
 
-    // Kịch bản E: Trần max_effective_leverage & max_notional_usd & defense_scale
+    // 7. Trần max_effective_leverage & max_notional_usd
     let mut capped = base_risk(20.0, 0.01);
     capped.max_margin_pct = 0.50;
+    capped.risk_per_trade_pct = 0.50;
     capped.max_effective_leverage = 2.0; // Max notional $2000 trên $1000 -> size 0.10
     assert!((RiskManager::calculate_dynamic_size(1000.0, 100.0, 99.5, &capped) - 0.10).abs() < 1e-9);
     capped.max_notional_usd = 1000.0; // Giới hạn tiếp về $1000 -> size 0.05
     assert!((RiskManager::calculate_dynamic_size(1000.0, 100.0, 99.5, &capped) - 0.05).abs() < 1e-9);
 
-    // Kịch bản F [H-V2-05 & H-V2-11]: Capital Starvation, Fail-Closed & IEEE 754 NaN/Inf resilience
+    // 8. Fail-Closed [H-V2-05]: equity/price/SL/leverage/max_margin_pct/risk_per_trade_pct bất hợp lệ -> Rejected(InvalidInputs) / 0.0
     let normal_rb = base_risk(20.0, 0.01);
-    // Equity $4 * 0.25 * 20 = $20 < min_order_usd $21 -> 0.0
-    assert_eq!(RiskManager::calculate_dynamic_size(4.0, price, 95.0, &normal_rb), 0.0);
     assert_eq!(RiskManager::calculate_dynamic_size(f64::NAN, price, 99.0, &normal_rb), 0.0);
     assert_eq!(RiskManager::calculate_dynamic_size(equity, f64::NAN, 99.0, &normal_rb), 0.0);
     assert_eq!(RiskManager::calculate_dynamic_size(equity, price, f64::NAN, &normal_rb), 0.0);
     assert_eq!(RiskManager::calculate_dynamic_size(f64::INFINITY, price, 99.0, &normal_rb), 0.0);
 
-    // Fail-Closed [H-V2-05]: max_margin_pct <= 0 / NaN hoặc leverage <= 0 / NaN -> 0.0 / None (không bịa 0.10 hay 1.0)
-    for bad_margin in [0.0, -0.10, f64::NAN, f64::INFINITY] {
+    for bad_risk in [0.0, -0.01, 1.0, 1.5, f64::NAN, f64::INFINITY] {
+        let mut bad_rb = normal_rb.clone();
+        bad_rb.risk_per_trade_pct = bad_risk;
+        assert_eq!(
+            RiskManager::calculate_position_size(equity, price, 99.0, &bad_rb),
+            SizingResult::Rejected(EntryRejectReason::InvalidInputs)
+        );
+    }
+    for bad_margin in [0.0, -0.10, 1.0, 1.5, f64::NAN, f64::INFINITY] {
         let mut bad_rb = normal_rb.clone();
         bad_rb.max_margin_pct = bad_margin;
-        assert_eq!(RiskManager::calculate_dynamic_size(equity, price, 99.0, &bad_rb), 0.0);
+        assert_eq!(
+            RiskManager::calculate_position_size(equity, price, 99.0, &bad_rb),
+            SizingResult::Rejected(EntryRejectReason::InvalidInputs)
+        );
     }
     for bad_lev in [0.0, -5.0, f64::NAN, f64::INFINITY] {
         let mut bad_rb = normal_rb.clone();
         bad_rb.leverage = bad_lev;
-        assert_eq!(RiskManager::calculate_dynamic_size(equity, price, 99.0, &bad_rb), 0.0);
+        assert_eq!(
+            RiskManager::calculate_position_size(equity, price, 99.0, &bad_rb),
+            SizingResult::Rejected(EntryRejectReason::InvalidInputs)
+        );
         assert!(RiskManager::calculate_safe_sl_distance(&bad_rb).is_none());
-    }
-    // Fail-Closed [H-V2-11]: max_margin_loss_ratio < 0 / >= 1.0 / NaN -> 0.0
-    for bad_ratio in [-0.1, 1.0, 1.5, f64::NAN, f64::INFINITY] {
-        let mut bad_rb = normal_rb.clone();
-        bad_rb.max_margin_loss_ratio = bad_ratio;
-        assert_eq!(RiskManager::calculate_dynamic_size(equity, price, 99.0, &bad_rb), 0.0);
     }
 }
 
 #[test]
-fn test_prepare_entry_order_and_telemetry_card_precision() {
+fn test_prepare_entry_order_tp_a_fail_closed_and_telemetry_card_precision() {
     let len = 5;
     let micro_price = 0.000010;
     let raw_cache = RawDataCache {
@@ -316,7 +337,7 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
         close: Arc::new(vec![micro_price; len]),
         volume: Arc::new(vec![1_000_000.0; len]),
         custom_columns: HashMap::new(),
-            base_bar_ns: 60_000_000_000,
+        base_bar_ns: 60_000_000_000,
     };
     let data_view = DataView::new(raw_cache);
     let indicator_manager = IndicatorManager::new();
@@ -345,16 +366,16 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
     matrix.chaos_index = Arc::new(vec![0.2; len]);
     matrix.squeeze_intensity = Arc::new(vec![0.3; len]);
 
-    // 1. Trường hợp chuẩn trên token $0.000010: SL cách 2% (< safe_liq 3.315%) -> duyệt sạch, không clamp
+    // 1. Trường hợp chuẩn trên token $0.000010 với final_tp = None -> Approved, tp_price = None
     let decision_ok = ArbiterDecision {
         is_approved: true,
         final_signal: Some(SignalType::Long),
-        winning_scanner: Some(ScannerId::TrendPullback),
+        winning_scanner: Some(ScannerId::MomentumIgnition),
         final_confidence: 0.85,
         final_sl: Some(0.0000098),
         final_tp: None,
         auction_ledger: vec![AuctionCandidate {
-            scanner_id: ScannerId::TrendPullback,
+            scanner_id: ScannerId::MomentumIgnition,
             signal_type: Some(SignalType::Long),
             raw_score: 0.85,
             confidence: 0.85,
@@ -364,62 +385,105 @@ fn test_prepare_entry_order_and_telemetry_card_precision() {
         ..ArbiterDecision::default()
     };
 
-    let plan = RiskManager::prepare_entry_order(&config, &decision_ok, &tick, &sensors, false)
-        .expect("Lệnh hợp lệ trên token $0.000010 phải được duyệt!");
-    assert!(!plan.was_sl_clamped_to_liq);
+    let plan = match RiskManager::prepare_entry_order(&config, &decision_ok, &tick, false) {
+        EntryPreparationResult::Approved(p) => p,
+        other => panic!("Lệnh hợp lệ trên token $0.000010 phải được duyệt, nhận {:?}", other),
+    };
+    assert!(!plan.was_sl_widened_to_floor);
     assert!((plan.initial_sl - 0.0000098).abs() < 1e-12);
+    assert!(matches!(
+        plan.policy,
+        ferro_trade::broker::policies::RiskPolicy::FixedPrice { tp_price: None, .. }
+    ));
 
-    // Kiểm tra DecisionCard hiển thị đúng notional USD (= equity * size * lev)
+    // Kiểm tra DecisionCard hiển thị đúng notional USD và giá sub-cent
     let card = DecisionCardFormatter::format_approved_card(
         &tick, &sensors, &matrix, plan.signal, &decision_ok,
         plan.entry_price, plan.initial_sl, plan.size_fraction, plan.leverage, None,
     );
     let expected_notional = tick.equity * plan.size_fraction * plan.leverage;
-    assert!(
-        card.contains(&format!("(${:.2})", expected_notional)),
-        "Thẻ telemetry phải hiển thị đúng Notional USD (${:.2}) thay vì size * price!\n{}",
-        expected_notional, card
-    );
-    assert!(
-        card.contains("Entry: 0.00001000") && card.contains("Initial SL: 0.00000980"),
-        "Thẻ telemetry phải hiển thị chính xác giá sub-cent (không bị làm tròn 0.00)!\n{}",
-        card
-    );
+    assert!(card.contains(&format!("(${:.2})", expected_notional)));
+    assert!(card.contains("Entry: 0.00001000") && card.contains("Initial SL: 0.00000980"));
 
-    // 2. Trường hợp SL sâu vượt safe_liq -> bị kẹp về safe_liq và bật cờ was_sl_clamped_to_liq
-    let mut decision_deep = decision_ok.clone();
-    decision_deep.final_sl = Some(0.0000050); // cách 50%
-    decision_deep.final_tp = Some(0.0000120); // Cách B: dù có final_tp, policy vẫn thả nổi tp_price: None
-    let clamped_plan = RiskManager::prepare_entry_order(&config, &decision_deep, &tick, &sensors, false)
-        .expect("SL sâu ở tầng entry fallback vẫn được kẹp về safe_liq nếu đủ vốn");
-    assert!(clamped_plan.was_sl_clamped_to_liq);
-    assert!((clamped_plan.initial_sl - micro_price * (1.0 - 0.03315)).abs() < 1e-12);
-    assert!(
-        matches!(
-            clamped_plan.policy,
-            ferro_trade::broker::policies::RiskPolicy::FixedPrice { tp_price: None, .. }
-        ),
-        "Cách B: entry.rs phải luôn xuất tp_price: None!"
+    // 2. TP-A: Khi decision.final_tp = Some(tp) hợp lệ -> giữ nguyên tp_price: Some(tp) & thẻ hiển thị [Fixed TP + Trailing SL]
+    let mut decision_tp = decision_ok.clone();
+    decision_tp.final_tp = Some(0.0000120);
+    let tp_plan = match RiskManager::prepare_entry_order(&config, &decision_tp, &tick, false) {
+        EntryPreparationResult::Approved(p) => p,
+        other => panic!("TP-A hợp lệ phải được duyệt, nhận {:?}", other),
+    };
+    assert!(matches!(
+        tp_plan.policy,
+        ferro_trade::broker::policies::RiskPolicy::FixedPrice {
+            sl_price: Some(sl),
+            tp_price: Some(tp)
+        } if (sl - 0.0000098).abs() < 1e-12 && (tp - 0.0000120).abs() < 1e-12
+    ));
+    let tp_card = DecisionCardFormatter::format_approved_card(
+        &tick, &sensors, &matrix, tp_plan.signal, &decision_tp,
+        tp_plan.entry_price, tp_plan.initial_sl, tp_plan.size_fraction, tp_plan.leverage, None,
     );
+    assert!(tp_card.contains("[Fixed TP + Trailing SL]"), "Thẻ TP-A phải in [Fixed TP + Trailing SL]!\n{}", tp_card);
 
-    // 2b. [H-V2-06]: Trường hợp SL quá hẹp (< min_sl_dist_pct 0.10%) bị nới ra xa giá -> was_sl_clamped_to_liq PHẢI là false!
-    let mut decision_tight = decision_ok.clone();
-    decision_tight.final_sl = Some(0.000009998); // cách 0.02% < 0.10%
-    let widened_plan = RiskManager::prepare_entry_order(&config, &decision_tight, &tick, &sensors, false)
-        .expect("SL quá hẹp được nới ra min_sl_dist_pct phải hợp lệ");
-    assert!(
-        !widened_plan.was_sl_clamped_to_liq,
-        "[H-V2-06]: Nới SL quá hẹp ra min_sl_dist_pct KHÔNG được bật cờ was_sl_clamped_to_liq!"
-    );
+    // 3. TP-A Fail-Closed: final_tp sai phía (Long tp <= price) hoặc NaN -> Rejected(InvalidInputs)
+    for bad_tp in [0.0000100, 0.0000095, 0.0, f64::NAN] {
+        let mut bad_dec = decision_ok.clone();
+        bad_dec.final_tp = Some(bad_tp);
+        assert!(matches!(
+            RiskManager::prepare_entry_order(&config, &bad_dec, &tick, false),
+            EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
+        ));
+    }
 
-    // 3. Trường hợp đòn bẩy Kamikaze (100x MMR 1%) -> prepare_entry_order trả None (veto an toàn)
+    // 4. BelowMinNotional: equity = $30, SL = 2.0% -> risk $0.45 / 2.1% = $21.43; với SL = 3.0% -> $0.45 / 3.1% = $14.52 < $21 -> BelowMinNotional
+    let mut decision_wide = decision_ok.clone();
+    decision_wide.final_sl = Some(0.0000097); // 3.0% (< safe_liq 3.315%)
+    let mut actions_small = SmallVec::new();
+    let tick_small = TickContext {
+        i: len - 1,
+        equity: 30.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions_small,
+        position: Position::default(),
+    };
+    assert!(matches!(
+        RiskManager::prepare_entry_order(&config, &decision_wide, &tick_small, false),
+        EntryPreparationResult::Rejected(EntryRejectReason::BelowMinNotional { .. })
+    ));
+
+    // 5. SL vượt safe_liq hoặc đòn bẩy Kamikaze (100x MMR 1%) -> Rejected(InvalidInputs)
+    let mut decision_kamikaze = decision_ok.clone();
+    decision_kamikaze.final_sl = Some(0.0000050);
+    assert!(matches!(
+        RiskManager::prepare_entry_order(&config, &decision_kamikaze, &tick, false),
+        EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
+    ));
+
     config.risk_management.risk_base.leverage = 100.0;
-    assert!(RiskManager::prepare_entry_order(&config, &decision_ok, &tick, &sensors, false).is_none());
+    assert!(matches!(
+        RiskManager::prepare_entry_order(&config, &decision_ok, &tick, false),
+        EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
+    ));
 
-    // 4. [H-V2-05] Fail-Closed: leverage <= 0 / NaN hoặc max_margin_pct <= 0 -> trả None
+    // 6. Fail-Closed [H-V2-05]: leverage <= 0 / max_margin_pct <= 0 / risk_per_trade_pct <= 0 -> Rejected(InvalidInputs)
     config.risk_management.risk_base.leverage = 0.0;
-    assert!(RiskManager::prepare_entry_order(&config, &decision_ok, &tick, &sensors, false).is_none());
+    assert!(matches!(
+        RiskManager::prepare_entry_order(&config, &decision_ok, &tick, false),
+        EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
+    ));
     config.risk_management.risk_base.leverage = 20.0;
     config.risk_management.risk_base.max_margin_pct = 0.0;
-    assert!(RiskManager::prepare_entry_order(&config, &decision_ok, &tick, &sensors, false).is_none());
+    assert!(matches!(
+        RiskManager::prepare_entry_order(&config, &decision_ok, &tick, false),
+        EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
+    ));
+    config.risk_management.risk_base.max_margin_pct = 0.25;
+    config.risk_management.risk_base.risk_per_trade_pct = 0.0;
+    assert!(matches!(
+        RiskManager::prepare_entry_order(&config, &decision_ok, &tick, false),
+        EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
+    ));
 }

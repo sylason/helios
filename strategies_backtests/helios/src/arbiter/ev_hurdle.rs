@@ -3,16 +3,16 @@ use crate::types::SignalType;
 use crate::config::HeliosConfigV3;
 
 /// 💰 [EV HURDLE GATE: BỘ LỌC CHI PHÍ MA SÁT SÀN NHẬN THỨC KỲ VỌNG TOÁN HỌC] (TODO-AUDIT-NEW-30 / TASK-FORENSIC-03)
-/// Thẩm định biên độ lợi nhuận tiềm năng của đề xuất (Proposal) có vượt qua rào cản ma sát sàn 2 chiều:
-///   Required_Hurdle = (2.0 * taker_fee_rate + slippage_allowance_pct) * min_ev_hurdle_ratio
+/// Thẩm định biên độ lợi nhuận tiềm năng của đề xuất có mục tiêu chốt lời tường minh (`suggested_tp = Some(tp)`)
+/// có vượt qua rào cản ma sát sàn 2 chiều:
+///   Required_Hurdle = effective_friction * min_ev_hurdle_ratio
 ///
-/// Phân tách 2 luồng (Dual-Track Evaluation):
-/// - Track 1 (Explicit TP): Đối với các chiến lược có mục tiêu chốt lời cố định (ClimaxReversal, RangeOscillator):
+/// - Khi `suggested_tp == Some(tp)`:
 ///   + Kiểm tra tính nhất quán phương hướng: Long đòi hỏi TP > Price, Short đòi hỏi TP < Price.
 ///   + Kiểm tra biên độ: |TP - Price| / Price >= Required_Hurdle.
-/// - Track 2 (Dynamic TP / `suggested_tp == None`): Các chiến lược thả nổi TP để Trailing Stop quản lý
-///   (TrendPullback, MomentumIgnition, AbsorptionScout) không có trần TP cố định để kẹp EV.
-///   Sàn biến động kinh tế vĩ mô (`MacroFlatline`) và tính hợp lệ của `atr_sl` đã được `Gatekeeper` bảo chứng ở tuyến trước.
+/// - Khi `suggested_tp == None`: `Arbiter` bỏ qua bước gọi `ev_hurdle` trực tiếp (các chiến lược thả nổi TP
+///   để Trailing Stop `G1+` quản lý); nhánh `None => Ok(())` dưới đây chỉ là đường thoát an toàn khi gọi trực tiếp.
+// TODO(Sprint-4+): Đánh giá lại vai trò chồng chéo giữa min_ev_hurdle_ratio và min_rr_ratio (cũng như TP tĩnh kama_mid của ClimaxReversal) khi mở RangeOsc/ClimaxReversal.
 #[inline]
 pub fn validate_ev_hurdle(
     proposal: &Proposal,
@@ -26,8 +26,7 @@ pub fn validate_ev_hurdle(
         ));
     }
 
-    // Track 2 (Dynamic TP / suggested_tp == None): Các chiến lược thả nổi TP để Trailing Stop quản lý
-    // không có trần chốt lời cố định để kẹp EV. Sàn biến động kinh tế vĩ mô đã được Gatekeeper bảo chứng ở tuyến trước.
+    // Đường thoát an toàn khi gọi trực tiếp `validate_ev_hurdle` với `suggested_tp == None`.
     let Some(tp) = proposal.suggested_tp else {
         return Ok(());
     };

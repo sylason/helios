@@ -285,10 +285,10 @@ mod tests {
     fn test_trend_pb_two_bar_structural_sl_and_buffer_up_to_2_50() {
         let len = 10;
         let i = len - 1;
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.50;
+        let config = HeliosConfigV3::default();
 
         // 1. Bảo vệ đáy cụm 2 nến (prev_low = 1990.0 < low[i] = 2000.0) & không bị hút về KAMA (1950.0)
+        // TODO(Risk M2): Kiểm định đệm sl_buffer_atr * atr_sl được chuyển sang Risk::InitialSlResolver.
         let mut inp = CandleMockInput::uniform(len, 2001.0, 2006.0, 1998.0, 2004.0, 1000.0);
         inp.lows[i - 1] = 1990.0;
         inp.lows[i] = 2000.0;
@@ -305,24 +305,14 @@ mod tests {
             actions: &mut act,
             position: Position::default(),
         };
-        let mut sensors = base_sensors(len, 1996.0, 4.0, 0.2, 1000.0);
+        let sensors = base_sensors(len, 1996.0, 4.0, 0.2, 1000.0);
         let matrix = base_matrix(len, 0.20);
 
         let prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config).unwrap();
-        let sl = prop.suggested_sl.unwrap();
-        // low.min(prev_low) = 1990.0, buffer = 4.0 * 0.50 = 2.0 -> SL = 1988.0
-        assert!((sl - 1988.0).abs() < 1e-4, "SL phải neo tại đáy 2 nến 1988.0, nhận {}", sl);
-
-        // 2. Nâng struct_sl_buffer_atr tới mức trần DNA 2.50 ATR (không bị cắt cụt ở 2.00)
-        config.tactical_sniper.pullback.struct_sl_buffer_atr = 2.50;
-        sensors.atr_sl = Arc::new(vec![5.0; len]); // buffer = 5.0 * 2.50 = 12.5 -> 1990.0 - 12.5 = 1977.5
-        let prop_wide = TrendPBScanner.scan(&tick, &sensors, &matrix, &config).unwrap();
-        let sl_wide = prop_wide.suggested_sl.unwrap();
-        assert!(
-            (sl_wide - 1977.5).abs() < 1e-4,
-            "SL phải hỗ trợ buffer 2.50 ATR (1977.5), thực tế {}",
-            sl_wide
-        );
+        let sl_anchor = prop.sl_anchor.unwrap();
+        // low.min(prev_low) = 1990.0
+        assert!((sl_anchor - 1990.0).abs() < 1e-4, "sl_anchor phải neo tại đáy 2 nến 1990.0, nhận {}", sl_anchor);
+        assert_eq!(prop.min_rr_ratio, None);
     }
 
     #[test]
@@ -438,7 +428,7 @@ mod tests {
         let matrix_ok = base_matrix(len, 0.15);
         let prop_ok = TrendPBScanner.scan(&tick_ok, &sensors_ok, &matrix_ok, &config);
         assert!(prop_ok.is_some(), "Token $0.000010 với ATR = 1e-7 phải pass chính xác");
-        assert!(prop_ok.unwrap().suggested_sl.unwrap() < 0.00001010);
+        assert_eq!(prop_ok.unwrap().sl_anchor, Some(0.00000995));
 
         // 2. Sập -5 ATR dưới KAMA ($0.0000090 vs KAMA $0.0000100) phải bị chặn (không bị .max(1e-5) bóp méo!)
         let mut inp_crash = CandleMockInput::uniform(len, 0.0000090, 0.0000091, 0.0000088, 0.00000905, 1e9);
@@ -710,7 +700,6 @@ mod tests {
             |c| c.tactical_sniper.pullback.invalidation_buffer_atr = f64::NAN,
             |c| c.tactical_sniper.pullback.min_clv = f64::NAN,
             |c| c.tactical_sniper.pullback.min_activation_score = f64::NAN,
-            |c| c.tactical_sniper.pullback.struct_sl_buffer_atr = f64::NAN,
         ] {
             let mut cfg_nan = HeliosConfigV3::default();
             mutator(&mut cfg_nan);
@@ -750,6 +739,6 @@ mod tests {
         let p2 = TrendPBScanner.scan(&tick, &s2, &matrix, &config).expect("s2 PASS");
         assert_eq!(p1.signal_type, p2.signal_type);
         assert!((p1.raw_score - p2.raw_score).abs() < 1e-12, "raw_score phải bất biến 100% với atr_sl!");
-        assert_ne!(p1.suggested_sl, p2.suggested_sl, "atr_sl chỉ điều khiển khoảng đệm SL Tầng Risk!");
+        assert_eq!(p1.sl_anchor, p2.sl_anchor, "Scanner chỉ xuất sl_anchor cấu trúc thuần, hoàn toàn độc lập với atr_sl Tầng Risk!");
     }
 }

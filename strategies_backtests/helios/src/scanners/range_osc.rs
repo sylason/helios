@@ -52,7 +52,6 @@ impl TacticalScanner for RangeOscScanner {
         // BƯỚC 1: GUARD SỐ HỌC, DNA, BỐI CẢNH KHÔNG NÉN & CHỐNG NẾN CHẾT THANH KHOẢN
         // =========================================================================
         if !range_cfg.max_squeeze_intensity.is_finite()
-            || !range_cfg.struct_sl_buffer_atr.is_finite()
             || !range_cfg.max_adverse_force.is_finite()
             || !range_cfg.min_box_atr.is_finite()
             || !range_cfg.dead_zone_ratio.is_finite()
@@ -77,7 +76,6 @@ impl TacticalScanner for RangeOscScanner {
         let close = closes.get(i).copied().unwrap_or(f64::NAN);
         let candle_range = high - low;
         let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
-        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         // Chốt <= 1e-12 thay cho .max(1e-5) để bảo toàn độ chính xác RegCLV/SL cho cả token giá siêu nhỏ ($0.000010)
         if !open.is_finite()
@@ -91,8 +89,6 @@ impl TacticalScanner for RangeOscScanner {
             || candle_range <= 1e-12
             || !atr_signal.is_finite()
             || atr_signal <= 0.0
-            || !atr_sl.is_finite()
-            || atr_sl <= 0.0
         {
             return None;
         }
@@ -332,33 +328,22 @@ impl TacticalScanner for RangeOscScanner {
             return None;
         }
 
-        // Neo SL ra hẳn ngoài vách hộp & râu cực trị bằng `atr_sl` độc quyền Tầng Risk
-        let buffer = atr_sl * range_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
-        let (signal_type, raw_sl, tp) = if is_long {
-            (SignalType::Long, low_anchor.min(val) - buffer, vah)
+        // Neo Stop Loss cấu trúc thuần tại vách hộp & cụm râu cực trị 2 nến.
+        // Tầng Risk (`InitialSlResolver`) sẽ cộng `sl_buffer_atr * atr_sl` và áp `SL_Floor`/`SL_Ceiling`;
+        // Arbiter kiểm tra `min_rr_ratio` sau khi giải quyết `Initial SL`.
+        let (signal_type, sl_anchor, tp) = if is_long {
+            (SignalType::Long, low_anchor.min(val), vah)
         } else {
-            (SignalType::Short, high_anchor.max(vah) + buffer, val)
+            (SignalType::Short, high_anchor.max(vah), val)
         };
-        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
-        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, min_sl_pct, buffer);
-
-        // NOTE: Giữ bất biến hình học hộp `R:R >= min_rr_ratio` (Arbiter::ev_hurdle chỉ kiểm tra `|TP - Price| / Price`, không kiểm tra R:R)
-        let min_rr = range_cfg.min_rr_ratio.max(1.0);
-        let reward = if is_long { tp - close } else { close - tp };
-        let risk = if is_long { close - sl } else { sl - close };
-        if !risk.is_finite() || risk <= 1e-12 || !reward.is_finite() || reward <= 0.0 {
-            return None;
-        }
-        if reward / risk < min_rr {
-            return None;
-        }
 
         Some(Proposal {
             signal_type,
             raw_score,
             scanner_id: self.id(),
-            suggested_sl: Some(sl),
+            sl_anchor: Some(sl_anchor),
             suggested_tp: Some(tp),
+            min_rr_ratio: Some(range_cfg.min_rr_ratio),
         })
     }
 }

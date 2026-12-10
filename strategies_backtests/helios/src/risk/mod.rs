@@ -2,14 +2,14 @@
 
 pub mod types;
 pub mod liquidation;
-pub mod clamp;
+pub mod initial_sl;
 pub mod sizing;
 pub mod entry;
 pub mod trailing;
 
 pub use types::*;
 pub use liquidation::*;
-pub use clamp::*;
+pub use initial_sl::*;
 pub use sizing::*;
 pub use entry::*;
 pub use trailing::*;
@@ -17,7 +17,7 @@ pub use trailing::*;
 use ferro_trade::broker::trade::Trade;
 use ferro_trade::strategy::TickContext;
 use crate::arbiter::ArbiterDecision;
-use crate::config::{HeliosConfigV3, RiskBaseParams};
+use crate::config::{HeliosConfigV3, RiskBaseParams, RiskStopParams};
 use crate::matrix::MarketMatrixV3;
 use crate::sensors::HeliosSensors;
 
@@ -65,41 +65,32 @@ impl RiskManager {
     }
 
     #[inline]
-    pub fn sanitize_structural_sl(
+    pub fn resolve_initial_sl(
         is_long: bool,
         entry_price: f64,
-        raw_sl: f64,
-        min_dist_pct: f64,
-        fallback_buffer: f64,
-    ) -> f64 {
-        clamp::sanitize_structural_sl(
+        atr_sl: f64,
+        sl_anchor: Option<f64>,
+        risk_base: &RiskBaseParams,
+        stop_cfg: &RiskStopParams,
+    ) -> Result<ResolvedSl, InitialSlVetoReason> {
+        initial_sl::resolve_initial_sl(
             is_long,
             entry_price,
-            raw_sl,
-            min_dist_pct,
-            fallback_buffer,
+            atr_sl,
+            sl_anchor,
+            risk_base,
+            stop_cfg,
         )
     }
 
     #[inline]
-    pub fn clamp_sl_price(
-        price: f64,
+    pub fn calculate_position_size(
+        equity: f64,
+        entry_price: f64,
         sl_price: f64,
-        is_long: bool,
         risk_base: &RiskBaseParams,
-    ) -> Option<f64> {
-        clamp::clamp_sl_price(price, sl_price, is_long, risk_base)
-    }
-
-    #[inline]
-    pub fn get_initial_sl(
-        tick: &TickContext,
-        sensors: &HeliosSensors,
-        is_long: bool,
-        multiplier: f64,
-        risk_base: &RiskBaseParams,
-    ) -> Option<f64> {
-        clamp::get_initial_sl(tick, sensors, is_long, multiplier, risk_base)
+    ) -> SizingResult {
+        sizing::calculate_position_size(equity, entry_price, sl_price, risk_base)
     }
 
     #[inline]
@@ -117,10 +108,30 @@ impl RiskManager {
         config: &HeliosConfigV3,
         decision: &ArbiterDecision,
         tick: &TickContext,
-        sensors: &HeliosSensors,
         debug_mode: bool,
-    ) -> Option<EntryPlan> {
-        entry::prepare_entry_order(config, decision, tick, sensors, debug_mode)
+    ) -> EntryPreparationResult {
+        entry::prepare_entry_order(config, decision, tick, debug_mode)
+    }
+
+    #[inline]
+    pub fn resolve_one_r_o1(
+        is_long: bool,
+        entry_price: f64,
+        initial_sl: Option<f64>,
+        current_sl: Option<f64>,
+        fallback_atr: Option<f64>,
+        base_sl_atr: f64,
+        min_sl_pct: f64,
+    ) -> Option<f64> {
+        trailing::resolve_one_r_o1(
+            is_long,
+            entry_price,
+            initial_sl,
+            current_sl,
+            fallback_atr,
+            base_sl_atr,
+            min_sl_pct,
+        )
     }
 
     #[inline]
@@ -134,29 +145,27 @@ impl RiskManager {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
-    pub fn calculate_profit_lock_dist(
+    pub fn calculate_g1_plus_target_sl_dist(
         peak_dist: f64,
         one_r: f64,
         net_be_dist: f64,
-        active_be_r: f64,
-        active_lock_r: f64,
-        max_profit_lock_ratio: f64,
-        chaos_index: f64,
-        chaos_tighten_strength: f64,
-        zombie_tighten: bool,
-    ) -> f64 {
-        trailing::calculate_profit_lock_dist(
+        start_buffer_r: f64,
+        buffer_floor_r: f64,
+        scale_r: f64,
+    ) -> Option<(f64, f64)> {
+        trailing::calculate_g1_plus_target_sl_dist(
             peak_dist,
             one_r,
             net_be_dist,
-            active_be_r,
-            active_lock_r,
-            max_profit_lock_ratio,
-            chaos_index,
-            chaos_tighten_strength,
-            zombie_tighten,
+            start_buffer_r,
+            buffer_floor_r,
+            scale_r,
         )
+    }
+
+    #[inline]
+    pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingAction {
+        trailing::evaluate_trailing_stop_o1(input)
     }
 
     #[inline]

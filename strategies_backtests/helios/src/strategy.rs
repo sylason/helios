@@ -22,7 +22,7 @@ use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
 use crate::gatekeeper::{MarketRegime, PrecomputedGateSeries, RegimeGatekeeper};
 use crate::arbiter::{HeliosArbiter, AuctionStatus};
-use crate::risk::RiskManager;
+use crate::risk::{EntryPreparationResult, EntryRejectReason, RiskManager};
 use tracing::warn;
 
 use crate::telemetry::{DecisionCardFormatter, DefenseLedger};
@@ -68,6 +68,7 @@ impl HeliosStrategyV3 {
             AuctionStatus::StructuralRiskVeto
                 | AuctionStatus::LiquidationRiskVeto
                 | AuctionStatus::FrictionalHurdleVeto
+                | AuctionStatus::RiskRewardVeto
                 | AuctionStatus::ConflictEliminated
         )
     }
@@ -149,6 +150,11 @@ impl Strategy for HeliosStrategyV3 {
         if let Some(v) = ctx.max_margin_pct {
             if v.is_finite() && v > 0.0 && v <= 0.99 {
                 rb.max_margin_pct = v;
+            }
+        }
+        if let Some(v) = ctx.risk_per_trade_pct {
+            if v.is_finite() && v > 0.0 && v < 1.0 {
+                rb.risk_per_trade_pct = v;
             }
         }
         if let Some(v) = ctx.min_order_usd {
@@ -324,32 +330,56 @@ impl Strategy for HeliosStrategyV3 {
 
         if decision.is_approved {
             // 🛡️ [ARCH-COOLDOWN-SEPARATION]: Bot Engine (AssetActor) độc quyền Cooldown theo Net PnL.
-            // RiskManager::prepare_entry_order lo trọn thẩm định SL thanh lý & định cỡ $Risk Parity sau ma sát.
-            let Some(plan) = RiskManager::prepare_entry_order(
+            // RiskManager::prepare_entry_order lo trọn thẩm định Fail-Closed SL/TP & định cỡ Equity Risk-Parity sau ma sát.
+            let plan = match RiskManager::prepare_entry_order(
                 &self.config,
                 &decision,
                 tick,
-                &self.sensors,
                 log_risk,
-            ) else {
-                if self.debug_mode || self.telemetry_enabled {
-                    let drop_msg = format!(
-                        "⚠️ [RISK ENTRY DROPPED] Bar: {} | Winner: {:?} | Signal: {:?} | prepare_entry_order returned None",
-                        i, decision.winning_scanner, decision.final_signal
-                    );
-                    warn!("{}", drop_msg);
-                    if self.telemetry_enabled {
-                        Self::append_telemetry(&mut self.last_decision_telemetry, drop_msg);
+            ) {
+                EntryPreparationResult::Approved(plan) => plan,
+                EntryPreparationResult::Rejected(reason) => {
+                    match reason {
+                        EntryRejectReason::BelowMinNotional {
+                            target_notional,
+                            min_order_usd,
+                        } => {
+                            if let Some(ref mut ledger) = self.defense_ledger {
+                                ledger.on_below_min_notional();
+                            }
+                            if self.debug_mode || self.telemetry_enabled {
+                                let drop_msg = format!(
+                                    "🛑 [BELOW MIN NOTIONAL] Bar: {} | Winner: {:?} | Signal: {:?} | Target: ${:.2} < Min: ${:.2}",
+                                    i, decision.winning_scanner, decision.final_signal, target_notional, min_order_usd
+                                );
+                                warn!("{}", drop_msg);
+                                if self.telemetry_enabled {
+                                    Self::append_telemetry(&mut self.last_decision_telemetry, drop_msg);
+                                }
+                            }
+                        }
+                        EntryRejectReason::InvalidInputs => {
+                            if self.debug_mode || self.telemetry_enabled {
+                                let drop_msg = format!(
+                                    "⚠️ [RISK ENTRY DROPPED] Bar: {} | Winner: {:?} | Signal: {:?} | prepare_entry_order returned InvalidInputs",
+                                    i, decision.winning_scanner, decision.final_signal
+                                );
+                                warn!("{}", drop_msg);
+                                if self.telemetry_enabled {
+                                    Self::append_telemetry(&mut self.last_decision_telemetry, drop_msg);
+                                }
+                            }
+                        }
                     }
+                    return;
                 }
-                return;
             };
 
-            let sl_clamped_note = if plan.was_sl_clamped_to_liq {
+            let sl_floor_note = if plan.was_sl_widened_to_floor {
                 if let Some(ref mut ledger) = self.defense_ledger {
-                    ledger.on_sl_clamped();
+                    ledger.on_sl_widened_to_floor();
                 }
-                Some("CLAMPED: LIQ GUARD")
+                Some("WIDENED: SL_FLOOR")
             } else {
                 None
             };
@@ -374,7 +404,7 @@ impl Strategy for HeliosStrategyV3 {
                         plan.initial_sl,
                         plan.size_fraction,
                         plan.leverage,
-                        sl_clamped_note,
+                        sl_floor_note,
                     ),
                 );
             }
@@ -490,6 +520,7 @@ mod market_context_tests {
         let rb = &strat.config.risk_management.risk_base;
         assert_eq!(rb.leverage, 50.0);
         assert_eq!(rb.max_margin_pct, 0.10);
+        assert_eq!(rb.risk_per_trade_pct, 0.02);
         assert_eq!(rb.min_order_usd, 0.0);
         assert_eq!(rb.taker_fee_rate, 0.0);
         assert_eq!(rb.slippage_allowance_pct, 0.0005);
@@ -519,6 +550,7 @@ mod market_context_tests {
         let after = &strat.config.risk_management.risk_base;
         assert_eq!(after.leverage, before.leverage);
         assert_eq!(after.max_margin_pct, before.max_margin_pct);
+        assert_eq!(after.risk_per_trade_pct, before.risk_per_trade_pct);
         assert_eq!(after.min_order_usd, before.min_order_usd);
         assert_eq!(after.taker_fee_rate, before.taker_fee_rate);
         assert_eq!(after.slippage_allowance_pct, before.slippage_allowance_pct);
@@ -533,6 +565,7 @@ mod market_context_tests {
         let ctx = RuntimeMarketContext {
             leverage: Some(35.0),
             max_margin_pct: Some(0.12),
+            risk_per_trade_pct: Some(0.025),
             min_order_usd: Some(105.0),
             maintenance_margin_rate: Some(0.0065),
             live_spread_pct: Some(0.0008),
@@ -546,6 +579,7 @@ mod market_context_tests {
         let rb = &strat.config.risk_management.risk_base;
         assert_eq!(rb.leverage, 35.0);
         assert_eq!(rb.max_margin_pct, 0.12);
+        assert_eq!(rb.risk_per_trade_pct, 0.025);
         assert_eq!(rb.min_order_usd, 105.0);
         assert_eq!(rb.maintenance_margin_rate, 0.0065);
         assert_eq!(rb.live_spread_pct, 0.0008);

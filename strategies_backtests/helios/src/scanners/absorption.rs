@@ -63,7 +63,6 @@ impl TacticalScanner for AbsorptionScanner {
         if !abs_cfg.squeeze_threshold.is_finite()
             || !abs_cfg.vol_z_threshold.is_finite()
             || !abs_cfg.min_activation_score.is_finite()
-            || !abs_cfg.struct_sl_buffer_atr.is_finite()
             || !abs_cfg.max_adverse_force.is_finite()
             || !abs_cfg.min_clv.is_finite()
             || !abs_cfg.max_boundary_pct_b.is_finite()
@@ -79,7 +78,6 @@ impl TacticalScanner for AbsorptionScanner {
         let candle_range = high - low;
 
         let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
-        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
         let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(f64::NAN);
         let bb_middle = sensors.bb_middle.get(i).copied().unwrap_or(f64::NAN);
         let bb_lower = sensors.bb_lower.get(i).copied().unwrap_or(f64::NAN);
@@ -96,8 +94,6 @@ impl TacticalScanner for AbsorptionScanner {
             || candle_range <= 1e-12
             || !atr_signal.is_finite()
             || atr_signal <= 0.0
-            || !atr_sl.is_finite()
-            || atr_sl <= 0.0
             || !squeeze.is_finite()
             || !bb_middle.is_finite()
             || !bb_lower.is_finite()
@@ -257,27 +253,20 @@ impl TacticalScanner for AbsorptionScanner {
             return None;
         }
 
-        // Neo Stop Loss cấu trúc ngay dưới đáy râu quét (Long) hoặc trên đỉnh râu quét (Short) bằng `atr_sl` Tầng Risk
-        let buffer = atr_sl * abs_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
-        let raw_sl = match signal_type {
-            SignalType::Long => low - buffer,
-            SignalType::Short => high + buffer,
+        // Neo Stop Loss cấu trúc thuần tại đáy râu quét (Long) hoặc đỉnh râu quét (Short).
+        // Tầng Risk (`InitialSlResolver`) sẽ cộng `sl_buffer_atr * atr_sl` và áp `SL_Floor`/`SL_Ceiling`.
+        let sl_anchor = match signal_type {
+            SignalType::Long => low,
+            SignalType::Short => high,
         };
-        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
-        let sl = RiskManager::sanitize_structural_sl(
-            signal_type == SignalType::Long,
-            close,
-            raw_sl,
-            min_sl_pct,
-            buffer,
-        );
 
         Some(Proposal {
             signal_type,
             raw_score,
             scanner_id: self.id(),
-            suggested_sl: Some(sl),
+            sl_anchor: Some(sl_anchor),
             suggested_tp: None,
+            min_rr_ratio: None,
         })
     }
 }

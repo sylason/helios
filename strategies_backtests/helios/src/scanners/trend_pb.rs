@@ -28,7 +28,6 @@ use ferro_trade::strategy::TickContext;
 use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
 use crate::config::HeliosConfigV3;
 use crate::matrix::MarketMatrixV3;
-use crate::risk::RiskManager;
 use crate::sensors::normalizer::{sat_proximity, sat_unbounded};
 use crate::sensors::HeliosSensors;
 
@@ -72,7 +71,6 @@ impl TacticalScanner for TrendPBScanner {
         let kama_atr = sensors.kama_trend_atr.get(i).copied().unwrap_or(f64::NAN);
         let z_score = sensors.z_score_trend.get(i).copied().unwrap_or(f64::NAN);
         let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
-        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         if !open.is_finite()
             || !high.is_finite()
@@ -94,8 +92,6 @@ impl TacticalScanner for TrendPBScanner {
             || !z_score.is_finite()
             || !atr_signal.is_finite()
             || atr_signal <= 0.0
-            || !atr_sl.is_finite()
-            || atr_sl <= 0.0
         {
             return None;
         }
@@ -207,25 +203,21 @@ impl TacticalScanner for TrendPBScanner {
             return None;
         }
 
-        // Neo SL cấu trúc dưới đáy / trên đỉnh cụm 2 nến (i-1, i) + đệm ATR Risk (`atr_sl`)
-        if !pb_cfg.struct_sl_buffer_atr.is_finite() {
-            return None;
-        }
-        let buffer = atr_sl * pb_cfg.struct_sl_buffer_atr.clamp(0.10, 2.50);
-        let (signal_type, raw_sl) = if is_long {
-            (SignalType::Long, low.min(prev_low) - buffer)
+        // Neo Stop Loss cấu trúc thuần dưới đáy / trên đỉnh cụm 2 nến (i-1, i).
+        // Tầng Risk (`InitialSlResolver`) sẽ cộng `sl_buffer_atr * atr_sl` và áp `SL_Floor`/`SL_Ceiling`.
+        let (signal_type, sl_anchor) = if is_long {
+            (SignalType::Long, low.min(prev_low))
         } else {
-            (SignalType::Short, high.max(prev_high) + buffer)
+            (SignalType::Short, high.max(prev_high))
         };
-        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
-        let sl = RiskManager::sanitize_structural_sl(is_long, close, raw_sl, min_sl_pct, buffer);
 
         Some(Proposal {
             signal_type,
             raw_score,
             scanner_id: self.id(),
-            suggested_sl: Some(sl),
+            sl_anchor: Some(sl_anchor),
             suggested_tp: None,
+            min_rr_ratio: None,
         })
     }
 }

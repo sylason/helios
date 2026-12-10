@@ -18,7 +18,7 @@ use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
 use crate::config::HeliosConfigV3;
 use crate::gatekeeper::{ChaosTracker, GateEvaluation, RegimeGatekeeper};
-use crate::risk::{RiskManager, SlValidationResult};
+use crate::risk::{InitialSlVetoReason, RiskManager};
 use tracing::info;
 
 #[derive(Clone)]
@@ -261,6 +261,7 @@ impl HeliosArbiter {
             Vec::new()
         };
         let mut approved_proposals: SmallVec<[(Proposal, f64); 5]> = SmallVec::new();
+        let mut resolved_sls: SmallVec<[(ScannerId, f64); 5]> = SmallVec::new();
 
         // 1. LỌC ELIGIBILITY TRƯỚC KHI QUÉT & CHẤM ĐIỂM TỰ TIN O(1) CHO CÁC PROPOSALS (TASK-FORENSIC-08)
         for scanner in &self.scanners {
@@ -315,99 +316,136 @@ impl HeliosArbiter {
             let min_act = Self::get_scanner_min_activation(id, config);
             let confidence = Self::compute_calibrated_confidence(proposal.raw_score, min_act);
 
-            // 🛑 CHỐT CHẶN VETO HÌNH HỌC & THANH LÝ SÀN (DIRECTIONAL & LIQUIDATION GUARD)
-            let risk_base = &config.risk_management.risk_base;
+            // 🛡️ Tiểu chặng 4C-1 (A2+): Khóa cứng confidence > 0.0 (1 nguồn sự thật duy nhất tại min_activation_score của từng Scanner)
+            if confidence <= 0.0 {
+                if capture_ledger {
+                    scanned_info.push((
+                        id,
+                        Some(proposal.clone()),
+                        confidence,
+                        false,
+                        Some(AuctionStatus::LowConfidence),
+                        format!(
+                            "Confidence 0.000 (raw_score {:.3} < min_activation {:.3} or non-finite)",
+                            proposal.raw_score, min_act
+                        ),
+                    ));
+                }
+                continue;
+            }
+
+            // 🛑 BƯỚC 1: GIẢI QUYẾT INITIAL SL QUA InitialSlResolver (M2: sl_anchor + sl_buffer_atr -> SL_Floor / SL_Ceiling)
             let is_long = proposal.signal_type == SignalType::Long;
-            let validation_res = if let Some(sl) = proposal.suggested_sl {
-                RiskManager::validate_structural_sl(is_long, current_price, sl, risk_base)
-            } else if RiskManager::calculate_safe_sl_distance(risk_base).is_some() {
-                SlValidationResult::Acceptable
-            } else {
-                SlValidationResult::LiquidationRiskVeto {
-                    suggested_dist_pct: 0.0,
-                    safe_liq_dist_pct: 0.0,
-                    mmr: RiskManager::resolve_effective_mmr(risk_base.maintenance_margin_rate, leverage),
+            let current_atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+            let resolved_sl = match RiskManager::resolve_initial_sl(
+                is_long,
+                current_price,
+                current_atr_sl,
+                proposal.sl_anchor,
+                &config.risk_management.risk_base,
+                &config.risk_management.stop_management,
+            ) {
+                Ok(resolved) => resolved,
+                Err(veto_reason) => {
+                    if capture_ledger {
+                        let (status, reason) = match veto_reason {
+                            InitialSlVetoReason::LiquidationRisk {
+                                raw_dist_pct,
+                                safe_liq_dist_pct,
+                                mmr,
+                            } => (
+                                AuctionStatus::LiquidationRiskVeto,
+                                format!(
+                                    "SL dist {:.2}% exceeds safe liquidation dist {:.2}% (MMR: {:.2}%, Lev: {:.0}x) - Kamikaze rejection",
+                                    raw_dist_pct * 100.0,
+                                    safe_liq_dist_pct * 100.0,
+                                    mmr * 100.0,
+                                    leverage
+                                ),
+                            ),
+                            InitialSlVetoReason::ChasingExceedsCeiling {
+                                raw_dist_pct,
+                                ceiling_dist_pct,
+                            } => (
+                                AuctionStatus::StructuralRiskVeto,
+                                format!(
+                                    "Chasing exceeds SL_Ceiling: raw SL dist {:.3}% > ceiling {:.3}%",
+                                    raw_dist_pct * 100.0,
+                                    ceiling_dist_pct * 100.0
+                                ),
+                            ),
+                            InitialSlVetoReason::StormFloorExceedsCeiling {
+                                floor_dist_pct,
+                                ceiling_dist_pct,
+                            } => (
+                                AuctionStatus::StructuralRiskVeto,
+                                format!(
+                                    "Storm floor exceeds ceiling: SL_Floor {:.3}% > SL_Ceiling {:.3}%",
+                                    floor_dist_pct * 100.0,
+                                    ceiling_dist_pct * 100.0
+                                ),
+                            ),
+                            InitialSlVetoReason::InvalidPriceOrAnchor => (
+                                AuctionStatus::StructuralRiskVeto,
+                                "Invalid price, ATR_SL, or sl_anchor (NaN/non-positive or wrong side of entry)".to_string(),
+                            ),
+                        };
+                        scanned_info.push((id, Some(proposal), confidence, false, Some(status), reason));
+                    }
+                    continue;
                 }
             };
 
-            let (passed, rej_status, rej_reason) = match validation_res {
-                SlValidationResult::LiquidationRiskVeto { suggested_dist_pct, safe_liq_dist_pct, mmr } => {
+            // 💰 BƯỚC 2: CHỈ THẨM ĐỊNH EV HURDLE & R:R KHI `suggested_tp` LÀ `Some(tp)` (M2 + M4)
+            if let Some(tp) = proposal.suggested_tp {
+                if let Err((status, reason)) = Self::validate_ev_hurdle(&proposal, current_price, config) {
                     if capture_ledger {
-                        (
-                            false,
-                            Some(AuctionStatus::LiquidationRiskVeto),
-                            format!(
-                                "SL dist {:.2}% exceeds safe liquidation dist {:.2}% (MMR: {:.2}%, Lev: {:.0}x) - Kamikaze rejection",
-                                suggested_dist_pct * 100.0,
-                                safe_liq_dist_pct * 100.0,
-                                mmr * 100.0,
-                                leverage
-                            ),
-                        )
-                    } else {
-                        (false, None, String::new())
+                        scanned_info.push((id, Some(proposal), confidence, false, Some(status), reason));
                     }
+                    continue;
                 }
-                SlValidationResult::InvalidPrice => {
-                    if capture_ledger {
-                        (
-                            false,
-                            Some(AuctionStatus::StructuralRiskVeto),
-                            "Invalid price or suggested SL (NaN or non-positive)".to_string(),
-                        )
+
+                if let Some(min_rr) = proposal.min_rr_ratio {
+                    let reward = if is_long {
+                        tp - current_price
                     } else {
-                        (false, None, String::new())
-                    }
-                }
-                SlValidationResult::InvertedPrice => {
-                    if capture_ledger {
-                        (
-                            false,
-                            Some(AuctionStatus::StructuralRiskVeto),
-                            "Inverted SL: suggested SL violates position direction (Long SL >= price or Short SL <= price)".to_string(),
-                        )
+                        current_price - tp
+                    };
+                    let risk = if is_long {
+                        current_price - resolved_sl.sl_price
                     } else {
-                        (false, None, String::new())
-                    }
-                }
-                SlValidationResult::Acceptable => {
-                    // 🛡️ Tiểu chặng 4C-1 (A2+): Khóa cứng confidence > 0.0 (1 nguồn sự thật duy nhất tại min_activation_score của từng Scanner)
-                    if confidence > 0.0 {
-                        match Self::validate_ev_hurdle(&proposal, current_price, config) {
-                            Ok(()) => {
-                                if capture_ledger {
-                                    approved_proposals.push((proposal.clone(), confidence));
-                                    (true, None, String::new())
-                                } else {
-                                    approved_proposals.push((proposal, confidence));
-                                    continue;
-                                }
-                            }
-                            Err((status, reason)) => {
-                                if capture_ledger {
-                                    (false, Some(status), reason)
-                                } else {
-                                    (false, None, String::new())
-                                }
-                            }
+                        resolved_sl.sl_price - current_price
+                    };
+                    let rr = if risk.is_finite() && risk > 0.0 && reward.is_finite() && reward > 0.0 {
+                        reward / risk
+                    } else {
+                        0.0
+                    };
+                    if !min_rr.is_finite() || min_rr <= 0.0 || !rr.is_finite() || rr < min_rr {
+                        if capture_ledger {
+                            scanned_info.push((
+                                id,
+                                Some(proposal),
+                                confidence,
+                                false,
+                                Some(AuctionStatus::RiskRewardVeto),
+                                format!(
+                                    "R:R {:.2} < min_rr_ratio {:.2} (TP: {}, Resolved SL: {}, Price: {})",
+                                    rr, min_rr, tp, resolved_sl.sl_price, current_price
+                                ),
+                            ));
                         }
-                    } else if capture_ledger {
-                        (
-                            false,
-                            Some(AuctionStatus::LowConfidence),
-                            format!(
-                                "Confidence 0.000 (raw_score {:.3} < min_activation {:.3} or non-finite)",
-                                proposal.raw_score, min_act
-                            ),
-                        )
-                    } else {
-                        (false, None, String::new())
+                        continue;
                     }
                 }
-            };
+            }
 
+            resolved_sls.push((id, resolved_sl.sl_price));
             if capture_ledger {
-                scanned_info.push((id, Some(proposal), confidence, passed, rej_status, rej_reason));
+                approved_proposals.push((proposal.clone(), confidence));
+                scanned_info.push((id, Some(proposal), confidence, true, None, String::new()));
+            } else {
+                approved_proposals.push((proposal, confidence));
             }
         }
 
@@ -431,13 +469,13 @@ impl HeliosArbiter {
                         "REJECTED".to_string()
                     };
                     info!(
-                        "   - [{:<18}] Scanner: {:<12} | Side: {:<5} | Raw: {:.3} | Conf: {:.3} | SL: {:?} | TP: {:?}",
+                        "   - [{:<18}] Scanner: {:<12} | Side: {:<5} | Raw: {:.3} | Conf: {:.3} | Anchor: {:?} | TP: {:?}",
                         status_str,
                         p.scanner_id.as_str(),
                         format!("{:?}", p.signal_type),
                         p.raw_score,
                         conf,
-                        p.suggested_sl,
+                        p.sl_anchor,
                         p.suggested_tp
                     );
                     if !*passed && !rej_reason.is_empty() {
@@ -491,10 +529,14 @@ impl HeliosArbiter {
         let winner = Self::resolve_conflicts(approved_proposals, conflict_margin);
 
         if let Some((ref proposal, confidence)) = winner {
+            let resolved_sl_price = resolved_sls
+                .iter()
+                .find(|(sid, _)| *sid == proposal.scanner_id)
+                .map(|(_, sl)| *sl);
             if debug_mode {
                 info!(
-                    "   => [ARBITER RESULT] ✅ APPROVED! Winner: {} ({:?}) | Final Conf: {:.3} | SL: {:?} | TP: {:?}",
-                    proposal.scanner_id.as_str(), proposal.signal_type, confidence, proposal.suggested_sl, proposal.suggested_tp
+                    "   => [ARBITER RESULT] ✅ APPROVED! Winner: {} ({:?}) | Final Conf: {:.3} | SL: {:?} (Anchor: {:?}) | TP: {:?}",
+                    proposal.scanner_id.as_str(), proposal.signal_type, confidence, resolved_sl_price, proposal.sl_anchor, proposal.suggested_tp
                 );
             }
 
@@ -559,7 +601,7 @@ impl HeliosArbiter {
                 final_signal: Some(proposal.signal_type),
                 winning_scanner: Some(proposal.scanner_id),
                 final_confidence: confidence,
-                final_sl: proposal.suggested_sl,
+                final_sl: resolved_sl_price,
                 final_tp: proposal.suggested_tp,
                 chaos_val,
                 chaos_penalty,

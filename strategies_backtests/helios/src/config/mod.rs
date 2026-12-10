@@ -181,22 +181,26 @@ mod tests {
         assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 6);
-        assert_eq!(RiskManagementConfig::DNA_WIDTH, 7);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 28);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
+        assert_eq!(RiskManagementConfig::DNA_WIDTH, 5);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 25);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
         assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.bbands_momentum.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.atr_sl.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.atr_signal.timeframe < config.indicators.macro_timeframe);
-        assert!(config.risk_management.risk_base.max_margin_pct > 0.0);
-        assert!(config.risk_management.risk_base.defense_scale > 0.0);
-        assert!((config.risk_management.risk_base.max_margin_loss_ratio - 0.20).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.risk_per_trade_pct - 0.015).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.max_margin_pct - 0.10).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.sl_floor_atr_mult - 1.0).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.sl_floor_friction_mult - 2.5).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.sl_ceiling_atr_mult - 5.0).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.max_sl_price_pct - 0.05).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.sl_buffer_atr - 0.50).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.start_buffer_r - 1.50).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.buffer_floor_r - 0.50).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.scale_r - 4.00).abs() < 1e-12);
         assert!(config.risk_management.stop_management.max_stagnant_hold_mins > 0.0);
-        assert!(config.risk_management.stop_management.trend_be_trigger_r > 0.0);
-        assert!(config.risk_management.stop_management.reversion_be_trigger_r > 0.0);
-        assert!(config.risk_management.stop_management.trend_lock_r > 0.0);
-        assert!(config.risk_management.stop_management.reversion_lock_r > 0.0);
+        assert!((config.risk_management.stop_management.base_sl_atr - 2.0).abs() < 1e-12);
     }
 
     #[test]
@@ -263,11 +267,13 @@ mod tests {
         assert_eq!(AdxParams::DNA_WIDTH, 1);
         assert_eq!(NAtrParams::DNA_WIDTH, 1);
         assert_eq!(BbandsMomentumParams::DNA_WIDTH, 3);
-        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 6);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 6);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 5);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 5);
+        assert_eq!(RiskManagementConfig::DNA_WIDTH, 5);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 28);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 25);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
@@ -305,7 +311,38 @@ mod tests {
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("tactical_sniper.range.")));
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("tactical_sniper.reversal.")));
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("tactical_sniper.absorption.")));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.struct_sl_buffer_atr"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.vol_z_threshold"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.sl_buffer_atr"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.start_buffer_r"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.buffer_floor_r"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.scale_r"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.max_stagnant_hold_mins"));
+    }
+
+    #[test]
+    fn test_risk_stop_params_true_float_dna_ranges() {
+        let stop_defs = RiskStopParams::parameter_defs();
+        assert_eq!(stop_defs.len(), RiskStopParams::DNA_WIDTH);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 5);
+        let expected = [
+            ("sl_buffer_atr", 0.10, 2.00),
+            ("start_buffer_r", 1.00, 2.50),
+            ("buffer_floor_r", 0.30, 1.00),
+            ("scale_r", 2.50, 12.00),
+            ("max_stagnant_hold_mins", 15.0, 720.0),
+        ];
+        for (field, exp_min, exp_max) in expected {
+            let def = stop_defs.iter().find(|(k, _)| k == field).unwrap();
+            match &def.1 {
+                ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
+                    assert!((*min - exp_min).abs() < 1e-12, "Mismatch min for {}", field);
+                    assert!((*max - exp_max).abs() < 1e-12, "Mismatch max for {}", field);
+                    assert!(step.is_none(), "Expected step = None (true float) for {}", field);
+                }
+                _ => panic!("{} phải là ParamDefinition::Range", field),
+            }
+        }
     }
 
     #[test]
@@ -452,10 +489,20 @@ mod tests {
             "taker_fee_rate": 0.0004
         });
         let parsed: RiskBaseParams = serde_json::from_value(legacy_json).unwrap();
+        assert!((parsed.risk_per_trade_pct - 0.015).abs() < 1e-12);
         assert!((parsed.max_margin_pct - 0.25).abs() < 1e-12);
-        assert!((parsed.defense_scale - 1.0).abs() < 1e-12);
-        assert!((parsed.max_margin_loss_ratio - 0.20).abs() < 1e-12);
+        assert!((parsed.sl_floor_atr_mult - 1.0).abs() < 1e-12);
+        assert!((parsed.sl_floor_friction_mult - 2.5).abs() < 1e-12);
+        assert!((parsed.sl_ceiling_atr_mult - 5.0).abs() < 1e-12);
+        assert!((parsed.max_sl_price_pct - 0.05).abs() < 1e-12);
         assert_eq!(parsed.live_spread_pct, 0.0);
+
+        let alias_cap: RiskBaseParams = serde_json::from_value(serde_json::json!({
+            "max_capital_pct": 0.30
+        }))
+        .unwrap();
+        assert!((alias_cap.max_margin_pct - 0.30).abs() < 1e-12);
+        assert!((alias_cap.risk_per_trade_pct - 0.015).abs() < 1e-12);
     }
 
     #[test]
@@ -484,17 +531,13 @@ mod tests {
             "dynamic_tp_min_gain_pct": 0.002
         });
         let parsed: RiskStopParams = serde_json::from_value(legacy_stop_json).unwrap();
-        assert_eq!(RiskStopParams::DNA_WIDTH, 7);
-        assert!((parsed.trend_be_trigger_r - 1.35).abs() < 1e-12);
-        assert!((parsed.reversion_be_trigger_r - 0.65).abs() < 1e-12);
-        let alias_parsed: RiskStopParams =
-            serde_json::from_value(serde_json::json!({ "tp_be_ratio": 0.75 })).unwrap();
-        assert!((alias_parsed.reversion_be_trigger_r - 0.75).abs() < 1e-12);
-        assert!((parsed.trend_lock_r - 4.25).abs() < 1e-12);
-        assert!((parsed.reversion_lock_r - 1.00).abs() < 1e-12);
-        assert!((parsed.max_profit_lock_ratio - 0.60).abs() < 1e-12);
-        assert!((parsed.chaos_tighten_strength - 0.40).abs() < 1e-12);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 5);
+        assert!((parsed.sl_buffer_atr - 0.50).abs() < 1e-12);
+        assert!((parsed.start_buffer_r - 1.50).abs() < 1e-12);
+        assert!((parsed.buffer_floor_r - 0.50).abs() < 1e-12);
+        assert!((parsed.scale_r - 4.00).abs() < 1e-12);
         assert!((parsed.max_stagnant_hold_mins - 240.0).abs() < 1e-12);
+        assert!((parsed.base_sl_atr - 2.0).abs() < 1e-12);
 
         for id in [
             crate::types::ScannerId::TrendPullback,

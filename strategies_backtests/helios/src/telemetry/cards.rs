@@ -47,6 +47,7 @@ impl DecisionCardFormatter {
                 AuctionStatus::StructuralRiskVeto => "🛑 [RISK-VETO]    ",
                 AuctionStatus::LiquidationRiskVeto => "💀 [LIQ-VETO]     ",
                 AuctionStatus::FrictionalHurdleVeto => "💰 [FRICTION-VETO]",
+                AuctionStatus::RiskRewardVeto => "📉 [R:R-VETO]     ",
                 AuctionStatus::RegimeIneligible(_) => "🧭 [REGIME-VETO]  ",
                 AuctionStatus::NotTriggered => "⚪ [NOT-TRIGGERED]",
             };
@@ -215,7 +216,7 @@ impl DecisionCardFormatter {
                 } else {
                     0.0
                 };
-                format!("{} ({:+.2}%) [Trailing Only]", format_adaptive_price(tp), dist)
+                format!("{} ({:+.2}%) [Fixed TP + Trailing SL]", format_adaptive_price(tp), dist)
             })
             .unwrap_or_else(|| "Dynamic Trailing (No Fixed TP)".to_string());
 
@@ -313,6 +314,8 @@ impl DecisionCardFormatter {
             "TIER 3 (SNIPER ENTRY GUARD)"
         } else if decision.auction_ledger.iter().any(|c| c.status == AuctionStatus::FrictionalHurdleVeto) {
             "TIER 2.5 (EV FRICTION HURDLE GATE)"
+        } else if decision.auction_ledger.iter().any(|c| c.status == AuctionStatus::RiskRewardVeto) {
+            "TIER 2.5 (RISK-REWARD RATIO GATE)"
         } else if decision.auction_ledger.iter().any(|c| c.status == AuctionStatus::ConflictEliminated) {
             "TIER 2 (ARBITER CONFLICT DEADLOCK)"
         } else if decision.auction_ledger.iter().any(|c| matches!(c.status, AuctionStatus::RegimeIneligible(_))) {

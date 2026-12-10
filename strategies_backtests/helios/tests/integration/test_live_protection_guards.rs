@@ -272,24 +272,21 @@ fn test_structural_sl_per_playbook_integrity() {
     };
 
     let mut config = HeliosConfigV3::default();
+    config.risk_management.stop_management.sl_buffer_atr = 0.5;
     config.tactical_sniper.pullback.min_directional_force = 0.05;
     config.tactical_sniper.pullback.max_pullback_dist_atr = 2.0;
     config.tactical_sniper.pullback.invalidation_buffer_atr = 0.5;
     config.tactical_sniper.pullback.min_activation_score = 0.1;
-    config.tactical_sniper.pullback.struct_sl_buffer_atr = 0.5;
 
     config.tactical_sniper.momentum.vol_z_threshold = 0.5;
     config.tactical_sniper.momentum.min_activation_score = 0.1;
-    config.tactical_sniper.momentum.struct_sl_buffer_atr = 0.3;
 
     config.tactical_sniper.range.max_adverse_force = 0.2;
     config.tactical_sniper.range.min_activation_score = 0.1;
-    config.tactical_sniper.range.struct_sl_buffer_atr = 0.3;
 
     config.tactical_sniper.absorption.squeeze_threshold = 0.5;
     config.tactical_sniper.absorption.vol_z_threshold = 0.5;
     config.tactical_sniper.absorption.min_activation_score = 0.1;
-    config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
 
     // 1. Kiểm tra TrendPBScanner (Long & Short)
     let mut sensors = HeliosSensors::default();
@@ -326,9 +323,9 @@ fn test_structural_sl_per_playbook_integrity() {
     let pb_prop = TrendPBScanner.scan(&tick, &sensors, &matrix, &config);
     assert!(pb_prop.is_some(), "TrendPBScanner phải sinh Proposal Long!");
     let pb_p = pb_prop.unwrap();
-    assert!(pb_p.suggested_sl.is_some(), "TrendPullback Proposal phải có suggested_sl!");
-    let pb_sl = pb_p.suggested_sl.unwrap();
-    assert!(pb_sl < 2000.0, "Long SL {} phải < Close 2000.0", pb_sl);
+    assert!(pb_p.sl_anchor.is_some(), "TrendPullback Proposal phải có sl_anchor!");
+    let pb_anchor = pb_p.sl_anchor.unwrap();
+    assert!(pb_anchor < 2000.0, "Long sl_anchor {} phải < Close 2000.0", pb_anchor);
 
     // 2. Kiểm tra MomentumIgnitionScanner
     sensors.closes = std::sync::Arc::new(vec![2025.0; len]); // Phá vỡ BB Upper (2020.0)
@@ -364,9 +361,9 @@ fn test_structural_sl_per_playbook_integrity() {
     let mom_prop = MomentumIgnitionScanner.scan(&tick_mom, &sensors, &matrix_mom, &config);
     assert!(mom_prop.is_some(), "MomentumIgnitionScanner phải sinh Proposal Long!");
     let mom_p = mom_prop.unwrap();
-    assert!(mom_p.suggested_sl.is_some(), "MomentumIgnition Proposal phải có suggested_sl!");
-    let mom_sl = mom_p.suggested_sl.unwrap();
-    assert!(mom_sl < 2025.0, "Momentum Long SL {} phải < Close 2025.0", mom_sl);
+    assert!(mom_p.sl_anchor.is_some(), "MomentumIgnition Proposal phải có sl_anchor!");
+    let mom_anchor = mom_p.sl_anchor.unwrap();
+    assert!(mom_anchor < 2025.0, "Momentum Long sl_anchor {} phải < Close 2025.0", mom_anchor);
 
     // 3. Kiểm tra RangeOscScanner
     config.indicators.atr_signal.timeframe = ferro_trade::data::Timeframe::T1m;
@@ -410,10 +407,11 @@ fn test_structural_sl_per_playbook_integrity() {
     let range_prop = RangeOscScanner.scan(&tick_range, &sensors, &matrix_range, &config);
     assert!(range_prop.is_some(), "RangeOscScanner phải sinh Proposal Long!");
     let rng_p = range_prop.unwrap();
-    assert!(rng_p.suggested_sl.is_some(), "RangeOsc Proposal phải có suggested_sl!");
-    let rng_sl = rng_p.suggested_sl.unwrap();
-    assert!(rng_sl < 1985.0, "RangeOsc Long SL {} phải < Close 1985.0", rng_sl);
+    assert!(rng_p.sl_anchor.is_some(), "RangeOsc Proposal phải có sl_anchor!");
+    let rng_anchor = rng_p.sl_anchor.unwrap();
+    assert!(rng_anchor < 1985.0, "RangeOsc Long sl_anchor {} phải < Close 1985.0", rng_anchor);
     assert!(rng_p.suggested_tp.is_some(), "RangeOsc Proposal phải có suggested_tp!");
+    assert!(rng_p.min_rr_ratio.is_some(), "RangeOsc Proposal phải có min_rr_ratio!");
 
     // 4. Kiểm tra AbsorptionScanner (Chặng 2B: Nén BB + râu quét biên dưới + rút chân CLV >= 0.20)
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
@@ -451,9 +449,9 @@ fn test_structural_sl_per_playbook_integrity() {
     let abs_prop = AbsorptionScanner.scan(&tick_abs, &sensors, &matrix_abs, &config);
     assert!(abs_prop.is_some(), "AbsorptionScanner phải sinh Proposal Long khi tích lũy rút chân ở nửa dưới BB!");
     let abs_p = abs_prop.unwrap();
-    assert!(abs_p.suggested_sl.is_some(), "Absorption Proposal phải có suggested_sl!");
-    let abs_sl = abs_p.suggested_sl.unwrap();
-    assert!(abs_sl < 1991.0, "Absorption Long SL {} phải < Close 1991.0", abs_sl);
+    assert!(abs_p.sl_anchor.is_some(), "Absorption Proposal phải có sl_anchor!");
+    let abs_anchor = abs_p.sl_anchor.unwrap();
+    assert!(abs_anchor < 1991.0, "Absorption Long sl_anchor {} phải < Close 1991.0", abs_anchor);
 }
 
 
@@ -710,8 +708,9 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
             signal_type: SignalType::Long,
             raw_score: 0.80,
             scanner_id: ScannerId::TrendPullback,
-            suggested_sl: Some(1990.0),
+            sl_anchor: Some(1995.0),
             suggested_tp: None,
+            min_rr_ratio: None,
         }),
     }));
     conflict_arbiter.add_scanner(Box::new(FixedMockScanner {
@@ -720,8 +719,9 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
             signal_type: SignalType::Short,
             raw_score: 0.78,
             scanner_id: ScannerId::MomentumIgnition,
-            suggested_sl: Some(2010.0),
+            sl_anchor: Some(2005.0),
             suggested_tp: None,
+            min_rr_ratio: None,
         }),
     }));
     strategy.arbiter = conflict_arbiter;
@@ -946,8 +946,9 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
                 signal_type: SignalType::Long,
                 raw_score: 0.90,
                 scanner_id: ScannerId::TrendPullback,
-                suggested_sl: Some(1990.0),
+                sl_anchor: Some(1995.0),
                 suggested_tp: None,
+                min_rr_ratio: None,
             })
         }
         fn clone_box(&self) -> Box<dyn TacticalScanner> {

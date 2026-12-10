@@ -93,8 +93,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Long,
             raw_score: 0.92,
             scanner_id: ScannerId::ClimaxReversal,
-            suggested_sl: Some(1990.0),
+            sl_anchor: Some(1995.0),
             suggested_tp: Some(2002.0),
+            min_rr_ratio: Some(0.50),
         };
 
         let mut arbiter = HeliosArbiter::new();
@@ -124,8 +125,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Long,
             raw_score: 0.85,
             scanner_id: ScannerId::ClimaxReversal,
-            suggested_sl: Some(1985.0),
+            sl_anchor: Some(1985.0),
             suggested_tp: Some(1995.0),
+            min_rr_ratio: None,
         };
         let res_long = HeliosArbiter::validate_ev_hurdle(&bad_long, current_price, &config);
         assert!(res_long.is_err());
@@ -138,8 +140,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Short,
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
-            suggested_sl: Some(2015.0),
+            sl_anchor: Some(2015.0),
             suggested_tp: Some(2005.0),
+            min_rr_ratio: None,
         };
         let res_short = HeliosArbiter::validate_ev_hurdle(&bad_short, current_price, &config);
         assert!(res_short.is_err());
@@ -204,8 +207,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Long,
             raw_score: 0.90,
             scanner_id: ScannerId::TrendPullback,
-            suggested_sl: Some(1990.0),
+            sl_anchor: Some(1995.0),
             suggested_tp: None,
+            min_rr_ratio: None,
         };
 
         let mut arbiter = HeliosArbiter::new();
@@ -218,6 +222,11 @@ impl TacticalScanner for MockScanner {
         assert!(decision.is_approved, "Dynamic Trend (suggested_tp = None) đã qua Gatekeeper KHÔNG được bị micro-ATR VETO oan!");
         assert_eq!(decision.auction_ledger.len(), 1);
         assert_eq!(decision.auction_ledger[0].status, AuctionStatus::Won);
+
+        // M4: Arbiter bỏ qua hoàn toàn ev_hurdle khi suggested_tp = None (kể cả khi min_ev_hurdle_ratio rất cao)
+        config.arbiter.min_ev_hurdle_ratio = 500.0;
+        let decision_no_tp = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+        assert!(decision_no_tp.is_approved, "M4: suggested_tp = None phải bỏ qua ev_hurdle trực tiếp ở Arbiter!");
     }
 
     #[test]
@@ -229,8 +238,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Long,
             raw_score: 0.88,
             scanner_id: ScannerId::RangeOscillator,
-            suggested_sl: Some(1990.0),
+            sl_anchor: Some(1990.0),
             suggested_tp: Some(2006.0),
+            min_rr_ratio: None,
         };
         assert!(HeliosArbiter::validate_ev_hurdle(&crypto_prop, 2000.0, &config).is_ok());
 
@@ -245,8 +255,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Short,
             raw_score: 0.82,
             scanner_id: ScannerId::TrendPullback,
-            suggested_sl: Some(1.1020),
+            sl_anchor: Some(1.1020),
             suggested_tp: None,
+            min_rr_ratio: None,
         };
         assert!(
             HeliosArbiter::validate_ev_hurdle(&forex_trend_prop, 1.1000, &config).is_ok(),
@@ -258,8 +269,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Short,
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
-            suggested_sl: Some(1.1020),
+            sl_anchor: Some(1.1020),
             suggested_tp: Some(1.0994),
+            min_rr_ratio: None,
         };
         assert!(
             HeliosArbiter::validate_ev_hurdle(&forex_range_pass, 1.1000, &config).is_ok(),
@@ -270,8 +282,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Short,
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
-            suggested_sl: Some(1.1020),
+            sl_anchor: Some(1.1020),
             suggested_tp: Some(1.0998),
+            min_rr_ratio: None,
         };
         assert!(
             HeliosArbiter::validate_ev_hurdle(&forex_range_veto, 1.1000, &config).is_err(),
@@ -288,8 +301,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Long,
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
-            suggested_sl: Some(0.995e-10),
+            sl_anchor: Some(0.995e-10),
             suggested_tp: Some(1.005e-10),
+            min_rr_ratio: None,
         };
         assert!(
             HeliosArbiter::validate_ev_hurdle(&sub_pass, 1.0e-10, &config).is_ok(),
@@ -300,8 +314,9 @@ impl TacticalScanner for MockScanner {
             signal_type: SignalType::Long,
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
-            suggested_sl: Some(0.995e-10),
+            sl_anchor: Some(0.995e-10),
             suggested_tp: Some(1.001e-10), // +0.10% < 0.25%
+            min_rr_ratio: None,
         };
         assert!(
             HeliosArbiter::validate_ev_hurdle(&sub_thin, 1.0e-10, &config).is_err(),

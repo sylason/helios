@@ -225,7 +225,6 @@ mod tests {
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.momentum.vol_z_threshold = 1.0;
         config.tactical_sniper.momentum.min_activation_score = 0.20;
-        config.tactical_sniper.momentum.struct_sl_buffer_atr = 0.50;
 
         let mut sensors = HeliosSensors::default();
         sensors.bb_upper = std::sync::Arc::new(vec![2020.0; len]);
@@ -248,10 +247,9 @@ mod tests {
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Long);
         assert!(p.raw_score >= config.tactical_sniper.momentum.min_activation_score);
-        assert!(p.suggested_sl.is_some());
-        let sl = p.suggested_sl.unwrap();
-        // Low 2014.0 - 0.5 * 10.0 = 2009.0
-        assert!(sl < 2014.0, "SL {} phải dưới Low 2014.0", sl);
+        // TODO(Risk M2): buffer sl_buffer_atr * atr_sl được áp tại Risk::InitialSlResolver; Scanner chỉ xuất sl_anchor thuần.
+        assert_eq!(p.sl_anchor, Some(2014.0), "sl_anchor phải neo tại Low 2014.0");
+        assert_eq!(p.min_rr_ratio, None);
     }
 
 

@@ -17,38 +17,71 @@ mod tests {
     use helios::config::HeliosConfigV3;
     use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
     use helios::scanners::absorption::AbsorptionScanner;
-    use helios::risk::RiskManager;
 
     #[test]
     fn test_absorption_sl_spring_geometry() {
-        // Giả lập nến Spring vi mô 1m:
-        let low: f64 = 2500.0;
-        let close: f64 = 2508.0;
-        let current_atr: f64 = 3.0; // ATR vi mô 1m
-        let struct_sl_buffer_atr: f64 = 1.0;
-        let buffer: f64 = current_atr * struct_sl_buffer_atr; // 3.0
+        // TODO(Risk M2): Đã bỏ RiskManager::sanitize_structural_sl & struct_sl_buffer_atr khỏi Scanner;
+        // kiểm định buffer sl_buffer_atr & SL_Floor/SL_Ceiling được chuyển sang tests/risk (InitialSlResolver).
+        // Giả lập nến Spring vi mô 1m: Scanner phải xuất sl_anchor cấu trúc thuần = low (2500.0), không bị hút theo bb_lower (2495.0).
+        let len = 20;
+        let i = len - 1;
+        let mut opens = vec![2510.0; len];
+        let mut highs = vec![2515.0; len];
+        let mut lows = vec![2505.0; len];
+        let mut closes = vec![2510.0; len];
+        opens[i] = 2502.0;
+        highs[i] = 2510.0;
+        lows[i] = 2500.0;
+        closes[i] = 2508.0;
 
-        // Giả sử dải Bollinger Bands khung lớn 1h (bb_lower = 2400.0) nằm rất xa
-        let bb_lower_macro: f64 = 2400.0;
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(opens),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(closes),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
+        };
+        let dv = DataView::new(raw_cache);
+        let im = IndicatorManager::new();
+        let mut act = SmallVec::new();
+        let tr = Vec::new();
+        let tick = TickContext {
+            i,
+            equity: 1000.0,
+            data_view: &dv,
+            indicator_manager: &im,
+            trades: &tr,
+            last_closed_trade: None,
+            actions: &mut act,
+            position: Position::default(),
+        };
 
-        // CÔNG THỨC MỚI: SL neo trực tiếp vào low của nến Spring và được chuẩn hóa qua RiskManager
-        let raw_sl = low - buffer;
-        let sl_new = RiskManager::sanitize_structural_sl(true, close, raw_sl, 0.0015, buffer);
+        let config = HeliosConfigV3::default();
+        let mut sensors = HeliosSensors::default();
+        sensors.bb_lower = Arc::new(vec![2495.0; len]);
+        sensors.bb_middle = Arc::new(vec![2520.0; len]);
+        sensors.bb_upper = Arc::new(vec![2545.0; len]);
+        sensors.atr_signal = Arc::new(vec![10.0; len]);
+        sensors.vol_sma = Arc::new(vec![1000.0; len]);
+        sensors.vol_z_score = Arc::new(vec![2.0; len]);
 
-        // CÔNG THỨC CŨ (BỊ BẪY BBANDS SUCTION):
-        let base_support_old = low.min(bb_lower_macro); // = 2400.0
-        let sl_old = base_support_old - buffer; // = 2397.0
+        let mut matrix = MarketMatrixV3::default();
+        matrix.squeeze_intensity = Arc::new(vec![0.80; len]);
+        matrix.directional_force = Arc::new(vec![0.0; len]);
 
-        // Kiểm chứng:
-        assert_eq!(sl_new, 2497.0, "SL mới phải neo sau đáy nến 1m $2500 - $3 = $2497");
-        let loss_dist_new = close - sl_new; // 2508 - 2497 = 11 giá
-        let roe_loss_20x_new = 20.0 * (loss_dist_new / close); // ~ 8.77% ROE
-        assert!(roe_loss_20x_new <= 0.10, "Mức lỗ ROE mới (8.77%) phải nằm trong dải an toàn <= 10%");
-
-        // Đối chiếu công thức cũ:
-        let loss_dist_old = close - sl_old; // 2508 - 2397 = 111 giá
-        let roe_loss_20x_old = 20.0 * (loss_dist_old / close); // ~ 88.5% ROE!
-        assert!(roe_loss_20x_old > 0.15, "Công thức cũ bị bẫy SL phình to 88.5% ROE (chắc chắn bị Sniper Guard VETO)");
+        let prop = AbsorptionScanner
+            .scan(&tick, &sensors, &matrix, &config)
+            .expect("Nến Spring hợp lệ phải tạo Proposal");
+        assert_eq!(prop.signal_type, SignalType::Long);
+        assert_eq!(
+            prop.sl_anchor,
+            Some(2500.0),
+            "sl_anchor phải neo trực tiếp tại low nến Spring (2500.0), không bị hút xuống bb_lower (2495.0)"
+        );
+        assert_eq!(prop.min_rr_ratio, None);
     }
 
     #[test]
@@ -616,7 +649,6 @@ mod tests {
         config.tactical_sniper.absorption.squeeze_threshold = 0.5;
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
-        config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.min_clv = 0.20;
 
@@ -734,7 +766,6 @@ mod tests {
         config.tactical_sniper.absorption.squeeze_threshold = 0.5;
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
-        config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.min_clv = 0.20;
 
@@ -757,7 +788,8 @@ mod tests {
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Long);
         assert!(p.raw_score >= 0.1);
-        assert!(p.suggested_sl.is_some());
+        assert_eq!(p.sl_anchor, Some(1982.0));
+        assert_eq!(p.min_rr_ratio, None);
     }
 
     #[test]
@@ -805,7 +837,6 @@ mod tests {
         config.tactical_sniper.absorption.squeeze_threshold = 0.5;
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
-        config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -829,7 +860,8 @@ mod tests {
         assert!(prop.is_some(), "AbsorptionScanner PHẢI phê duyệt nến Spring khi râu quét sâu và rút chân mạnh!");
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Long);
-        assert!(p.suggested_sl.unwrap() < 1995.0, "SL phải nhỏ hơn giá đóng cửa!");
+        assert_eq!(p.sl_anchor, Some(1985.0));
+        assert!(p.sl_anchor.unwrap() < 1995.0, "sl_anchor phải nhỏ hơn giá đóng cửa!");
     }
 
     #[test]
@@ -1002,7 +1034,6 @@ mod tests {
         config.tactical_sniper.absorption.squeeze_threshold = 0.5;
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
-        config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -1025,7 +1056,8 @@ mod tests {
         assert!(prop.is_some(), "AbsorptionScanner PHẢI phê duyệt Short Upthrust đối xứng!");
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Short);
-        assert!(p.suggested_sl.unwrap() > 2003.0, "SL Short phải lớn hơn giá đóng cửa!");
+        assert_eq!(p.sl_anchor, Some(2015.0));
+        assert!(p.sl_anchor.unwrap() > 2003.0, "sl_anchor Short phải lớn hơn giá đóng cửa!");
     }
 
     #[test]
@@ -1075,7 +1107,6 @@ mod tests {
         config.tactical_sniper.absorption.squeeze_threshold = 0.5;
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
-        config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -1145,7 +1176,6 @@ mod tests {
         config.tactical_sniper.absorption.squeeze_threshold = 0.5;
         config.tactical_sniper.absorption.vol_z_threshold = 0.5;
         config.tactical_sniper.absorption.min_activation_score = 0.1;
-        config.tactical_sniper.absorption.struct_sl_buffer_atr = 0.5;
         config.tactical_sniper.absorption.max_adverse_force = 0.15;
         config.tactical_sniper.absorption.min_clv = 0.20;
         config.tactical_sniper.absorption.max_boundary_pct_b = 0.40;
@@ -1601,8 +1631,9 @@ mod tests {
         let prop = AbsorptionScanner.scan(&tick, &sensors, &matrix, &config);
         let p = prop.expect("Token giá siêu nhỏ $0.000010 với CLV thật +0.80 PHẢI kích hoạt chuẩn xác (Defect #1 Fix)!");
         assert_eq!(p.signal_type, SignalType::Long);
-        let sl = p.suggested_sl.expect("Phải trả về SL hợp lệ cho token giá siêu nhỏ!");
-        assert!(sl > 0.0 && sl < 0.00000999, "SL ({}) phải dương và nằm dưới close ($0.00000999)", sl);
+        let sl_anchor = p.sl_anchor.expect("Phải trả về sl_anchor hợp lệ cho token giá siêu nhỏ!");
+        assert_eq!(sl_anchor, 0.00000990);
+        assert!(sl_anchor > 0.0 && sl_anchor < 0.00000999, "sl_anchor ({}) phải dương và nằm dưới close ($0.00000999)", sl_anchor);
     }
 
     /// 🛡️ Tiểu chặng 5C-4 — Test 1: Công bằng tuyệt đối 100% giữa Forex 0-vol, broker dummy vol == 1.0, và Crypto trung tính

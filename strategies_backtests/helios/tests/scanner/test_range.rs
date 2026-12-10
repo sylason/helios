@@ -262,7 +262,8 @@ mod tests {
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Long);
         assert_eq!(p.suggested_tp, Some(2100.0));
-        assert!(p.suggested_sl.unwrap() < 1992.0, "SL pháº£i náº±m dÆ°á»›i Ä‘Ã¡y rÃ¢u quÃ©t 1992.0");
+        assert_eq!(p.sl_anchor, Some(1992.0), "sl_anchor pháº£i neo táº¡i Ä‘Ã¡y rÃ¢u quÃ©t 1992.0");
+        assert_eq!(p.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
 
         // Ká»‹ch báº£n 2: Náº¿n Ä‘Ã¢m thá»§ng Ä‘Ã³ng ngoÃ i há»™p (Close = 1998 < VAL 2000) -> VETO!
         closes[i] = 1998.0;
@@ -279,7 +280,8 @@ mod tests {
         };
         assert!(RangeOscScanner.scan(&tick_brk, &sensors, &matrix, &config).is_none(), "Pháº£i VETO khi náº¿n Ä‘Ã³ng ngoÃ i há»™p (Close < VAL)!");
 
-        // Ká»‹ch báº£n 3: RÃ¢u quÃ©t quÃ¡ sÃ¢u (Low = 1940) lÃ m R:R < 1.50 -> VETO!
+        // Ká»‹ch báº£n 3: RÃ¢u quÃ©t quÃ¡ sÃ¢u (Low = 1940) -> Scanner xuáº¥t sl_anchor = Some(1940.0) & min_rr_ratio = Some(1.50).
+        // TODO(Wave 2C): Kiá»ƒm Ä‘á»‹nh VETO R:R < 1.50 Ä‘Æ°á»£c chuyá»ƒn sang tests/arbiter sau InitialSlResolver.
         lows[i] = 1940.0;
         closes[i] = 2022.0;
         let (dv_deep, im_deep, mut act_deep, tr_deep) = setup_mock_tick(opens, highs, lows, closes, i);
@@ -293,7 +295,11 @@ mod tests {
             actions: &mut act_deep,
             position: Position::default(),
         };
-        assert!(RangeOscScanner.scan(&tick_deep, &sensors, &matrix, &config).is_none(), "Pháº£i VETO khi rÃ¢u quÃ©t quÃ¡ sÃ¢u lÃ m R:R < 1.50!");
+        let p_deep = RangeOscScanner
+            .scan(&tick_deep, &sensors, &matrix, &config)
+            .expect("RangeOscScanner tráº£ Proposal kÃ¨m sl_anchor & min_rr_ratio Ä‘á»ƒ Arbiter kiá»ƒm R:R sau InitialSlResolver");
+        assert_eq!(p_deep.sl_anchor, Some(1940.0));
+        assert_eq!(p_deep.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
     }
 
     #[test]
@@ -338,7 +344,8 @@ mod tests {
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Short);
         assert_eq!(p.suggested_tp, Some(2000.0));
-        assert!(p.suggested_sl.unwrap() > 2108.0, "SL pháº£i náº±m trÃªn Ä‘á»‰nh rÃ¢u quÃ©t 2108.0");
+        assert_eq!(p.sl_anchor, Some(2108.0), "sl_anchor pháº£i neo táº¡i Ä‘á»‰nh rÃ¢u quÃ©t 2108.0");
+        assert_eq!(p.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
 
         // Ká»‹ch báº£n 2: Náº¿n Ä‘Ã³ng ngoÃ i há»™p trÃªn VAH (Close = 2102 > 2100) -> VETO!
         closes[i] = 2102.0;
@@ -397,9 +404,11 @@ mod tests {
         let p_l = prop_l.unwrap();
         assert_eq!(p_l.signal_type, SignalType::Long);
         assert_eq!(p_l.suggested_tp, Some(2100.0), "TP cá»§a Long PHáº¢I lÃ  biÃªn trÃªn VAH (2100.0)!");
-        let sl_l = p_l.suggested_sl.unwrap();
+        assert_eq!(p_l.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
+        let sl_l = p_l.sl_anchor.unwrap();
+        assert_eq!(sl_l, 2000.0);
         let rr_l = (2100.0 - 2017.0) / (2017.0 - sl_l);
-        assert!(rr_l >= 1.50, "R:R cá»§a Long ({:.2}) pháº£i >= 1.50", rr_l);
+        assert!(rr_l >= 1.50, "R:R cáº¥u trÃºc cá»§a Long ({:.2}) pháº£i >= 1.50", rr_l);
 
         // Ká»ŠCH Báº¢N 2 (SHORT): Cháº¡m biÃªn trÃªn VAH dá»™i xuá»‘ng -> TP pháº£i lÃ  VAL (2000.0) vÃ  R:R >= 1.50
         // Close = 2083 -> delta_norm = +0.66, CLV = -0.60
@@ -422,11 +431,14 @@ mod tests {
         let p_s = prop_s.unwrap();
         assert_eq!(p_s.signal_type, SignalType::Short);
         assert_eq!(p_s.suggested_tp, Some(2000.0), "TP cá»§a Short PHáº¢I lÃ  biÃªn dÆ°á»›i VAL (2000.0)!");
-        let sl_s = p_s.suggested_sl.unwrap();
+        assert_eq!(p_s.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
+        let sl_s = p_s.sl_anchor.unwrap();
+        assert_eq!(sl_s, 2100.0);
         let rr_s = (2083.0 - 2000.0) / (sl_s - 2083.0);
-        assert!(rr_s >= 1.50, "R:R cá»§a Short ({:.2}) pháº£i >= 1.50", rr_s);
+        assert!(rr_s >= 1.50, "R:R cáº¥u trÃºc cá»§a Short ({:.2}) pháº£i >= 1.50", rr_s);
 
-        // Ká»ŠCH Báº¢N 3: R:R < 1.50 do SL quÃ¡ xa (Low = 1965) -> PHáº¢I Bá»Š VETO!
+        // Ká»ŠCH Báº¢N 3: R:R < 1.50 do SL quÃ¡ xa (Low = 1965) -> Scanner xuáº¥t sl_anchor & min_rr_ratio = Some(1.50);
+        // TODO(Wave 2C): Kiá»ƒm Ä‘á»‹nh VETO R:R < 1.50 Ä‘Æ°á»£c chuyá»ƒn sang tests/arbiter sau InitialSlResolver.
         lows[i] = 1965.0;
         highs[i] = 2026.0;
         closes[i] = 2024.0;
@@ -441,7 +453,11 @@ mod tests {
             actions: &mut act_bad,
             position: Position::default(),
         };
-        assert!(RangeOscScanner.scan(&tick_bad, &sensors, &matrix, &config).is_none(), "R:R < 1.50 báº¯t buá»™c pháº£i bá»‹ VETO!");
+        let p_bad = RangeOscScanner
+            .scan(&tick_bad, &sensors, &matrix, &config)
+            .expect("RangeOscScanner tráº£ Proposal kÃ¨m sl_anchor & min_rr_ratio Ä‘á»ƒ Arbiter kiá»ƒm R:R sau InitialSlResolver");
+        assert_eq!(p_bad.sl_anchor, Some(1965.0));
+        assert_eq!(p_bad.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
     }
 
     /// ðŸ›¡ï¸ Cháº·ng 2C â€” Test 1: TÃ¡ch biá»‡t bá»‘i cáº£nh khá»i AbsorptionScout báº±ng `max_squeeze_intensity`
@@ -714,8 +730,8 @@ mod tests {
         let prop = RangeOscScanner.scan(&tick_ok, &sensors, &matrix, &config)
             .expect("Token giÃ¡ siÃªu nhá» $0.000010 PHáº¢I vÆ°á»£t qua guard <= 1e-12!");
         assert_eq!(prop.signal_type, SignalType::Long);
-        let sl = prop.suggested_sl.expect("Pháº£i cÃ³ SL");
-        assert!(sl < 0.00001000, "SL ({:.10}) PHáº¢I neo ra ngoÃ i vÃ¡ch há»™p VAL (0.00001000)!", sl);
+        let sl_anchor = prop.sl_anchor.expect("Pháº£i cÃ³ sl_anchor");
+        assert!((sl_anchor - 0.00001000).abs() < 1e-12, "sl_anchor ({:.10}) PHáº¢I neo Ä‘Ãºng vÃ¡ch há»™p VAL (0.00001000)!", sl_anchor);
 
         // 5B: dir_force = NaN -> PHáº¢I cháº·n an toÃ n
         let mut matrix_nan = MarketMatrixV3::default();
@@ -1011,7 +1027,7 @@ mod tests {
 
         let config = default_range_test_config();
         let mut sensors = HeliosSensors::default();
-        sensors.atr_sl = Arc::new(vec![10.0; len]); // ATR = 10.0, struct_sl_buffer_atr = 0.50 -> buffer = 5.0
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.atr_signal = Arc::new(vec![10.0; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
@@ -1038,16 +1054,17 @@ mod tests {
         assert_eq!(p.signal_type, SignalType::Short);
         assert_eq!(p.suggested_tp, Some(2000.0), "TP Short pháº£i hÆ°á»›ng vá» sÃ n VAL (2000.0)");
         
-        let sl = p.suggested_sl.unwrap();
+        let sl_anchor = p.sl_anchor.unwrap();
         assert!(
-            sl > 2118.0,
-            "Stop Loss ({:.2}) Báº®T BUá»˜C pháº£i Ä‘áº·t trÃªn Ä‘á»‰nh rÃ¢u cao nháº¥t cá»§a náº¿n UTAD i-1 (2118.0)!",
-            sl
+            (sl_anchor - 2118.0).abs() < 1e-12,
+            "sl_anchor ({:.2}) Báº®T BUá»˜C pháº£i Ä‘áº·t táº¡i Ä‘á»‰nh rÃ¢u cao nháº¥t cá»§a náº¿n UTAD i-1 (2118.0)!",
+            sl_anchor
         );
+        assert_eq!(p.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
         let reward = 2082.0 - 2000.0;
-        let risk = sl - 2082.0;
+        let risk = sl_anchor - 2082.0;
         let rr = reward / risk;
-        assert!(rr >= 1.50, "Tá»· lá»‡ R:R ({:.2}) pháº£i Ä‘áº¡t >= 1.50", rr);
+        assert!(rr >= 1.50, "Tá»· lá»‡ R:R cáº¥u trÃºc ({:.2}) pháº£i Ä‘áº¡t >= 1.50", rr);
     }
 
     #[test]
@@ -1105,16 +1122,17 @@ mod tests {
         assert_eq!(p.signal_type, SignalType::Long);
         assert_eq!(p.suggested_tp, Some(2100.0), "TP Long pháº£i hÆ°á»›ng vá» tráº§n VAH (2100.0)");
 
-        let sl = p.suggested_sl.unwrap();
+        let sl_anchor = p.sl_anchor.unwrap();
         assert!(
-            sl < 1982.0,
-            "Stop Loss ({:.2}) Báº®T BUá»˜C pháº£i Ä‘áº·t dÆ°á»›i Ä‘Ã¡y nhÃºng tháº¥p nháº¥t cá»§a náº¿n Spring i-1 (1982.0)!",
-            sl
+            (sl_anchor - 1982.0).abs() < 1e-12,
+            "sl_anchor ({:.2}) Báº®T BUá»˜C pháº£i Ä‘áº·t táº¡i Ä‘Ã¡y nhÃºng tháº¥p nháº¥t cá»§a náº¿n Spring i-1 (1982.0)!",
+            sl_anchor
         );
+        assert_eq!(p.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
         let reward = 2100.0 - 2018.0;
-        let risk = 2018.0 - sl;
+        let risk = 2018.0 - sl_anchor;
         let rr = reward / risk;
-        assert!(rr >= 1.50, "Tá»· lá»‡ R:R ({:.2}) pháº£i Ä‘áº¡t >= 1.50", rr);
+        assert!(rr >= 1.50, "Tá»· lá»‡ R:R cáº¥u trÃºc ({:.2}) pháº£i Ä‘áº¡t >= 1.50", rr);
     }
 
     
@@ -1229,7 +1247,6 @@ mod tests {
         let mut config = default_range_test_config();
         config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
-        config.tactical_sniper.range.struct_sl_buffer_atr = 0.30;
 
         let mut sensors = HeliosSensors::default();
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
@@ -1248,7 +1265,7 @@ mod tests {
         let p = prop.unwrap();
         assert_eq!(p.signal_type, SignalType::Long);
         assert!(p.raw_score >= 0.10);
-        assert!(p.suggested_sl.is_some());
+        assert_eq!(p.sl_anchor, Some(1970.0));
         assert!(p.suggested_tp.is_some());
         let tp = p.suggested_tp.unwrap();
         assert!((tp - 2050.0).abs() < 1.0, "TP ({}) pháº£i hÆ°á»›ng sang biÃªn Ä‘á»‘i diá»‡n VAH 2050.0", tp);
@@ -1415,7 +1432,6 @@ mod tests {
         let mut config = default_range_test_config();
         config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
-        config.tactical_sniper.range.struct_sl_buffer_atr = 1.0;
 
         let mut sensors = HeliosSensors::default();
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
@@ -1435,16 +1451,17 @@ mod tests {
         assert_eq!(p.signal_type, SignalType::Long);
 
         let tp = p.suggested_tp.expect("Pháº£i cÃ³ TP");
-        let sl = p.suggested_sl.expect("Pháº£i cÃ³ SL");
+        let sl_anchor = p.sl_anchor.expect("Pháº£i cÃ³ sl_anchor");
+        assert_eq!(p.min_rr_ratio, Some(config.tactical_sniper.range.min_rr_ratio));
         let entry = 1982.0;
 
         // Take Profit pháº£i hÆ°á»›ng sang biÃªn trÃªn VAH (2050.0), vÆ°á»£t xa trá»¥c giá»¯a POC (2010.0)
         assert!(tp > 2010.0, "Take profit ({}) pháº£i hÆ°á»›ng sang biÃªn trÃªn, vÆ°á»£t xa trá»¥c giá»¯a 2010.0!", tp);
 
-        let risk = entry - sl;
+        let risk = entry - sl_anchor;
         let reward = tp - entry;
         let rr_ratio = reward / risk;
-        assert!(rr_ratio >= 1.50, "Tá»· lá»‡ R:R ({:.2}) pháº£i >= 1.50 Ä‘á»ƒ báº£o Ä‘áº£m EV > 0 sau phÃ­!", rr_ratio);
+        assert!(rr_ratio >= 1.50, "Tá»· lá»‡ R:R cáº¥u trÃºc ({:.2}) pháº£i >= 1.50 Ä‘á»ƒ báº£o Ä‘áº£m EV > 0 sau phÃ­!", rr_ratio);
     }
 
     #[test]
@@ -1494,7 +1511,6 @@ mod tests {
         let mut config = default_range_test_config();
         config.tactical_sniper.range.max_adverse_force = 0.15;
         config.tactical_sniper.range.min_activation_score = 0.10;
-        config.tactical_sniper.range.struct_sl_buffer_atr = 1.0;
 
         let mut sensors = HeliosSensors::default();
         sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);

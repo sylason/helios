@@ -130,16 +130,20 @@ pub struct DefenseLedger {
     pub trend_pb_boundary_short_vetos: usize,
 
     // -------------------------------------------------------------------------
-    // 3. TẦNG 3: ARBITER & RISK EXECUTION GUARD (Liquidation / EV / Conflict)
+    // 3. TẦNG 3: ARBITER & RISK EXECUTION GUARD (Liquidation / Initial SL / EV / R:R / Sizing / Conflict)
     // -------------------------------------------------------------------------
     /// Số proposal có TP cố định bị chặn vì không bù nổi ngưỡng ma sát sàn (EV Hurdle)
     pub ev_hurdle_vetos: usize,
+    /// Số proposal có TP cố định bị chặn vì tỷ lệ R:R sau `InitialSlResolver` nhỏ hơn `min_rr_ratio`
+    pub risk_reward_vetos: usize,
     /// Số tick bị hủy đứng ngoài do đối đầu Long vs Short ngang sức (Conflict Deadlock)
     pub conflict_deadlock_vetos: usize,
-    /// Số proposal bị bắn hạ vì SL đảo chiều hoặc vượt tầm an toàn thanh lý (Structural / Liquidation Guard)
+    /// Số proposal bị bắn hạ bởi `InitialSlResolver` (ChasingExceedsCeiling / StormFloorExceedsCeiling / LiquidationRisk / InvalidPriceOrAnchor)
     pub sniper_structural_sl_vetos: usize,
-    /// Số lệnh được duyệt nhưng SL thô bị kẹp về ngưỡng an toàn thanh lý sàn (Liquidation Guard)
-    pub sl_clamped_to_hard_cap: usize,
+    /// Số lệnh được duyệt bởi Arbiter nhưng bị `sizing.rs` từ chối vì `target_notional < min_order_usd`
+    pub below_min_notional_vetos: usize,
+    /// Số lệnh được duyệt nhưng SL thô quá hẹp bị `InitialSlResolver` nới lên sàn bảo vệ `SL_Floor`
+    pub sl_widened_to_floor: usize,
 
     // -------------------------------------------------------------------------
     // 4. TẦNG 4: PER-SCANNER ACTIVITY FUNNEL (Observability)
@@ -610,7 +614,8 @@ impl DefenseLedger {
                 | AuctionStatus::ConflictEliminated
                 | AuctionStatus::StructuralRiskVeto
                 | AuctionStatus::LiquidationRiskVeto
-                | AuctionStatus::FrictionalHurdleVeto => {
+                | AuctionStatus::FrictionalHurdleVeto
+                | AuctionStatus::RiskRewardVeto => {
                     stats.vetoed += 1;
                 }
                 AuctionStatus::RunnerUp
@@ -630,6 +635,9 @@ impl DefenseLedger {
                 }
                 AuctionStatus::FrictionalHurdleVeto => {
                     self.ev_hurdle_vetos += 1;
+                }
+                AuctionStatus::RiskRewardVeto => {
+                    self.risk_reward_vetos += 1;
                 }
                 AuctionStatus::ConflictEliminated => {
                     has_conflict = true;
@@ -658,9 +666,14 @@ impl DefenseLedger {
         }
     }
 
-    /// Ghi nhận lệnh có SL thô bị kẹp về ngưỡng an toàn thanh lý sàn (Liquidation Guard)
-    pub fn on_sl_clamped(&mut self) {
-        self.sl_clamped_to_hard_cap += 1;
+    /// Ghi nhận lệnh có SL quá hẹp được `InitialSlResolver` nới lên sàn bảo vệ `SL_Floor`
+    pub fn on_sl_widened_to_floor(&mut self) {
+        self.sl_widened_to_floor += 1;
+    }
+
+    /// Ghi nhận lệnh bị từ chối ở bước định cỡ vị thế vì `target_notional < min_order_usd`
+    pub fn on_below_min_notional(&mut self) {
+        self.below_min_notional_vetos += 1;
     }
 
     /// Định dạng bảng phân bố `%` các trạng thái Regime / Veto trên tổng số nến đã quan sát.
@@ -742,22 +755,30 @@ impl DefenseLedger {
             self.trend_pb_boundary_short_vetos
         ));
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
-        lines.push("║ 3. TẦNG 3: ARBITER & RISK EXECUTION GUARD (EV / CONFLICT / LIQUIDATION)                              ║".to_string());
+        lines.push("║ 3. TẦNG 3: ARBITER & RISK EXECUTION GUARD (INITIAL SL / EV / R:R / SIZING / CONFLICT)                ║".to_string());
         lines.push(format!(
             "║    - EV Friction Hurdle Vetoed     : {:>7} proposals (Chặn TP mỏng không bù ma sát sàn)             ║",
             self.ev_hurdle_vetos
+        ));
+        lines.push(format!(
+            "║    - Risk:Reward Ratio Vetoed      : {:>7} proposals (Chặn TP không đạt min_rr_ratio sau SL)       ║",
+            self.risk_reward_vetos
         ));
         lines.push(format!(
             "║    - Conflict Deadlock (Flat)      : {:>7} ticks     (Long vs Short ngang sức -> đứng ngoài)        ║",
             self.conflict_deadlock_vetos
         ));
         lines.push(format!(
-            "║    - Sniper Structural SL Vetoed   : {:>7} proposals (Chặn SL đảo chiều / quá tầm thanh lý)         ║",
+            "║    - Initial SL Structural Vetoed  : {:>7} proposals (ChasingCeiling / StormFloor / Liq / Anchor)   ║",
             self.sniper_structural_sl_vetos
         ));
         lines.push(format!(
-            "║    - Initial SL Clamped (Liq Guard): {:>7} orders    (Kẹp SL về ngưỡng an toàn thanh lý sàn)        ║",
-            self.sl_clamped_to_hard_cap
+            "║    - Below Min Notional Vetoed     : {:>7} orders    (Size Equity Risk-Parity < min_order_usd)       ║",
+            self.below_min_notional_vetos
+        ));
+        lines.push(format!(
+            "║    - Initial SL Widened (SL_Floor) : {:>7} orders    (Nới SL quá hẹp lên sàn bảo vệ SL_Floor)        ║",
+            self.sl_widened_to_floor
         ));
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 4. TẦNG 4: PER-SCANNER ACTIVITY FUNNEL (Eligible -> Triggered -> Won / Vetoed)                       ║".to_string());
@@ -961,6 +982,14 @@ mod tests {
                     reason: "Explicit TP too thin".to_string(),
                 },
                 AuctionCandidate {
+                    scanner_id: ScannerId::ClimaxReversal,
+                    signal_type: Some(SignalType::Long),
+                    raw_score: 0.72,
+                    confidence: 0.72,
+                    status: AuctionStatus::RiskRewardVeto,
+                    reason: "R:R 0.80 < min_rr_ratio 1.20".to_string(),
+                },
+                AuctionCandidate {
                     scanner_id: ScannerId::TrendPullback,
                     signal_type: Some(SignalType::Long),
                     raw_score: 0.80,
@@ -983,20 +1012,27 @@ mod tests {
         ledger.record_scanner_funnel(&decision);
         assert_eq!(ledger.sniper_structural_sl_vetos, 1);
         assert_eq!(ledger.ev_hurdle_vetos, 1);
+        assert_eq!(ledger.risk_reward_vetos, 1);
         assert_eq!(
             ledger.conflict_deadlock_vetos, 1,
             "1 trận ConflictEliminated gồm 2 candidates chỉ được đếm +1 tick!"
         );
         assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::RangeOscillator)].eligible, 1);
         assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::RangeOscillator)].vetoed, 1);
+        assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::ClimaxReversal)].vetoed, 1);
         assert_eq!(ledger.scanner_funnel[scanner_funnel_index(ScannerId::MomentumIgnition)].triggered, 1);
 
-        ledger.on_sl_clamped();
-        assert_eq!(ledger.sl_clamped_to_hard_cap, 1);
+        ledger.on_sl_widened_to_floor();
+        ledger.on_below_min_notional();
+        assert_eq!(ledger.sl_widened_to_floor, 1);
+        assert_eq!(ledger.below_min_notional_vetos, 1);
 
         let summary = ledger.format_summary_table();
         assert!(summary.contains("CAPITAL DEFENSE MATRIX: OBSERVABILITY & AUDIT LEDGER"));
-        assert!(summary.contains("Sniper Structural SL Vetoed"));
+        assert!(summary.contains("Initial SL Structural Vetoed"));
+        assert!(summary.contains("Risk:Reward Ratio Vetoed"));
+        assert!(summary.contains("Below Min Notional Vetoed"));
+        assert!(summary.contains("Initial SL Widened (SL_Floor)"));
         assert!(summary.contains("Flash Crash Shock Frozen"));
         assert!(summary.contains("Data Anomaly Blocked"));
         assert!(summary.contains("EV Friction Hurdle Vetoed"));

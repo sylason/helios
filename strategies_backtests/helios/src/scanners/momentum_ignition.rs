@@ -22,8 +22,8 @@
 //!    - Khi `!has_volume` (Forex `0-vol`): chạy đủ 100% lực `f_conv * flow_pen`.
 //!
 //! ## 2. Thiết lập vị thế:
-//! - Long: `suggested_sl` neo dưới đáy nến bùng nổ (`Low[i] - buffer * ATR`).
-//! - Short: `suggested_sl` neo trên đỉnh nến bùng nổ (`High[i] + buffer * ATR`).
+//! - Long: `sl_anchor` neo tại đáy nến bùng nổ (`Low[i]`).
+//! - Short: `sl_anchor` neo tại đỉnh nến bùng nổ (`High[i]`).
 //! - `suggested_tp`: `None` (ủy quyền chốt lời trượt cho `RiskManager::manage_trailing_stop`).
 
 use ferro_trade::strategy::TickContext;
@@ -32,7 +32,6 @@ use crate::matrix::MarketMatrixV3;
 use crate::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
 use crate::config::HeliosConfigV3;
 use crate::sensors::normalizer::sat_unbounded;
-use crate::risk::RiskManager;
 
 pub struct MomentumIgnitionScanner;
 
@@ -68,11 +67,9 @@ impl TacticalScanner for MomentumIgnitionScanner {
             || !mom_cfg.max_adverse_force.is_finite()
             || !mom_cfg.max_breakout_extension_atr.is_finite()
             || !mom_cfg.vol_z_threshold.is_finite()
-            || !mom_cfg.struct_sl_buffer_atr.is_finite()
             || !mom_cfg.min_activation_score.is_finite()
             || mom_cfg.max_breakout_extension_atr <= 0.0
             || mom_cfg.vol_z_threshold <= 0.0
-            || mom_cfg.struct_sl_buffer_atr <= 0.0
         {
             return None;
         }
@@ -82,7 +79,6 @@ impl TacticalScanner for MomentumIgnitionScanner {
         let max_adverse = mom_cfg.max_adverse_force.clamp(0.0, 0.50);
         let max_ext = mom_cfg.max_breakout_extension_atr.max(0.50);
         let vol_thresh = mom_cfg.vol_z_threshold.max(0.10);
-        let buffer_mult = mom_cfg.struct_sl_buffer_atr.max(0.10);
         let min_act = mom_cfg.min_activation_score.clamp(0.0, 1.0);
 
         let bb_mom_u = sensors.bb_mom_upper.get(i).copied().unwrap_or(f64::NAN);
@@ -91,7 +87,6 @@ impl TacticalScanner for MomentumIgnitionScanner {
         let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_atr = sensors.bb_mom_atr.get(prev_i).copied().unwrap_or(f64::NAN);
         let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
-        let atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
 
         let open = tick.opens().get(i).copied().unwrap_or(f64::NAN);
         let high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
@@ -118,8 +113,6 @@ impl TacticalScanner for MomentumIgnitionScanner {
             || candle_range <= 1e-12
             || !atr_signal.is_finite()
             || atr_signal <= 0.0
-            || !atr_sl.is_finite()
-            || atr_sl <= 0.0
         {
             return None;
         }
@@ -246,27 +239,21 @@ impl TacticalScanner for MomentumIgnitionScanner {
             return None;
         }
 
-        // Đặt Stop Loss cấu trúc bảo vệ dưới đáy / trên đỉnh cây nến kích hoạt (dùng `atr_sl` độc quyền Tầng Risk)
-        let buffer = atr_sl * buffer_mult;
-        let raw_sl = match signal_type {
-            SignalType::Long => low - buffer,
-            SignalType::Short => high + buffer,
+        // Neo Stop Loss cấu trúc thuần tại đáy / đỉnh cây nến kích hoạt
+        // (tạm thời cho Risk M2; Plan V1-C sẽ thiết kế lại MomentumIgnition).
+        // Tầng Risk (`InitialSlResolver`) sẽ cộng `sl_buffer_atr * atr_sl` và áp `SL_Floor`/`SL_Ceiling`.
+        let sl_anchor = match signal_type {
+            SignalType::Long => low,
+            SignalType::Short => high,
         };
-        let min_sl_pct = RiskManager::min_sl_dist_pct(&config.risk_management.risk_base);
-        let sl = RiskManager::sanitize_structural_sl(
-            signal_type == SignalType::Long,
-            close,
-            raw_sl,
-            min_sl_pct,
-            buffer,
-        );
 
         Some(Proposal {
             signal_type,
             raw_score,
             scanner_id: self.id(),
-            suggested_sl: Some(sl),
+            sl_anchor: Some(sl_anchor),
             suggested_tp: None,
+            min_rr_ratio: None,
         })
     }
 }

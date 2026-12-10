@@ -81,7 +81,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 28, "V1-B Isolation-First: DNA_WIDTH phải là 28!");
+    assert_eq!(width, 25, "V1-B + Sprint 1 Risk: DNA_WIDTH phải là 25!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
@@ -154,17 +154,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
     }
-    // 🛡️ Chặng 5 Vòng 3 (H-V3-12 & H-V3-13): Xác minh trọn bộ 7 gen DNA phi thứ nguyên của RiskStopParams (chia hết step đều đặn)
-    let expected_risk_stop_genes: [(&str, f64, f64, f64); 7] = [
-        ("risk_management.stop_management.trend_be_trigger_r", 0.25, 2.50, 0.05),
-        ("risk_management.stop_management.reversion_be_trigger_r", 0.20, 1.80, 0.05),
-        ("risk_management.stop_management.trend_lock_r", 1.50, 10.00, 0.25),
-        ("risk_management.stop_management.reversion_lock_r", 0.40, 3.00, 0.10),
-        ("risk_management.stop_management.max_profit_lock_ratio", 0.25, 0.85, 0.05),
-        ("risk_management.stop_management.chaos_tighten_strength", 0.00, 0.80, 0.05),
-        ("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, 15.0),
+    // 🛡️ Sprint 1 Risk (M2 + M3 + M5): 5 gen Float thực (step = None) trong RiskStopParams
+    let expected_risk_stop_genes: [(&str, f64, f64); 5] = [
+        ("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00),
+        ("risk_management.stop_management.start_buffer_r", 1.00, 2.50),
+        ("risk_management.stop_management.buffer_floor_r", 0.30, 1.00),
+        ("risk_management.stop_management.scale_r", 2.50, 12.00),
+        ("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0),
     ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_risk_stop_genes {
+    for (suffix, exp_min, exp_max) in expected_risk_stop_genes {
         let def = defs
             .iter()
             .find(|(name, _)| name.ends_with(suffix))
@@ -173,10 +171,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
             ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
                 assert!((*min - exp_min).abs() < 1e-12, "{}.min phải là {}, nhận {}", suffix, exp_min, min);
                 assert!((*max - exp_max).abs() < 1e-12, "{}.max phải là {}, nhận {}", suffix, exp_max, max);
-                let s = step.expect("phải có step");
-                assert!((s - exp_step).abs() < 1e-12, "{}.step phải là {}, nhận {}", suffix, exp_step, s);
-                let n_steps = (*max - *min) / s;
-                assert!((n_steps - n_steps.round()).abs() < 1e-9, "{}: Dải phải chia hết cho step", suffix);
+                assert!(step.is_none(), "{} phải dùng Float thực (step = None), nhận {:?}", suffix, step);
             }
             other => panic!("{} phải là ParamDefinition::Range, nhận {:?}", suffix, other),
         }
@@ -239,7 +234,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    assert_eq!(width, 28, "DNA_WIDTH phải là 28 chiều sau V1-B Isolation-First!");
+    assert_eq!(width, 25, "DNA_WIDTH phải là 25 chiều sau V1-B + Sprint 1 Risk (M1-M5)!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -348,8 +343,10 @@ fn test_dna_width_and_parameter_defs_integrity() {
         "defs KHÔNG được chứa dissipation_span_threshold hoặc dissipation_max_body_ratio sau TASK-FORENSIC-04!"
     );
 
-    let count_struct_sl = defs.iter().filter(|(name, _)| name.contains("struct_sl_buffer_atr")).count();
-    assert_eq!(count_struct_sl, 1, "V1-B: defs chỉ chứa 1 gene struct_sl_buffer_atr cho MomentumIgnition!");
+    assert!(
+        defs.iter().all(|(name, _)| !name.contains("struct_sl_buffer_atr") && !name.contains("wick_sl_buffer_atr")),
+        "M2: defs không còn struct_sl_buffer_atr/wick_sl_buffer_atr trong Scanner (đã gộp về risk_management.stop_management.sl_buffer_atr)!"
+    );
 
     let check_range = |key: &str, exp_min: f64, exp_max: f64, exp_step: Option<f64>| {
         let (_, attr) = defs.iter().find(|(n, _)| n == key).unwrap_or_else(|| panic!("Thiếu gen {}", key));
@@ -363,11 +360,13 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     };
     check_range("tactical_sniper.momentum.vol_z_threshold", 0.50, 3.50, Some(0.15));
-    check_range("tactical_sniper.momentum.struct_sl_buffer_atr", 0.10, 2.50, Some(0.15));
     check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, Some(0.05));
     check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, Some(0.025));
-    check_range("risk_management.stop_management.reversion_be_trigger_r", 0.20, 1.80, Some(0.05));
-    check_range("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, Some(15.0));
+    check_range("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00, None);
+    check_range("risk_management.stop_management.start_buffer_r", 1.00, 2.50, None);
+    check_range("risk_management.stop_management.buffer_floor_r", 0.30, 1.00, None);
+    check_range("risk_management.stop_management.scale_r", 2.50, 12.00, None);
+    check_range("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, None);
     check_range("indicators.vol_z_score.lookback", 15.0, 300.0, Some(15.0));
     check_range("indicators.bbands_momentum.nbdev", 1.25, 3.00, None);
     check_range("indicators.atr_sl.period", 8.0, 60.0, Some(2.0));
@@ -590,7 +589,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 28, "Tổng DNA_WIDTH sau V1-B Isolation-First phải là 28 gen!");
+    assert_eq!(width, 25, "Tổng DNA_WIDTH sau V1-B + Sprint 1 Risk phải là 25 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 
@@ -725,40 +724,28 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
         );
         let sm = &cfg.risk_management.stop_management;
         assert!(
-            sm.trend_be_trigger_r.is_finite() && (0.25..=2.50).contains(&sm.trend_be_trigger_r),
-            "[{}] trend_be_trigger_r ({}) phải nằm trong [0.25, 2.50]",
+            sm.sl_buffer_atr.is_finite() && (0.10..=2.00).contains(&sm.sl_buffer_atr),
+            "[{}] sl_buffer_atr ({}) phải nằm trong [0.10, 2.00]",
             label,
-            sm.trend_be_trigger_r
+            sm.sl_buffer_atr
         );
         assert!(
-            sm.reversion_be_trigger_r.is_finite() && (0.20..=1.80).contains(&sm.reversion_be_trigger_r),
-            "[{}] reversion_be_trigger_r ({}) phải nằm trong [0.20, 1.80]",
+            sm.start_buffer_r.is_finite() && (1.00..=2.50).contains(&sm.start_buffer_r),
+            "[{}] start_buffer_r ({}) phải nằm trong [1.00, 2.50]",
             label,
-            sm.reversion_be_trigger_r
+            sm.start_buffer_r
         );
         assert!(
-            sm.trend_lock_r.is_finite() && (1.50..=10.00).contains(&sm.trend_lock_r),
-            "[{}] trend_lock_r ({}) phải nằm trong [1.50, 10.00]",
+            sm.buffer_floor_r.is_finite() && (0.30..=1.00).contains(&sm.buffer_floor_r),
+            "[{}] buffer_floor_r ({}) phải nằm trong [0.30, 1.00]",
             label,
-            sm.trend_lock_r
+            sm.buffer_floor_r
         );
         assert!(
-            sm.reversion_lock_r.is_finite() && (0.40..=3.00).contains(&sm.reversion_lock_r),
-            "[{}] reversion_lock_r ({}) phải nằm trong [0.40, 3.00]",
+            sm.scale_r.is_finite() && (2.50..=12.00).contains(&sm.scale_r),
+            "[{}] scale_r ({}) phải nằm trong [2.50, 12.00]",
             label,
-            sm.reversion_lock_r
-        );
-        assert!(
-            sm.max_profit_lock_ratio.is_finite() && (0.25..=0.85).contains(&sm.max_profit_lock_ratio),
-            "[{}] max_profit_lock_ratio ({}) phải nằm trong [0.25, 0.85]",
-            label,
-            sm.max_profit_lock_ratio
-        );
-        assert!(
-            sm.chaos_tighten_strength.is_finite() && (0.00..=0.80).contains(&sm.chaos_tighten_strength),
-            "[{}] chaos_tighten_strength ({}) phải nằm trong [0.00, 0.80]",
-            label,
-            sm.chaos_tighten_strength
+            sm.scale_r
         );
         assert!(
             sm.max_stagnant_hold_mins.is_finite() && (15.0..=720.0).contains(&sm.max_stagnant_hold_mins),

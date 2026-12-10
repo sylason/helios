@@ -13,8 +13,11 @@ pub struct Proposal {
     pub raw_score: f64,
     /// Tên định danh của Scanner (Type-Safe Enum)
     pub scanner_id: ScannerId,
-    pub suggested_sl: Option<f64>,
+    /// Mức giá neo cấu trúc thuần do Scanner đề xuất (chưa cộng đệm `sl_buffer_atr` và chưa áp `SL_Floor`/`SL_Ceiling` của Risk).
+    pub sl_anchor: Option<f64>,
     pub suggested_tp: Option<f64>,
+    /// Tỷ lệ Risk:Reward tối thiểu mà Scanner (vd `RangeOscillator`, `ClimaxReversal`) yêu cầu Arbiter kiểm định sau khi `InitialSlResolver` giải quyết `Initial SL`.
+    pub min_rr_ratio: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +26,16 @@ pub enum AuctionStatus {
     RunnerUp,
     LowConfidence,
     ConflictEliminated,
-    StructuralRiskVeto,   // 🛑 Rủi ro cấu trúc SL vượt quá trần ROE cho phép (Sniper Entry Guard)
-    LiquidationRiskVeto,  // 🛑 Rủi ro thanh lý sàn (SL nằm ngoài hoặc quá sát P_liq theo MMR)
-    FrictionalHurdleVeto, // 💰 Biên độ kỳ vọng không vượt qua rào cản chi phí ma sát sàn (2*Fee + Slippage) * Hurdle Ratio
-    RegimeIneligible(MarketRegime), // 🛑 Scanner không phù hợp với chế độ thị trường hiện tại
+    /// 🛑 Rủi ro cấu trúc SL / hình học đầu vào từ `InitialSlResolver` (`SL_Floor > SL_Ceiling`, `sl_anchor` sai phía hoặc giá/ATR không hợp lệ, `ChasingExceedsCeiling`, `LiquidationRisk`).
+    StructuralRiskVeto,
+    /// 🛑 Rủi ro thanh lý sàn (SL nằm ngoài hoặc quá sát `P_liq` theo MMR / `safe_liq_dist`).
+    LiquidationRiskVeto,
+    /// 💰 Biên độ kỳ vọng không vượt qua rào cản chi phí ma sát sàn `(2*Fee + Slippage) * Hurdle Ratio`.
+    FrictionalHurdleVeto,
+    /// 📉 Mục tiêu `suggested_tp` không đạt tỷ lệ `min_rr_ratio` sau khi `InitialSlResolver` chuẩn hóa `Initial SL`.
+    RiskRewardVeto,
+    /// 🧭 Scanner không phù hợp với chế độ thị trường hiện tại.
+    RegimeIneligible(MarketRegime),
     NotTriggered,
 }
 

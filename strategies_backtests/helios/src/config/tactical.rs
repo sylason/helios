@@ -56,11 +56,6 @@ pub struct TacticalPullbackParams {
     #[serde(default = "default_pullback_min_clv")]
     pub min_clv: f64,
 
-    /// 7. Đệm ATR bảo vệ SL cấu trúc cụm 2 nến (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
-    #[dna(min = 0.10, max = 2.50, step = 0.20)]
-    #[serde(default = "default_pullback_sl_buffer_atr")]
-    pub struct_sl_buffer_atr: f64,
-
     /// Ngưỡng kích hoạt mềm sàn kỹ thuật (non-DNA, mặc định 0.05)
     #[serde(default = "default_min_activation_score")]
     pub min_activation_score: f64,
@@ -74,7 +69,6 @@ impl Default for TacticalPullbackParams {
             invalidation_buffer_atr: default_pullback_invalidation_buffer_atr(),
             max_boundary_z: default_pullback_max_boundary_z(),
             min_clv: default_pullback_min_clv(),
-            struct_sl_buffer_atr: default_pullback_sl_buffer_atr(),
             min_activation_score: default_min_activation_score(),
         }
     }
@@ -117,11 +111,6 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_min_activation_score")]
     pub min_activation_score: f64,
 
-    /// Đệm ATR dưới đáy/đỉnh nến bùng nổ để đặt Stop Loss cấu trúc (0.10 -> 2.50 ATR, Step 0.15 -> 16 bước)
-    #[dna(min = 0.10, max = 2.50, step = 0.15)]
-    #[serde(default = "default_momentum_sl_buffer_atr")]
-    pub struct_sl_buffer_atr: f64,
-
     /// 🎯 Ngưỡng lực nến đóng cửa dứt khoát RegCLV tối thiểu, chặn nến rút râu & que tăm (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_momentum_min_clv")]
@@ -148,7 +137,6 @@ impl Default for TacticalMomentumParams {
         Self {
             vol_z_threshold: 2.0,
             min_activation_score: default_min_activation_score(),
-            struct_sl_buffer_atr: default_momentum_sl_buffer_atr(),
             min_clv: default_momentum_min_clv(),
             max_adverse_force: default_momentum_max_adverse_force(),
             squeeze_threshold: default_momentum_squeeze_threshold(),
@@ -164,11 +152,6 @@ pub struct TacticalRangeParams {
     #[dna(min = 0.30, max = 0.90, step = 0.05)]
     #[serde(default = "default_range_max_squeeze_intensity")]
     pub max_squeeze_intensity: f64,
-
-    /// 3. Đệm ATR bảo vệ ngoài vách hộp & râu cực trị (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
-    #[dna(min = 0.10, max = 2.50, step = 0.20)]
-    #[serde(default = "default_range_sl_buffer_atr")]
-    pub struct_sl_buffer_atr: f64,
 
     /// 4. Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi / cản tàu (0.00 -> 0.50, Step 0.025 -> 20 bước)
     #[dna(min = 0.00, max = 0.50, step = 0.025)]
@@ -222,7 +205,6 @@ impl Default for TacticalRangeParams {
     fn default() -> Self {
         Self {
             max_squeeze_intensity: default_range_max_squeeze_intensity(),
-            struct_sl_buffer_atr: default_range_sl_buffer_atr(),
             max_adverse_force: default_range_max_adverse_force(),
             box_lookback: default_range_box_lookback(),
             min_box_atr: default_range_min_box_atr(),
@@ -261,11 +243,6 @@ pub struct TacticalReversalParams {
     #[serde(default = "default_reversal_climax_vol_z_threshold", alias = "climax_vol_threshold")]
     pub climax_vol_z_threshold: f64,
 
-    /// 5. Đệm ATR bảo vệ ngoài cực trị cụm 2 nến (0.10 -> 2.50 ATR, Step 0.20 -> 12 bước)
-    #[dna(min = 0.10, max = 2.50, step = 0.20)]
-    #[serde(default = "default_reversal_wick_sl_buffer_atr")]
-    pub wick_sl_buffer_atr: f64,
-
     /// 6. Ngưỡng lực nến rút chân/đè đầu RegCLV tối thiểu (0.10 -> 0.90, Step 0.05 -> 16 bước)
     #[dna(min = 0.10, max = 0.90, step = 0.05)]
     #[serde(default = "default_reversal_min_clv")]
@@ -293,7 +270,6 @@ impl Default for TacticalReversalParams {
             min_reversal_displacement: default_reversal_min_displacement(),
             min_climax_range_atr: default_reversal_min_climax_range_atr(),
             climax_vol_z_threshold: default_reversal_climax_vol_z_threshold(),
-            wick_sl_buffer_atr: default_reversal_wick_sl_buffer_atr(),
             min_reversal_clv: default_reversal_min_clv(),
             max_adverse_force: default_reversal_max_adverse_force(),
             min_rr_ratio: default_reversal_min_rr_ratio(),
@@ -316,11 +292,6 @@ pub struct TacticalAbsorptionParams {
     /// Ngưỡng kích hoạt mềm Absorption Scout (Sàn kỹ thuật 0.05)
     #[serde(default = "default_min_activation_score")]
     pub min_activation_score: f64,
-
-    /// Đệm ATR dưới vùng nén hấp thụ thanh khoản (0.10 -> 2.50 ATR, Step 0.15 -> 16 nấc)
-    #[dna(min = 0.10, max = 2.50, step = 0.15)]
-    #[serde(default = "default_absorption_sl_buffer_atr")]
-    pub struct_sl_buffer_atr: f64,
 
     /// 🛡️ Ngưỡng lực định hướng ngược chiều tối đa cấm bắt dao rơi (0.00 -> 0.50, Step 0.025 -> 20 nấc)
     /// Chặn bắt dao rơi ngược xu hướng lớn khi lực định hướng vượt ngưỡng an toàn
@@ -350,7 +321,6 @@ impl Default for TacticalAbsorptionParams {
             squeeze_threshold: 0.50,
             vol_z_threshold: 2.0,
             min_activation_score: default_min_activation_score(),
-            struct_sl_buffer_atr: default_absorption_sl_buffer_atr(),
             max_adverse_force: default_absorption_max_adverse_force(),
             min_clv: default_absorption_min_clv(),
             max_boundary_pct_b: default_absorption_max_boundary_pct_b(),
@@ -362,14 +332,6 @@ impl Default for TacticalAbsorptionParams {
 
 fn default_min_activation_score() -> f64 {
     0.05
-}
-
-fn default_pullback_sl_buffer_atr() -> f64 {
-    0.5
-}
-
-fn default_momentum_sl_buffer_atr() -> f64 {
-    0.50
 }
 
 fn default_momentum_min_clv() -> f64 {
@@ -390,14 +352,6 @@ fn default_momentum_max_breakout_extension_atr() -> f64 {
 
 fn default_range_max_squeeze_intensity() -> f64 {
     0.65
-}
-
-fn default_range_sl_buffer_atr() -> f64 {
-    0.30
-}
-
-fn default_absorption_sl_buffer_atr() -> f64 {
-    0.50
 }
 
 fn default_absorption_max_adverse_force() -> f64 {
@@ -482,10 +436,6 @@ fn default_reversal_min_climax_range_atr() -> f64 {
 
 fn default_reversal_climax_vol_z_threshold() -> f64 {
     1.50
-}
-
-fn default_reversal_wick_sl_buffer_atr() -> f64 {
-    0.50
 }
 
 fn default_reversal_min_clv() -> f64 {

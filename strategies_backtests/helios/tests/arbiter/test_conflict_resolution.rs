@@ -68,15 +68,17 @@ fn test_breakout_vs_fakeout_duel_in_range_bound() {
         signal_type: SignalType::Long,
         raw_score: 0.72,
         scanner_id: ScannerId::MomentumIgnition,
-        suggested_sl: Some(98.0),
+        sl_anchor: Some(98.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_fakeout_close = Proposal {
         signal_type: SignalType::Short,
         raw_score: 0.68,
         scanner_id: ScannerId::AbsorptionScout,
-        suggested_sl: Some(102.0),
+        sl_anchor: Some(102.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let c_bo = HeliosArbiter::compute_calibrated_confidence(p_breakout.raw_score, 0.05);
     let c_fo = HeliosArbiter::compute_calibrated_confidence(p_fakeout_close.raw_score, 0.05);
@@ -88,15 +90,17 @@ fn test_breakout_vs_fakeout_duel_in_range_bound() {
         signal_type: SignalType::Long,
         raw_score: 0.85,
         scanner_id: ScannerId::MomentumIgnition,
-        suggested_sl: Some(98.0),
+        sl_anchor: Some(98.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_fakeout_weak = Proposal {
         signal_type: SignalType::Short,
         raw_score: 0.60,
         scanner_id: ScannerId::AbsorptionScout,
-        suggested_sl: Some(102.0),
+        sl_anchor: Some(102.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let win_res = HeliosArbiter::resolve_conflicts(
         vec![(p_breakout_strong, 0.85), (p_fakeout_weak, 0.60)],
@@ -117,16 +121,18 @@ fn test_conflict_resolution_higher_confidence_wins() {
         signal_type: SignalType::Long,
         raw_score: 0.85,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(2450.0),
+        sl_anchor: Some(2450.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     // Đề xuất 2: Absorption Long, confidence 0.50, SL hẹp ($2480)
     let p2 = Proposal {
         signal_type: SignalType::Long,
         raw_score: 0.50,
         scanner_id: ScannerId::AbsorptionScout,
-        suggested_sl: Some(2480.0),
+        sl_anchor: Some(2480.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
 
     // Theo nguyên tắc Confidence-First: p1 (0.85) phải thắng p2 (0.50) dù SL của p1 xa hơn!
@@ -144,15 +150,17 @@ fn test_conflict_resolution_tie_breaker_uses_raw_score() {
         signal_type: SignalType::Long,
         raw_score: 0.82,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(2450.0),
+        sl_anchor: Some(2450.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p2 = Proposal {
         signal_type: SignalType::Long,
         raw_score: 0.88,
         scanner_id: ScannerId::AbsorptionScout,
-        suggested_sl: Some(2480.0),
+        sl_anchor: Some(2480.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
 
     // Cả 2 cùng có confidence = 0.80 sau khi trừ penalty, nhưng p2 có raw_score cao hơn (0.88 > 0.82)
@@ -169,15 +177,17 @@ fn test_conflict_resolution_opposite_signals_flat() {
         signal_type: SignalType::Long,
         raw_score: 0.70,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(2450.0),
+        sl_anchor: Some(2450.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_short = Proposal {
         signal_type: SignalType::Short,
         raw_score: 0.72,
         scanner_id: ScannerId::ClimaxReversal,
-        suggested_sl: Some(2550.0),
+        sl_anchor: Some(2550.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
 
     // Xung đột giằng co (0.72 - 0.70 = 0.02 <= 0.15) -> Triệt tiêu (Flat)
@@ -192,15 +202,17 @@ fn test_conflict_resolution_opposite_signals_decisive_win() {
         signal_type: SignalType::Long,
         raw_score: 0.85,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(2450.0),
+        sl_anchor: Some(2450.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_short = Proposal {
         signal_type: SignalType::Short,
         raw_score: 0.60,
         scanner_id: ScannerId::ClimaxReversal,
-        suggested_sl: Some(2550.0),
+        sl_anchor: Some(2550.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
 
     // Long vượt trội Short (0.85 - 0.60 = 0.25 > 0.15) -> Long chiến thắng
@@ -218,15 +230,17 @@ fn test_two_stage_auction_commutativity() {
         signal_type: SignalType::Long,
         raw_score: 0.90,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(2450.0),
+        sl_anchor: Some(2450.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_short = Proposal {
         signal_type: SignalType::Short,
         raw_score: 0.60,
         scanner_id: ScannerId::ClimaxReversal,
-        suggested_sl: Some(2550.0),
+        sl_anchor: Some(2550.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
 
     // Thứ tự 1: [Long, Short]
@@ -253,15 +267,17 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         signal_type: SignalType::Long,
         raw_score: f64::NAN,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(1990.0),
+        sl_anchor: Some(1990.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_ok = Proposal {
         signal_type: SignalType::Long,
         raw_score: 0.80,
         scanner_id: ScannerId::MomentumIgnition,
-        suggested_sl: Some(1990.0),
+        sl_anchor: Some(1990.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let w_nan = HeliosArbiter::resolve_conflicts(vec![(p_nan, f64::NAN), (p_ok.clone(), 0.80)], 0.15);
     assert_eq!(w_nan.expect("Proposal hợp lệ phải thắng sau khi bỏ qua NaN").0.scanner_id, ScannerId::MomentumIgnition);
@@ -271,8 +287,9 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         signal_type: SignalType::Short,
         raw_score: 0.80,
         scanner_id: ScannerId::RangeOscillator,
-        suggested_sl: Some(2010.0),
+        sl_anchor: Some(2010.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     assert!(
         HeliosArbiter::resolve_conflicts(vec![(p_ok.clone(), 0.80), (p_short_tie.clone(), 0.80)], -0.5).is_none(),
@@ -288,15 +305,17 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         signal_type: SignalType::Long,
         raw_score: 0.80,
         scanner_id: ScannerId::TrendPullback,
-        suggested_sl: Some(1990.0),
+        sl_anchor: Some(1990.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let p_b = Proposal {
         signal_type: SignalType::Long,
         raw_score: 0.80,
         scanner_id: ScannerId::MomentumIgnition,
-        suggested_sl: Some(1990.0),
+        sl_anchor: Some(1990.0),
         suggested_tp: None,
+        min_rr_ratio: None,
     };
     let ab = HeliosArbiter::resolve_conflicts(vec![(p_a.clone(), 0.80), (p_b.clone(), 0.80)], 0.15).unwrap();
     let ba = HeliosArbiter::resolve_conflicts(vec![(p_b, 0.80), (p_a, 0.80)], 0.15).unwrap();

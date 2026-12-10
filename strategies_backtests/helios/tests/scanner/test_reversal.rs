@@ -17,7 +17,6 @@ mod tests {
     use helios::config::HeliosConfigV3;
     use helios::arbiter::{TacticalScanner, Proposal, SignalType, ScannerId};
     use helios::scanners::reversal::ReversalScanner;
-    use helios::risk::RiskManager;
     #[test]
     fn test_reversal_and_anomaly_use_raw_z_score_not_double_tanh() {
         use helios::scanners::reversal::ReversalScanner;
@@ -389,8 +388,13 @@ mod tests {
         let p_climax = ReversalScanner.scan(&tick_climax, &s_climax, &matrix, &config)
             .expect("Nến bật thân xanh mạnh (râu 0%) sau đáy i-1 PHẢI được duyệt!");
         assert_eq!(p_climax.signal_type, SignalType::Long);
-        let sl = p_climax.suggested_sl.expect("Phải có SL");
-        assert!(sl < 1960.0, "SL ({}) PHẢI neo dưới đáy thật của cả cụm 2 nến (prev_low = 1960.0)!", sl);
+        let sl_anchor = p_climax.sl_anchor.expect("Phải có sl_anchor");
+        assert!(
+            (sl_anchor - 1960.0).abs() < 1e-12,
+            "sl_anchor ({}) PHẢI neo đúng đáy thật của cả cụm 2 nến (prev_low = 1960.0)!",
+            sl_anchor
+        );
+        assert_eq!(p_climax.min_rr_ratio, Some(config.tactical_sniper.reversal.min_rr_ratio));
 
         // B. Volume vừa đủ ngưỡng cao trào ở i-1 (vol_z = 1.8 >= 1.5) -> PASS nhưng điểm thấp hơn cú nổ 3.5 sigma
         let mut s_mild = sensors.clone();
@@ -869,21 +873,26 @@ mod tests {
         let mut matrix = MarketMatrixV3::default();
         matrix.directional_force = Arc::new(vec![0.0; len]);
 
-        // 5A: DNA đặt min_rr_ratio = 0.80 (tài sản Winrate cao) -> R:R = 1.00 PHẢI PASS!
+        // 5A: DNA đặt min_rr_ratio = 0.80 -> Proposal phải mang min_rr_ratio = Some(0.80) & sl_anchor = Some(1950.0)
+        // TODO(Wave 2C): Kiểm định VETO R:R (0.80 PASS vs 1.50 VETO) được chuyển sang tests/arbiter sau InitialSlResolver.
         let mut cfg_low = HeliosConfigV3::default();
         cfg_low.tactical_sniper.reversal.min_rr_ratio = 0.80;
-        assert!(
-            ReversalScanner.scan(&tick, &sensors, &matrix, &cfg_low).is_some(),
-            "R:R = 1.00 PHẢI PASS khi DNA min_rr_ratio = 0.80!"
-        );
+        let p_low = ReversalScanner
+            .scan(&tick, &sensors, &matrix, &cfg_low)
+            .expect("Scanner trả Proposal kèm sl_anchor & min_rr_ratio = 0.80!");
+        assert_eq!(p_low.sl_anchor, Some(1950.0));
+        assert_eq!(p_low.suggested_tp, Some(2045.0));
+        assert_eq!(p_low.min_rr_ratio, Some(0.80));
 
-        // 5B: DNA đặt min_rr_ratio = 1.50 (tài sản biến động mạnh) -> R:R = 1.00 PHẢI VETO!
+        // 5B: DNA đặt min_rr_ratio = 1.50 -> Proposal phải truyền đúng min_rr_ratio = Some(1.50) để Arbiter kiểm sau InitialSlResolver
         let mut cfg_high = HeliosConfigV3::default();
         cfg_high.tactical_sniper.reversal.min_rr_ratio = 1.50;
-        assert!(
-            ReversalScanner.scan(&tick, &sensors, &matrix, &cfg_high).is_none(),
-            "R:R = 1.00 PHẢI VETO khi DNA min_rr_ratio = 1.50!"
-        );
+        let p_high = ReversalScanner
+            .scan(&tick, &sensors, &matrix, &cfg_high)
+            .expect("Scanner trả Proposal kèm sl_anchor & min_rr_ratio = 1.50!");
+        assert_eq!(p_high.sl_anchor, Some(1950.0));
+        assert_eq!(p_high.suggested_tp, Some(2045.0));
+        assert_eq!(p_high.min_rr_ratio, Some(1.50));
     }
 
     #[test]
@@ -930,17 +939,26 @@ mod tests {
 
         let config = HeliosConfigV3::default();
 
-        // 1. Kịch bản A: KAMA Midline quá gần (2040.0), TP_dist = 45.0, R:R = 45/60 = 0.75 < 1.20 -> VETO!
+        // 1. Kịch bản A: KAMA Midline gần (2040.0) -> Scanner vẫn xuất Proposal kèm sl_anchor & min_rr_ratio = Some(1.20)
+        // TODO(Wave 2C): Kiểm định RiskRewardVeto khi R:R < min_rr_ratio được chuyển sang tests/arbiter sau InitialSlResolver.
         sensors.kama_reversal = std::sync::Arc::new(vec![2040.0; len]);
         let matrix_low_rr = MarketMatrixV3::from_sensors(&config, &sensors);
-        let prop_low_rr = ReversalScanner.scan(&tick, &sensors, &matrix_low_rr, &config);
-        assert!(prop_low_rr.is_none(), "ReversalScanner PHẢI từ chối khi tỷ lệ R:R < 1.20 (0.75)!");
+        let prop_low_rr = ReversalScanner
+            .scan(&tick, &sensors, &matrix_low_rr, &config)
+            .expect("Scanner trả Proposal kèm sl_anchor & min_rr_ratio để Arbiter kiểm R:R sau InitialSlResolver!");
+        assert_eq!(prop_low_rr.sl_anchor, Some(1950.0));
+        assert_eq!(prop_low_rr.suggested_tp, Some(2040.0));
+        assert_eq!(prop_low_rr.min_rr_ratio, Some(config.tactical_sniper.reversal.min_rr_ratio));
 
-        // 2. Kịch bản B: KAMA Midline đủ xa (2070.0), TP_dist = 75.0, R:R = 75/60 = 1.25 >= 1.20 -> Phê duyệt!
+        // 2. Kịch bản B: KAMA Midline đủ xa (2070.0) -> Phê duyệt với suggested_tp = Some(2070.0)
         sensors.kama_reversal = std::sync::Arc::new(vec![2070.0; len]);
         let matrix_good_rr = MarketMatrixV3::from_sensors(&config, &sensors);
-        let prop_good_rr = ReversalScanner.scan(&tick, &sensors, &matrix_good_rr, &config);
-        assert!(prop_good_rr.is_some(), "ReversalScanner PHẢI phê duyệt khi tỷ lệ R:R >= 1.20 (1.25)!");
+        let prop_good_rr = ReversalScanner
+            .scan(&tick, &sensors, &matrix_good_rr, &config)
+            .expect("ReversalScanner PHẢI phê duyệt khi KAMA ở 2070.0!");
+        assert_eq!(prop_good_rr.sl_anchor, Some(1950.0));
+        assert_eq!(prop_good_rr.suggested_tp, Some(2070.0));
+        assert_eq!(prop_good_rr.min_rr_ratio, Some(config.tactical_sniper.reversal.min_rr_ratio));
     }
 
     #[test]
