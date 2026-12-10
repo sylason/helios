@@ -3,18 +3,14 @@
 use ferro_trade::data::Timeframe;
 use crate::types::GateVetoReason;
 
-/// Quy đổi NATR (%) từ `macro_timeframe` (`15m, 30m, 1h, 2h, 4h`) về cùng 1 khung tham chiếu chuẩn `15m`
-/// theo căn bậc hai thời gian: `natr_15m = raw_natr / sqrt(T_macro_secs / 900.0)` ([H-V3-03]).
-/// Bảo đảm sàn kinh tế `MacroFlatline` giữ đúng 1 thang đo công bằng bất kể GA chọn `15m` hay `4h`.
+/// Wrapper tương thích mỏng đọc trực tiếp `NATR` (%) đã nằm sẵn trên chuẩn `Timeframe::T15m` Rolling
+/// (loại bỏ hoàn toàn phép chia `sqrt(T_macro / 900.0)` của MTF cũ; giữ chữ ký để Wave 1C dọn callers).
 #[inline]
-pub fn normalize_natr_to_15m(raw_natr_pct: f64, macro_tf: Timeframe) -> f64 {
+pub fn normalize_natr_to_15m(raw_natr_pct: f64, _macro_tf: Timeframe) -> f64 {
     if !raw_natr_pct.is_finite() || raw_natr_pct < 0.0 {
         return f64::NAN;
     }
-    const REF_15M_SECS: f64 = 15.0 * 60.0;
-    let macro_secs = macro_tf.to_seconds().max(1) as f64;
-    let scale = (macro_secs / REF_15M_SECS).max(1e-6).sqrt();
-    raw_natr_pct / scale
+    raw_natr_pct
 }
 
 /// 2.2: Kiểm tra Chốt Chặn Sàn Kinh Tế Vĩ Mô (Macro Economic Floor — H-V3-03 & H-V3-10)

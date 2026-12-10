@@ -3,26 +3,26 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 use ferro_trade::data::Timeframe;
 
 /// Cấu hình toàn bộ tầng Cảm Biến (Level 1 Sensors) theo chuẩn PA A1.5 & Trực Giao DNA:
-/// - 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h, 4h`) cho cả 3 trục Vĩ mô (`adx`, `kama_trend`, `kama_reversal`, `natr`).
-/// - Tách đôi độc lập `atr_sl` (Tầng Risk) vs `atr_signal` (Tầng Tín Hiệu).
-/// - Tách đôi độc lập `kama_trend` vs `kama_reversal`, và `price_z_trend` vs `price_z_reversal`.
-/// - Tách `micro_chaos` sang tầng Vi mô (khung `Base`, 1 gen `period [3..12]`).
+/// - 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h`) cho toàn bộ cảm biến Vĩ mô (`adx`, `natr`).
+/// - Tách đôi độc lập `atr_sl` (Tầng Risk, cố định `15m`) vs `atr_signal` (Tầng Tín Hiệu, cố định `base_tf`).
+/// - Vòng 1 (`Isolation-First`): tạm gắn `#[dna(skip)]` cho cảm biến riêng của 4 scanner đang tắt (`kama_trend`, `kama_reversal`, `bbands`, `price_z_trend`, `price_z_reversal`) và `atr_sl.timeframe`, `atr_signal.timeframe`.
+/// - Tách `micro_chaos` sang tầng Vi mô (khung `Base`, 1 gen `period [5..60]` phút).
 /// - Không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct IndicatorsConfig {
-    /// 🧭 PA A1.5: 1 gen `macro_timeframe` chung cho toàn bộ cảm biến Vĩ mô (`adx`, `kama_trend`, `kama_reversal`, `natr`).
-    /// Diệt 100% Macro Split-Brain (125 -> 5 tổ hợp) & kẽ hở GA lách `MacroFlatline`.
-    #[dna(subset = "15m, 30m, 1h, 2h, 4h")]
+    /// 🧭 PA A1.5: 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h`) cho toàn bộ cảm biến Vĩ mô.
+    /// Diệt 100% Macro Split-Brain & kẽ hở GA lách `MacroFlatline`.
+    #[dna(subset = "15m, 30m, 1h, 2h")]
     #[serde(default = "default_macro_timeframe")]
     pub macro_timeframe: Timeframe,
 
-    /// Đường cân bằng động KAMA cho TrendPullback (chạy trên `macro_timeframe`)
-    #[dna(nest)]
+    /// Đường cân bằng động KAMA cho TrendPullback (chạy trên `macro_timeframe`, Vòng 1 tạm `#[dna(skip)]`)
+    #[dna(skip)]
     #[serde(default, alias = "kama")]
     pub kama_trend: KamaParams,
 
-    /// Đường cân bằng động KAMA cho ClimaxReversal (chạy trên `macro_timeframe`)
-    #[dna(nest)]
+    /// Đường cân bằng động KAMA cho ClimaxReversal (chạy trên `macro_timeframe`, Vòng 1 tạm `#[dna(skip)]`)
+    #[dna(skip)]
     #[serde(default)]
     pub kama_reversal: KamaParams,
 
@@ -31,8 +31,8 @@ pub struct IndicatorsConfig {
     #[serde(default)]
     pub adx: AdxParams,
 
-    /// Dải Bollinger phòng nén chiến thuật cho AbsorptionScout & RangeOscillator
-    #[dna(nest)]
+    /// Dải Bollinger phòng nén chiến thuật cho AbsorptionScout & RangeOscillator (Vòng 1 tạm `#[dna(skip)]`)
+    #[dna(skip)]
     #[serde(default)]
     pub bbands: BbandsParams,
 
@@ -66,13 +66,13 @@ pub struct IndicatorsConfig {
     #[serde(default)]
     pub vol_ma: VolMaParams,
 
-    /// Độ lệch chuẩn giá vi mô cho phanh đu đỉnh/đu đáy TrendPullback (chạy trên khung `Base`)
-    #[dna(nest)]
+    /// Độ lệch chuẩn giá vi mô cho phanh đu đỉnh/đu đáy TrendPullback (chạy trên khung `Base`, Vòng 1 tạm `#[dna(skip)]`)
+    #[dna(skip)]
     #[serde(default, alias = "price_z_score")]
     pub price_z_trend: PriceZScoreParams,
 
-    /// Độ lệch chuẩn giá vi mô cho cò súng cao trào ClimaxReversal (chạy trên khung `Base`)
-    #[dna(nest)]
+    /// Độ lệch chuẩn giá vi mô cho cò súng cao trào ClimaxReversal (chạy trên khung `Base`, Vòng 1 tạm `#[dna(skip)]`)
+    #[dna(skip)]
     #[serde(default)]
     pub price_z_reversal: PriceZScoreParams,
 
@@ -134,9 +134,9 @@ impl Default for KamaParams {
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct AdxParams {
     /// Chu kỳ Wilder ADX & ER đồng trục cho MacroRegime + Directional Force (chạy trên `macro_timeframe`):
-    /// - Cận dưới 8 khớp E[ER_RW(8)] ≈ 0.35 với ngưỡng min_trending_er = 0.35
+    /// - Cận dưới 6 giúp khung `15m × 6 = 1.5h` phản ứng nhạy hơn ở đầu sóng
     /// - Trần 36 cắt bỏ vùng chết ADX < 25 & warmup quá dài
-    #[dna(min = 8.0, max = 36.0, step = 2.0)]
+    #[dna(min = 6.0, max = 36.0, step = 2.0)]
     #[serde(default = "default_adx_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
 }
@@ -187,7 +187,7 @@ pub struct BbandsMomentumParams {
     #[dna(min = 10.0, max = 50.0, step = 2.0)]
     #[serde(default = "default_bbands_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(min = 1.5, max = 3.0, step = 0.25)]
+    #[dna(min = 1.25, max = 3.00)]
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
     #[dna(subset = "1m, 3m, 5m, 10m")]
@@ -212,7 +212,7 @@ pub struct AtrSlParams {
     #[dna(min = 8.0, max = 60.0, step = 2.0)]
     #[serde(default = "default_atr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(subset = "1m, 3m, 5m, 10m")]
+    #[dna(skip)]
     #[serde(default = "default_atr_timeframe")]
     pub timeframe: Timeframe,
 }
@@ -224,7 +224,7 @@ pub struct AtrSignalParams {
     #[dna(min = 8.0, max = 60.0, step = 2.0)]
     #[serde(default = "default_atr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(subset = "1m, 3m, 5m, 10m")]
+    #[dna(skip)]
     #[serde(default = "default_atr_timeframe")]
     pub timeframe: Timeframe,
 }
@@ -272,10 +272,10 @@ impl Default for NAtrParams {
 }
 
 /// 🌪️ Cảm biến Bão Hỗn Loạn Vi Mô (`MicroChaos`, chạy trực tiếp trên khung `Base`, 0 độ trễ MTF)
-/// KISS 1 gen DNA duy nhất `period [3..12]` (step 1); chu kỳ nền dài luôn bằng `10 * period`.
+/// KISS 1 gen DNA duy nhất `period [5..60]` phút (step 1); chu kỳ nền dài luôn bằng `10 * period`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MicroChaosParams {
-    #[dna(min = 3.0, max = 12.0, step = 1.0)]
+    #[dna(min = 5.0, max = 60.0, step = 1.0)]
     #[serde(default = "default_micro_chaos_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
 }

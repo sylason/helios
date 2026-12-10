@@ -10,20 +10,20 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// [H-V3-28]: Đã dọn dead config `TacticalAnomalyParams` (không gắn `deny_unknown_fields` để JSON cũ deserialize sạch).
 #[derive(Debug, Clone, Deserialize, Default, DnaMappableMacro)]
 pub struct TacticalSniperConfig {
-    #[dna(nest)]
+    #[dna(skip)]
     #[serde(default)]
     pub pullback: TacticalPullbackParams,
     #[dna(nest)]
     #[serde(default)]
     pub momentum: TacticalMomentumParams,
     // [TODO-AUDIT-NEW-198 & H-V3-19] 9 gen trực giao của Range Oscillator (Hộp cấu trúc VAH/VAL/POC + box_shock_atr_threshold)
-    #[dna(nest)]
+    #[dna(skip)]
     #[serde(default)]
     pub range: TacticalRangeParams,
-    #[dna(nest)]
+    #[dna(skip)]
     #[serde(default)]
     pub reversal: TacticalReversalParams,
-    #[dna(nest)]
+    #[dna(skip)]
     #[serde(default)]
     pub absorption: TacticalAbsorptionParams,
 }

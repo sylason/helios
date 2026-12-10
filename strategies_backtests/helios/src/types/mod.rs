@@ -95,15 +95,16 @@ impl GateVetoReason {
 }
 
 /// [MACRO MARKET REGIME]
-/// 5 trạng thái vật lý khép kín của thị trường (3 Unsafe Veto + 2 Pha Nền Tradable).
+/// 6 trạng thái vật lý khép kín của thị trường (3 Unsafe Veto + 2 Pha Nền Tradable + 1 Giao thời Neutral).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MarketRegime {
     #[default]
     VolatilityFlatline, // 🛑 Tử địa thanh khoản (Macro NATR < Sàn chi phí ma sát + Min Alpha)
     TurbulentChaos,     // 🌪️ Bão biến động hỗn loạn (Chaos Index >= 0.70 hoặc dính Hysteresis)
     DataAnomaly,        // ⚠️ Dữ liệu bất thường hoặc chứa NaN/Inf
-    Trending,           // 📈 Xu hướng bền vững có trớn (đồng thuận kép ER >= 0.35 và ADX >= 25.0)
+    Trending,           // 📈 Xu hướng bền vững có trớn (đồng thuận kép ER >= min_er và ADX/Impulse >= min_adx)
     RangeBound,         // 📦 Vùng dao động đi ngang / nén tích lũy / mép chuyển tiếp (Breakout vs Fakeout)
+    Neutral,            // ⚖️ Vùng giao thời trung tính (chưa đạt ngưỡng Trending / chờ hướng rõ ràng)
 }
 
 impl MarketRegime {
@@ -114,6 +115,7 @@ impl MarketRegime {
             MarketRegime::DataAnomaly => "DATA_ANOMALY",
             MarketRegime::Trending => "TRENDING",
             MarketRegime::RangeBound => "RANGE_BOUND",
+            MarketRegime::Neutral => "NEUTRAL",
         }
     }
 }

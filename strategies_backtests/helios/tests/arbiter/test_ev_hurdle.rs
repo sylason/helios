@@ -78,12 +78,12 @@ impl TacticalScanner for MockScanner {
         config.arbiter.min_ev_hurdle_ratio = 2.50;
         config.risk_management.risk_base.leverage = 20.0;
 
-        // Cấu hình thị trường RangeBound (hợp lệ cho ClimaxReversal và RangeOscillator)
+        // Cấu hình thị trường Trending (hợp lệ cho ClimaxReversal trong Gatekeeper 1C-Final)
         let mut sensors = HeliosSensors::default();
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.adx = std::sync::Arc::new(vec![12.0; len]);
-        sensors.efficiency_ratio = std::sync::Arc::new(vec![0.10; len]);
+        sensors.adx = std::sync::Arc::new(vec![32.0; len]);
+        sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);

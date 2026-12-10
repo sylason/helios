@@ -454,7 +454,7 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
     use ferro_trade::backtest::BacktestBuilder;
     use ferro_trade::data::{RawDataCache, Timeframe};
     use helios::strategy::HeliosStrategyV3;
-    use helios::types::MarketRegime;
+    use helios::types::{MarketRegime, TrendDirection};
 
     // 157 nến 15m đi ngang dao động hẹp -> 3 nến 15m cuối (45 phút) rơi thẳng -4.5% (-1.5%/nến).
     let mut ts = Vec::new();
@@ -469,9 +469,9 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
 
     for bar_15m in 0..160usize {
         let (open_15, high_15, low_15, close_15, micro_wick) = if bar_15m < 157 {
-            let delta = if bar_15m % 2 == 0 { 3.5 } else { -3.5 };
+            let delta = if bar_15m % 2 == 0 { 2.5 } else { -2.5 };
             let c = price + delta;
-            (price, price.max(c) + 3.0, price.min(c) - 3.0, c, 2.5)
+            (price, price.max(c) + 2.0, price.min(c) - 2.0, c, 1.5)
         } else {
             let c = price * 0.985;
             (price, price + 0.5, c - 0.5, c, 0.5)
@@ -530,7 +530,9 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
         calm_idx: usize,
         end_idx: usize,
         regime_at_calm: Option<MarketRegime>,
+        dir_at_calm: Option<TrendDirection>,
         regime_at_end: Option<MarketRegime>,
+        dir_at_end: Option<TrendDirection>,
     }
 
     impl ferro_trade::strategy::Strategy for RegimeProbe {
@@ -550,8 +552,10 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
                 );
                 if tick.i == self.calm_idx {
                     self.regime_at_calm = Some(eval.regime);
+                    self.dir_at_calm = Some(eval.trend_direction);
                 } else {
                     self.regime_at_end = Some(eval.regime);
+                    self.dir_at_end = Some(eval.trend_direction);
                 }
             }
             self.inner.next(tick);
@@ -563,23 +567,27 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
         calm_idx: 157 * 15 - 1,
         end_idx: 160 * 15 - 1,
         regime_at_calm: None,
+        dir_at_calm: None,
         regime_at_end: None,
+        dir_at_end: None,
     };
     let _ = bt.run(&mut probe).unwrap();
 
-    // 1. Cuối vùng đi ngang phải ở RangeBound
+    // 1. Cuối vùng đi ngang phải ở MarketRegime::Neutral (1C-Final Vòng 1)
     assert_eq!(
         probe.regime_at_calm,
-        Some(MarketRegime::RangeBound),
-        "Cuối vùng nền đi ngang 157 nến 15m phải phân loại là MarketRegime::RangeBound!"
+        Some(MarketRegime::Neutral),
+        "Cuối vùng nền đi ngang 157 nến 15m phải phân loại là MarketRegime::Neutral!"
     );
+    assert_eq!(probe.dir_at_calm, Some(TrendDirection::Neutral));
 
-    // 2. Sau đúng 3 nến 15m (45 phút) rơi -4.5%, phải chuyển sang MarketRegime::Trending kịp thời
+    // 2. Sau đúng 3 nến 15m (45 phút) rơi -4.5%, phải chuyển sang MarketRegime::Trending (Bearish) kịp thời
     assert_eq!(
         probe.regime_at_end,
         Some(MarketRegime::Trending),
         "Cuối sóng rơi -4.5% trong 45 phút trên khung 15m phải chuyển sang MarketRegime::Trending!"
     );
+    assert_eq!(probe.dir_at_end, Some(TrendDirection::Bearish));
 
     // 3. Xác nhận phân luồng thẩm quyền ở Trending ([H-V3-09]): mở cả ClimaxReversal & TrendPullback
     assert!(

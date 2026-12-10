@@ -908,3 +908,54 @@ impl MockTickEnv {
         assert!((parsed.shock_atr_threshold - 5.5).abs() < 1e-12);
         assert_eq!(parsed.freeze_bars, 16);
     }
+
+    #[test]
+    fn test_gatekeeper_1c_final_keeps_flash_crash_breaker_disabled() {
+        // 1C-Final: FlashCrashBreaker được giữ tắt trên OHLCV thuần (PA T1 Soft-Lock).
+        // Một nến giật 5.0 ATR với cảm biến vĩ mô hợp lệ KHÔNG bị FlashCrashFreeze chặn oan.
+        let config = HeliosConfigV3::default();
+        let len = 20;
+        let mut highs = vec![2005.0; len];
+        let mut lows = vec![1995.0; len];
+        highs[10] = 2025.0;
+        lows[10] = 1975.0;
+
+        let raw_cache = RawDataCache {
+            datetime: Arc::new(vec![0i64; len]),
+            open: Arc::new(vec![2000.0; len]),
+            high: Arc::new(highs),
+            low: Arc::new(lows),
+            close: Arc::new(vec![2000.0; len]),
+            volume: Arc::new(vec![1000.0; len]),
+            custom_columns: HashMap::new(),
+            base_bar_ns: 60_000_000_000,
+        };
+        let data_view = DataView::new(raw_cache);
+        let indicator_manager = IndicatorManager::new();
+        let mut actions = SmallVec::new();
+        let trades = Vec::new();
+
+        let mut sensors = HeliosSensors::default();
+        let mut matrix = MarketMatrixV3::default();
+        sensors.natr = Arc::new(vec![0.50; len]);
+        sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        sensors.adx = Arc::new(vec![30.0; len]);
+        matrix.chaos_index = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.25; len]);
+
+        let tick = TickContext {
+            i: 10,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+        let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(eval.passed);
+        assert_eq!(eval.veto_reason, None);
+        assert!(!eval.is_shock_freeze_active);
+        assert_eq!(eval.regime, MarketRegime::Trending);
+    }

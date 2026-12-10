@@ -84,6 +84,8 @@ pub struct DefenseLedger {
     pub trending_bars: usize,
     /// Số thanh nến thị trường đang ở pha đi ngang hợp lệ (`MarketRegime::RangeBound`)
     pub range_bound_bars: usize,
+    /// Số thanh nến thị trường đang ở vùng giao thời trung tính (`MarketRegime::Neutral`)
+    pub neutral_bars: usize,
     /// Tổng số lần chuyển đổi trạng thái (Vào bão / Đổi bão / Ra khỏi bão)
     pub gatekeeper_state_transitions: usize,
     /// Trạng thái Veto trước đó để bắt sự kiện biên (Edge Detection)
@@ -292,6 +294,10 @@ impl DefenseLedger {
                     self.range_bound_bars += 1;
                     Some("REGIME_RANGE_BOUND")
                 }
+                MarketRegime::Neutral => {
+                    self.neutral_bars += 1;
+                    None
+                }
                 _ => None,
             };
             if let Some(new_label) = regime_label {
@@ -344,6 +350,32 @@ impl DefenseLedger {
             } else {
                 None
             }
+        }
+    }
+
+    /// Ghi nhận nhẹ trạng thái Gatekeeper (`PrecomputedGateSeries`) & `Hourly Heartbeat` khi đang cầm vị thế mở:
+    /// Không chạy `Arbiter` / `Scanners`; chỉ được gọi khi `defense_ledger.is_some()` (`0` CPU trong GA).
+    pub fn on_open_position_gate_tick(
+        &mut self,
+        current_bar: usize,
+        current_ts: i64,
+        current_price: f64,
+        gate_eval: &GateEvaluation,
+        dir_force: f64,
+        squeeze: f64,
+    ) -> Option<String> {
+        self.close_all_scanner_ribbons();
+        if let Some(msg) = self.on_gatekeeper_tick(current_bar, current_ts, gate_eval) {
+            Some(msg)
+        } else {
+            self.check_hourly_heartbeat(
+                current_bar,
+                current_ts,
+                current_price,
+                gate_eval,
+                dir_force,
+                squeeze,
+            )
         }
     }
 
@@ -638,6 +670,7 @@ impl DefenseLedger {
             "\n📊 PHÂN BỔ REGIME GATEKEEPER ({} nến đã đánh giá):\n\
              \x20 🟢 TRENDING     : {:>6} bars ({:>5.1}%)\n\
              \x20 🔴 RANGE_BOUND  : {:>6} bars ({:>5.1}%)\n\
+             \x20 ⚖️ NEUTRAL      : {:>6} bars ({:>5.1}%)\n\
              \x20 🟠 CHAOS_WHIPSAW: {:>6} bars ({:>5.1}%)\n\
              \x20 ⚪ FLATLINE     : {:>6} bars ({:>5.1}%)\n\
              \x20 🟡 FLASH_CRASH  : {:>6} bars ({:>5.1}%)\n\
@@ -647,6 +680,8 @@ impl DefenseLedger {
             self.trending_bars as f64 * 100.0 / total,
             self.range_bound_bars,
             self.range_bound_bars as f64 * 100.0 / total,
+            self.neutral_bars,
+            self.neutral_bars as f64 * 100.0 / total,
             self.chaos_whipsaw_bars,
             self.chaos_whipsaw_bars as f64 * 100.0 / total,
             self.volatility_flatline_bars,
@@ -661,6 +696,7 @@ impl DefenseLedger {
     /// Định dạng Bảng Sổ Cái Tổng Kết Ma Trận Phòng Thủ Vốn (FINAL DEFENSE LEDGER)
     pub fn format_summary_table(&self) -> String {
         let bar_hours = self.effective_bar_secs() / 3600.0;
+        let neutral_hours = self.neutral_bars as f64 * bar_hours;
         let chaos_hours = self.chaos_whipsaw_bars as f64 * bar_hours;
         let freeze_hours = self.flash_crash_freeze_bars as f64 * bar_hours;
         let flatline_hours = self.volatility_flatline_bars as f64 * bar_hours;
@@ -671,6 +707,10 @@ impl DefenseLedger {
         lines.push("║ 🛡️ CAPITAL DEFENSE MATRIX: OBSERVABILITY & AUDIT LEDGER                                              ║".to_string());
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 1. TẦNG 1: REGIME GATEKEEPER                                                                         ║".to_string());
+        lines.push(format!(
+            "║    - Neutral Transition Regime     : {:>8} bars ({:>5.1} hrs đứng ngoài vùng trung tính)               ║",
+            self.neutral_bars, neutral_hours
+        ));
         lines.push(format!(
             "║    - Chaos Whipsaw Storm Sheltered : {:>8} bars ({:>5.1} hrs né bão hỗn loạn)                        ║",
             self.chaos_whipsaw_bars, chaos_hours
@@ -1280,5 +1320,43 @@ mod tests {
             .check_hourly_heartbeat(11, 10_000 + 3_600_000, 101.0, &eval_trending, 0.1, 0.5)
             .expect("Heartbeat phải phát sau 60 phút!");
         assert!(hb.contains("Eligible: [MomIGN]"), "Heartbeat phải chỉ liệt kê MomIGN! Actual: {}", hb);
+    }
+
+    #[test]
+    fn test_v1b_neutral_bars_counter_and_open_position_gate_tick() {
+        let mut ledger = DefenseLedger::new();
+        let eval_neutral = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Neutral,
+            veto_reason: None,
+            current_chaos: 0.12,
+            market_natr_pct: 0.55,
+            required_min_natr_pct: 0.25,
+            chaos_threshold: 0.65,
+            ..Default::default()
+        };
+        let eval_trending = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Trending,
+            veto_reason: None,
+            current_chaos: 0.15,
+            market_natr_pct: 1.20,
+            required_min_natr_pct: 0.25,
+            chaos_threshold: 0.65,
+            ..Default::default()
+        };
+
+        assert!(ledger.on_open_position_gate_tick(10, 10_000, 100.0, &eval_trending, 0.2, 0.3).is_none());
+        assert!(ledger.on_open_position_gate_tick(11, 11_000, 100.5, &eval_neutral, 0.05, 0.4).is_none());
+        assert!(ledger.on_open_position_gate_tick(12, 12_000, 100.6, &eval_neutral, 0.04, 0.4).is_none());
+
+        assert_eq!(ledger.observed_bars, 3);
+        assert_eq!(ledger.trending_bars, 1);
+        assert_eq!(ledger.neutral_bars, 2);
+
+        let dist = ledger.format_regime_distribution();
+        assert!(dist.contains("NEUTRAL      :      2 bars ( 66.7%)"), "Actual:\n{}", dist);
+        let summary = ledger.format_summary_table();
+        assert!(summary.contains("Neutral Transition Regime     :        2 bars"), "Actual:\n{}", summary);
     }
 }

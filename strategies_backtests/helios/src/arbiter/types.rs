@@ -200,7 +200,8 @@ impl ActiveRegimes {
         match regime {
             MarketRegime::Trending => self.trending,
             MarketRegime::RangeBound => self.range_bound,
-            MarketRegime::VolatilityFlatline
+            MarketRegime::Neutral
+            | MarketRegime::VolatilityFlatline
             | MarketRegime::TurbulentChaos
             | MarketRegime::DataAnomaly => false,
         }

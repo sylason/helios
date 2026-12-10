@@ -13,7 +13,7 @@ use ferro_trade::broker::position::Position;
 use helios::strategy::sensors::HeliosSensors;
 use helios::matrix::MarketMatrixV3;
 use helios::config::HeliosConfigV3;
-use helios::gatekeeper::MarketRegime;
+use helios::gatekeeper::{GateEvaluation, MarketRegime};
 use helios::arbiter::{
     HeliosArbiter, Proposal, SignalType, ScannerId, AuctionStatus, TacticalScanner,
 };
@@ -264,7 +264,7 @@ fn test_selective_routing_matrix_contract() {
     assert!(HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::MomentumIgnition, MarketRegime::RangeBound).0);
     assert!(!HeliosArbiter::is_scanner_eligible_for_regime(ScannerId::TrendPullback, MarketRegime::RangeBound).0);
 
-    // 3. Các chế độ rủi ro an toàn: Cấm tuyệt đối toàn bộ 5 scanners
+    // 3. Các chế độ rủi ro an toàn & Neutral: Cấm tuyệt đối toàn bộ 5 scanners
     for id in &[
         ScannerId::TrendPullback,
         ScannerId::MomentumIgnition,
@@ -272,10 +272,12 @@ fn test_selective_routing_matrix_contract() {
         ScannerId::ClimaxReversal,
         ScannerId::AbsorptionScout,
     ] {
+        assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::Neutral).0);
         assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::VolatilityFlatline).0);
         assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::TurbulentChaos).0);
         assert!(!HeliosArbiter::is_scanner_eligible_for_regime(*id, MarketRegime::DataAnomaly).0);
     }
+    assert!(!helios::arbiter::ActiveRegimes::all().allows(MarketRegime::Neutral));
 }
 
 #[test]
@@ -357,11 +359,24 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
         calls: mom_calls.clone(),
     }));
 
-    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    let gate_range = GateEvaluation {
+        regime: MarketRegime::RangeBound,
+        passed: true,
+        current_chaos: 0.20,
+        market_natr_pct: 0.30,
+        ..Default::default()
+    };
+    let decision = arbiter.process_tick_with_gate(&tick, &sensors, &matrix, &config, gate_range, false, true);
     assert_eq!(trend_calls.load(Ordering::SeqCst), 0, "TrendPullback bị cấm trong RangeBound KHÔNG ĐƯỢC gọi scan()!");
     assert_eq!(mom_calls.load(Ordering::SeqCst), 1, "MomentumIgnition hợp lệ trong RangeBound phải được gọi scan() đúng 1 lần!");
     assert!(decision.is_approved);
     assert_eq!(decision.winning_scanner, Some(ScannerId::MomentumIgnition));
+
+    // Trong Gatekeeper 1C-Final (ADX = 12, ER = 0.15 -> Neutral): cấm gọi scan() cho mọi scanner!
+    let dec_neutral = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    assert!(!dec_neutral.is_approved);
+    assert_eq!(dec_neutral.gate_eval.regime, MarketRegime::Neutral);
+    assert_eq!(mom_calls.load(Ordering::SeqCst), 1, "MarketRegime::Neutral không được gọi scan()!");
 }
 
 #[test]
@@ -440,7 +455,14 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
         proposal: Some(range_prop),
     }));
 
-    let decision = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
+    let gate_range = GateEvaluation {
+        regime: MarketRegime::RangeBound,
+        passed: true,
+        current_chaos: 0.20,
+        market_natr_pct: 0.30,
+        ..Default::default()
+    };
+    let decision = arbiter.process_tick_with_gate(&tick, &sensors, &matrix, &config, gate_range, false, true);
 
     // KẾT QUẢ KỲ VỌNG:
     // 1. Quyết định được APPROVE vì có RangeOscillator hợp lệ.

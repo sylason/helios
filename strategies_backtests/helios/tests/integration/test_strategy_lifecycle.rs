@@ -81,18 +81,14 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 68, "Chặng 5 Vòng 3 (Plan 1 + Plan 2 + Plan 3): DNA_WIDTH phải là 68!");
+    assert_eq!(width, 28, "V1-B Isolation-First: DNA_WIDTH phải là 28!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
-    let expected_4a_genes: [(&str, f64, f64, f64); 6] = [
-        ("indicators.kama_trend.short_period", 6.0, 18.0, 2.0),
-        ("indicators.kama_reversal.short_period", 6.0, 18.0, 2.0),
-        ("indicators.adx.period", 8.0, 36.0, 2.0),
-        ("indicators.bbands.period", 10.0, 60.0, 2.0),
-        ("indicators.bbands.nbdev", 1.5, 3.0, 0.25),
+    let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
+        ("indicators.adx.period", 6.0, 36.0, 2.0),
         ("indicators.natr.period", 8.0, 60.0, 2.0),
     ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_4a_genes {
+    for (suffix, exp_min, exp_max, exp_step) in expected_v1b_step_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
         match &def.1 {
             ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
@@ -105,15 +101,25 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} must be Range, got {:?}", suffix, other),
         }
     }
-    let has_pb_min_clv = defs.iter().any(|(name, _)| name.contains("pullback.min_clv"));
-    assert!(has_pb_min_clv, "defs phải chứa tactical_sniper.pullback.min_clv theo TODO-PB-02!");
+    // V1-B Isolation-First (#[dna(skip)] cho cảm biến riêng 4 scanner đang tắt & atr_*.timeframe)
+    for skipped_ind in &[
+        "indicators.kama_trend.",
+        "indicators.kama_reversal.",
+        "indicators.bbands.",
+        "indicators.price_z_trend.",
+        "indicators.price_z_reversal.",
+        "indicators.atr_sl.timeframe",
+        "indicators.atr_signal.timeframe",
+    ] {
+        assert!(
+            !defs.iter().any(|(name, _)| name.contains(skipped_ind)),
+            "V1-B #[dna(skip)] KHÔNG được chứa {}!",
+            skipped_ind
+        );
+    }
     let has_base_sl = defs.iter().any(|(name, _)| name.contains("base_sl_atr"));
     assert!(!has_base_sl, "defs KHÔNG được chứa base_sl_atr (đã đánh dấu #[dna(skip)] theo TODO-RSK-02)!");
-    let has_price_z_trend = defs.iter().any(|(name, _)| name.contains("indicators.price_z_trend.lookback"));
-    let has_price_z_rev = defs.iter().any(|(name, _)| name.contains("indicators.price_z_reversal.lookback"));
     let has_vol_z = defs.iter().any(|(name, _)| name.contains("indicators.vol_z_score.lookback"));
-    assert!(has_price_z_trend, "defs phải chứa indicators.price_z_trend.lookback!");
-    assert!(has_price_z_rev, "defs phải chứa indicators.price_z_reversal.lookback!");
     assert!(has_vol_z, "defs phải chứa indicators.vol_z_score.lookback!");
     let has_kc_tf = defs.iter().any(|(name, _)| name.contains("keltner.timeframe"));
     assert!(!has_kc_tf, "defs KHÔNG được chứa indicators.keltner.timeframe (đã khóa cứng theo bbands ở TASK-MAT-05)!");
@@ -126,26 +132,24 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_min_natr_mult = defs.iter().any(|(name, _)| name.contains("min_natr_friction_mult"));
     let has_max_chaos = defs.iter().any(|(name, _)| name.contains("max_chaos_penalty"));
     let has_act_score = defs.iter().any(|(name, _)| name.contains("min_activation_score"));
-    let has_pb_boundary_z = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_boundary_z"));
-    let has_pb_squeeze = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_squeeze_intensity"));
     assert!(!has_min_conf, "defs KHÔNG được còn min_confidence_threshold sau Tiểu chặng 4C-1 (Phương án A2+ YAGNI)!");
-    assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong ArbiterConfig!");
+    assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong MacroRegimeConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
-    assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong ArbiterConfig!");
-    // 🛡️ [H-V3-23]: 3 trường Gatekeeper đã dời từ ArbiterConfig về MacroRegimeConfig
-    let expected_4b3_genes: [(&str, f64, f64, f64); 2] = [
-        ("macro_regime.chaos_veto_threshold", 0.30, 0.95, 0.05),
-        ("macro_regime.min_natr_friction_mult", 1.00, 10.00, 0.25),
+    assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong MacroRegimeConfig!");
+    // 🛡️ [V1-B]: 5 gen Float thực (step = None) trong MacroRegimeConfig
+    let expected_macro_float_genes: [(&str, f64, f64); 5] = [
+        ("macro_regime.min_trending_er", 0.15, 0.60),
+        ("macro_regime.min_trending_adx", 10.0, 45.0),
+        ("macro_regime.trend_hysteresis_pct", 0.00, 0.35),
+        ("macro_regime.chaos_veto_threshold", 0.25, 0.95),
+        ("macro_regime.min_natr_friction_mult", 0.50, 10.0),
     ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_4b3_genes {
+    for (suffix, exp_min, exp_max) in expected_macro_float_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
         match &def.1 {
             ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
-                let s = step.expect("must have step");
-                assert!((s - exp_step).abs() < 1e-12);
-                let n_steps = (*max - *min) / s;
-                assert!((n_steps - n_steps.round()).abs() < 1e-9, "Dải {} phải chia hết step!", suffix);
+                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12, "Mismatch bounds for {}", suffix);
+                assert!(step.is_none(), "{} phải dùng Float thực (step = None), nhận {:?}", suffix, step);
             }
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
@@ -177,8 +181,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là ParamDefinition::Range, nhận {:?}", suffix, other),
         }
     }
-    assert!(has_pb_boundary_z, "defs phải chứa tactical_sniper.pullback.max_boundary_z!");
-    assert!(!has_pb_squeeze, "defs KHÔNG được chứa tactical_sniper.pullback.max_squeeze_intensity sau Chặng 2E!");
     assert!(!has_max_chaos, "defs KHÔNG được chứa max_chaos_penalty (đã loại bỏ gen theo Pure Confidence FLAW-RISK.11)!");
     assert!(!has_act_score, "defs KHÔNG được chứa min_activation_score ở các Tactical Scanners!");
     let has_matrix_adx = defs.iter().any(|(name, _)| name.contains("adx_trend_threshold"));
@@ -189,78 +191,26 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_matrix_vol_z = defs.iter().any(|(name, _)| name.contains("vol_z_sensitivity"));
     let has_phantom_comp = defs.iter().any(|(name, _)| name.contains("min_confidence_compression"));
     let has_phantom_veto = defs.iter().any(|(name, _)| name.contains("min_multiplier_veto"));
-    let has_abs_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_adverse_force"));
-    let has_spring_tol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.spring_tolerance"));
-    let has_vwma = defs.iter().any(|(name, _)| name.contains("indicators.vwma"));
-    let has_abs_mfi = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.mfi_absorption_thresh"));
-    let has_min_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.min_clv"));
-    let has_max_boundary = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.max_boundary_pct_b"));
-    let has_squeeze_weight = defs.iter().any(|(name, _)| name.contains("tactical_sniper.absorption.squeeze_weight"));
-    let has_mom_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.min_clv"));
     let has_mom_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.max_adverse_force"));
     let has_mom_w_break = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_breakout"));
     let has_mom_w_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_volume"));
     let has_rsi_mom = defs.iter().any(|(name, _)| name.contains("indicators.rsi_momentum"));
     let has_rsi_rev = defs.iter().any(|(name, _)| name.contains("indicators.rsi_reversal"));
     let has_ind_mfi = defs.iter().any(|(name, _)| name.contains("indicators.mfi"));
-    let has_rev_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_reversal_clv"));
-    let has_rev_wick = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_excess_wick_ratio"));
-    let has_rev_mfi = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.mfi_reversal_thresh"));
-    let has_rev_w_z = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.w_z_score"));
-    let has_rev_w_disp = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.w_displacement"));
-    let has_rev_adx = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.max_adverse_adx"));
-    let has_rev_rr = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.min_rr_ratio"));
-    let has_rev_climax_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.reversal.climax_vol_z_threshold"));
-    let has_rev_exhaust_vol = defs.iter().any(|(name, _)| name.contains("exhaustion_vol_drop"));
-    let has_range = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range"));
-    let has_range_max_squeeze = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.max_squeeze_intensity"));
-    let has_range_max_touches = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.max_boundary_touches"));
-    let has_range_lookback = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.box_lookback"));
-    let has_range_min_atr = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.min_box_atr"));
-    let has_range_dead_zone = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.dead_zone_ratio"));
-    let has_range_min_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.min_clv"));
-    let has_range_breakout_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.range.breakout_vol_z"));
     let has_anomaly = defs.iter().any(|(name, _)| name.contains("tactical_sniper.anomaly"));
     let has_rsi_ano = defs.iter().any(|(name, _)| name.contains("rsi_anomaly"));
     let has_stoch_range = defs.iter().any(|(name, _)| name.contains("stoch_range"));
-    let has_pb_max_dist = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.max_pullback_dist_atr"));
-    let has_pb_inval = defs.iter().any(|(name, _)| name.contains("tactical_sniper.pullback.invalidation_buffer_atr"));
     assert!(!has_macd, "defs không được chứa macd!");
     assert!(!has_vol_ma, "defs không được chứa vol_ma!");
-    assert!(has_range, "defs phải chứa tactical_sniper.range theo TODO-AUDIT-NEW-198!");
-    assert!(has_range_max_squeeze, "defs phải chứa tactical_sniper.range.max_squeeze_intensity sau Chặng 2C!");
-    assert!(!has_range_max_touches, "defs KHÔNG được chứa tactical_sniper.range.max_boundary_touches sau Chặng 2C!");
-    assert!(has_range_lookback, "defs phải chứa tactical_sniper.range.box_lookback!");
-    assert!(has_range_min_atr, "defs phải chứa tactical_sniper.range.min_box_atr!");
-    assert!(has_range_dead_zone, "defs phải chứa tactical_sniper.range.dead_zone_ratio!");
-    assert!(has_range_min_clv, "defs phải chứa tactical_sniper.range.min_clv!");
-    assert!(has_range_breakout_vol, "defs phải chứa tactical_sniper.range.breakout_vol_z!");
     assert!(!has_anomaly, "defs KHÔNG được chứa tactical_sniper.anomaly!");
     assert!(!has_rsi_ano, "defs KHÔNG được chứa rsi_anomaly!");
     assert!(!has_stoch_range, "defs KHÔNG được chứa stoch_range!");
     assert!(!has_min_conf, "defs KHÔNG được còn min_confidence_threshold sau Tiểu chặng 4C-1!");
-    assert!(!has_spring_tol, "defs không được còn tactical_sniper.absorption.spring_tolerance sau Chặng 2B!");
-    assert!(!has_vwma, "defs không được còn gen ma indicators.vwma sau Chặng 2B!");
-    assert!(!has_abs_mfi, "defs không được còn tactical_sniper.absorption.mfi_absorption_thresh sau Chặng 2B!");
-    assert!(has_min_clv, "defs phải chứa tactical_sniper.absorption.min_clv!");
-    assert!(has_max_boundary, "defs phải chứa tactical_sniper.absorption.max_boundary_pct_b!");
-    assert!(has_squeeze_weight, "defs phải chứa tactical_sniper.absorption.squeeze_weight!");
-    assert!(has_mom_clv, "defs phải chứa tactical_sniper.momentum.min_clv!");
-    assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(!has_mom_w_break, "defs KHÔNG được chứa tactical_sniper.momentum.w_breakout sau Tiểu chặng 5C-3!");
     assert!(!has_mom_w_vol, "defs KHÔNG được chứa tactical_sniper.momentum.w_volume sau Chặng 2A!");
     assert!(!has_rsi_mom, "defs KHÔNG được chứa indicators.rsi_momentum sau Chặng 2A!");
     assert!(!has_rsi_rev, "defs KHÔNG được chứa gen ma indicators.rsi_reversal sau Chặng 2D!");
     assert!(!has_ind_mfi, "defs KHÔNG được chứa gen ma indicators.mfi sau Chặng 2D!");
-    assert!(has_rev_clv, "defs phải chứa tactical_sniper.reversal.min_reversal_clv!");
-    assert!(!has_rev_wick, "defs KHÔNG được chứa tactical_sniper.reversal.min_excess_wick_ratio sau Chặng 2D!");
-    assert!(!has_rev_mfi, "defs KHÔNG được chứa tactical_sniper.reversal.mfi_reversal_thresh sau Chặng 2D!");
-    assert!(!has_rev_w_z, "defs KHÔNG được chứa tactical_sniper.reversal.w_z_score sau Chặng 2D!");
-    assert!(!has_rev_w_disp, "defs KHÔNG được chứa tactical_sniper.reversal.w_displacement sau Chặng 2D!");
-    assert!(!has_rev_adx, "defs KHÔNG được chứa tactical_sniper.reversal.max_adverse_adx sau Chặng 2D!");
-    assert!(has_rev_rr, "defs phải chứa gen thích nghi tactical_sniper.reversal.min_rr_ratio sau Chặng 2D!");
-    assert!(has_rev_climax_vol, "defs phải chứa tactical_sniper.reversal.climax_vol_z_threshold!");
-    assert!(!has_rev_exhaust_vol, "defs KHÔNG được chứa exhaustion_vol_drop theo TODO-AUDIT-H-01!");
     assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_vol_lb, "defs KHÔNG được chứa matrix.volume_lookback (đã loại bỏ theo TASK-MAT-07)!");
@@ -271,46 +221,25 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_phantom_comp, "defs KHÔNG được chứa gen ma min_confidence_compression!");
     assert!(!has_phantom_veto, "defs KHÔNG được chứa gen ma min_multiplier_veto!");
     assert!(!has_breakout, "defs KHÔNG được chứa cooldown_breakout_atr_mult (Cooldown thuộc quyền sở hữu của Bot Engine)!");
-    assert!(has_abs_adverse, "defs phải chứa tactical_sniper.absorption.max_adverse_force!");
-    assert!(has_pb_max_dist, "defs phải chứa tactical_sniper.pullback.max_pullback_dist_atr!");
-    assert!(has_pb_inval, "defs phải chứa tactical_sniper.pullback.invalidation_buffer_atr!");
+
+    // V1-B Isolation-First: 4 scanner đang tắt bị skip khỏi DNA
+    for skipped_scanner in &[
+        "tactical_sniper.pullback.",
+        "tactical_sniper.range.",
+        "tactical_sniper.reversal.",
+        "tactical_sniper.absorption.",
+    ] {
+        assert!(
+            !defs.iter().any(|(name, _)| name.starts_with(skipped_scanner)),
+            "V1-B Isolation-First: {} phải được #[dna(skip)]!",
+            skipped_scanner
+        );
+    }
 
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    // [H-V3-24]: Xác minh 8 gen TacticalReversalParams (đổi climax_vol_threshold -> climax_vol_z_threshold 0.50..4.50)
-    let expected_rev_genes: [(&str, f64, f64, f64); 8] = [
-        ("tactical_sniper.reversal.z_score_threshold", 1.80, 4.50, 0.15),
-        ("tactical_sniper.reversal.min_reversal_displacement", 0.50, 5.00, 0.25),
-        ("tactical_sniper.reversal.min_climax_range_atr", 1.00, 3.40, 0.15),
-        ("tactical_sniper.reversal.climax_vol_z_threshold", 0.50, 4.50, 0.25),
-        ("tactical_sniper.reversal.wick_sl_buffer_atr", 0.10, 2.50, 0.20),
-        ("tactical_sniper.reversal.min_reversal_clv", 0.10, 0.90, 0.05),
-        ("tactical_sniper.reversal.max_adverse_force", 0.00, 0.50, 0.025),
-        ("tactical_sniper.reversal.min_rr_ratio", 0.50, 2.50, 0.10),
-    ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_rev_genes {
-        let def = defs
-            .iter()
-            .find(|(name, _)| name.ends_with(suffix))
-            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
-        match def.1 {
-            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
-                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
-                assert!(
-                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
-                    "{} step phải là Some({}), thực tế {:?}",
-                    suffix,
-                    exp_step,
-                    step
-                );
-            }
-            _ => panic!("{} phải là ParamDefinition::Range", suffix),
-        }
-    }
-
-    assert_eq!(width, 68, "DNA_WIDTH phải là 68 chiều sau Chặng 5 Vòng 3 (Plan 1 + Plan 2 + Plan 3)!");
+    assert_eq!(width, 28, "DNA_WIDTH phải là 28 chiều sau V1-B Isolation-First!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -326,23 +255,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     });
     let _parsed_arbiter: helios::config::ArbiterConfig =
         serde_json::from_value(legacy_arbiter_json).expect("Legacy ArbiterConfig JSON 8 trường cũ phải deserialize sạch!");
-    let expected_4b1_genes: [(&str, f64, f64, f64); 2] = [
-        ("macro_regime.min_trending_er", 0.15, 0.50, 0.05),
-        ("macro_regime.min_trending_adx", 15.0, 35.0, 2.5),
-    ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_4b1_genes {
-        let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
-        match &def.1 {
-            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - exp_min).abs() < 1e-12 && (*max - exp_max).abs() < 1e-12);
-                let s = step.expect("must have step");
-                assert!((s - exp_step).abs() < 1e-12);
-                let n_steps = (*max - *min) / s;
-                assert!((n_steps - n_steps.round()).abs() < 1e-9);
-            }
-            other => panic!("{} must be Range, got {:?}", suffix, other),
-        }
-    }
+    // MacroRegimeConfig 5 gen Float thực đã được kiểm định ở trên.
 
     let has_cooldown_bool = defs.iter().any(|(name, _)| name.contains("enable_re_entry_cooldown"));
     assert!(!has_cooldown_bool, "defs KHÔNG được chứa enable_re_entry_cooldown (Bất biến an toàn thuộc Bot Engine)!");
@@ -384,36 +297,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
             "defs KHÔNG được chứa gen đã gỡ bỏ '{}' sau Chặng 2E!",
             removed_key
         );
-    }
-
-    // Chặng 2E + 3A + 5C-2 (5C2-RegCLV): Xác minh bảng dải & step của 6 gen TacticalPullbackParams
-    let expected_pb_genes: [(&str, f64, f64, f64); 6] = [
-        ("tactical_sniper.pullback.min_directional_force", 0.025, 0.30, 0.025),
-        ("tactical_sniper.pullback.max_pullback_dist_atr", 0.25, 3.25, 0.20),
-        ("tactical_sniper.pullback.invalidation_buffer_atr", 0.00, 1.00, 0.10),
-        ("tactical_sniper.pullback.max_boundary_z", 0.60, 2.60, 0.10),
-        ("tactical_sniper.pullback.min_clv", 0.10, 0.90, 0.05),
-        ("tactical_sniper.pullback.struct_sl_buffer_atr", 0.10, 2.50, 0.20),
-    ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_pb_genes {
-        let def = defs
-            .iter()
-            .find(|(name, _)| name.ends_with(suffix))
-            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
-        match def.1 {
-            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
-                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
-                assert!(
-                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
-                    "{} step phải là Some({}), thực tế {:?}",
-                    suffix,
-                    exp_step,
-                    step
-                );
-            }
-            _ => panic!("{} phải là ParamDefinition::Range", suffix),
-        }
     }
 
     let mom_sqz_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.squeeze_threshold"));
@@ -459,69 +342,6 @@ fn test_dna_width_and_parameter_defs_integrity() {
         "defs KHÔNG được chứa tactical_sniper.momentum.rsi_threshold sau Chặng 2A!"
     );
 
-    // Chặng 2B + 3A: Xác minh bảng dải & step 16-20 nấc của 7 gen TacticalAbsorptionParams
-    let expected_abs_genes: [(&str, f64, f64, f64); 7] = [
-        ("tactical_sniper.absorption.squeeze_threshold", 0.10, 0.90, 0.05),
-        ("tactical_sniper.absorption.vol_z_threshold", 0.50, 3.50, 0.15),
-        ("tactical_sniper.absorption.struct_sl_buffer_atr", 0.10, 2.50, 0.15),
-        ("tactical_sniper.absorption.max_adverse_force", 0.00, 0.50, 0.025),
-        ("tactical_sniper.absorption.min_clv", 0.10, 0.90, 0.05),
-        ("tactical_sniper.absorption.max_boundary_pct_b", 0.05, 0.45, 0.025),
-        ("tactical_sniper.absorption.squeeze_weight", 0.10, 0.90, 0.05),
-    ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_abs_genes {
-        let def = defs
-            .iter()
-            .find(|(name, _)| name.ends_with(suffix))
-            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
-        match def.1 {
-            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
-                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
-                assert!(
-                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
-                    "{} step phải là Some({}), thực tế {:?}",
-                    suffix,
-                    exp_step,
-                    step
-                );
-            }
-            _ => panic!("{} phải là ParamDefinition::Range", suffix),
-        }
-    }
-
-    // Chặng 2C + 3A: Xác minh bảng dải & step 12-22 bước của 8 gen TacticalRangeParams
-    let expected_range_genes: [(&str, f64, f64, f64); 8] = [
-        ("tactical_sniper.range.max_squeeze_intensity", 0.30, 0.90, 0.05),
-        ("tactical_sniper.range.struct_sl_buffer_atr", 0.10, 2.50, 0.20),
-        ("tactical_sniper.range.max_adverse_force", 0.00, 0.50, 0.025),
-        ("tactical_sniper.range.box_lookback", 20.0, 240.0, 10.0),
-        ("tactical_sniper.range.min_box_atr", 1.50, 5.00, 0.25),
-        ("tactical_sniper.range.dead_zone_ratio", 0.25, 0.75, 0.025),
-        ("tactical_sniper.range.min_clv", 0.10, 0.90, 0.05),
-        ("tactical_sniper.range.breakout_vol_z", 1.50, 3.50, 0.10),
-    ];
-    for (suffix, exp_min, exp_max, exp_step) in expected_range_genes {
-        let def = defs
-            .iter()
-            .find(|(name, _)| name.ends_with(suffix))
-            .unwrap_or_else(|| panic!("defs phải chứa {}!", suffix));
-        match def.1 {
-            ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-                assert!((min - exp_min).abs() < 1e-12, "{} min phải là {}", suffix, exp_min);
-                assert!((max - exp_max).abs() < 1e-12, "{} max phải là {}", suffix, exp_max);
-                assert!(
-                    step.map(|s| (s - exp_step).abs() < 1e-12).unwrap_or(false),
-                    "{} step phải là Some({}), thực tế {:?}",
-                    suffix,
-                    exp_step,
-                    step
-                );
-            }
-            _ => panic!("{} phải là ParamDefinition::Range", suffix),
-        }
-    }
-
     // Kiểm chứng TASK-FORENSIC-04: 2 gen DissipationShock đã bị gỡ bỏ khỏi không gian DNA (không còn trói cầu dao toàn cục)
     assert!(
         defs.iter().all(|(name, _)| !name.contains("dissipation_span_threshold") && !name.contains("dissipation_max_body_ratio")),
@@ -529,30 +349,30 @@ fn test_dna_width_and_parameter_defs_integrity() {
     );
 
     let count_struct_sl = defs.iter().filter(|(name, _)| name.contains("struct_sl_buffer_atr")).count();
-    assert_eq!(count_struct_sl, 4, "defs phải chứa chính xác 4 gene struct_sl_buffer_atr cho 4 Scanners (pullback, momentum, range, absorption)!");
+    assert_eq!(count_struct_sl, 1, "V1-B: defs chỉ chứa 1 gene struct_sl_buffer_atr cho MomentumIgnition!");
 
-    let check_range = |key: &str, exp_min: f64, exp_max: f64, exp_step: f64| {
+    let check_range = |key: &str, exp_min: f64, exp_max: f64, exp_step: Option<f64>| {
         let (_, attr) = defs.iter().find(|(n, _)| n == key).unwrap_or_else(|| panic!("Thiếu gen {}", key));
         match attr {
             ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
                 assert!((min - exp_min).abs() < 1e-12, "{} min mismatch", key);
                 assert!((max - exp_max).abs() < 1e-12, "{} max mismatch", key);
-                assert_eq!(*step, Some(exp_step), "{} step mismatch", key);
+                assert_eq!(*step, exp_step, "{} step mismatch", key);
             }
             _ => panic!("{} phải là ParamDefinition::Range", key),
         }
     };
-    check_range("tactical_sniper.momentum.vol_z_threshold", 0.50, 3.50, 0.15);
-    check_range("tactical_sniper.momentum.struct_sl_buffer_atr", 0.10, 2.50, 0.15);
-    check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, 0.05);
-    check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, 0.025);
-    check_range("risk_management.stop_management.reversion_be_trigger_r", 0.20, 1.80, 0.05);
-    check_range("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, 15.0);
-    check_range("indicators.vol_z_score.lookback", 15.0, 300.0, 15.0);
-    check_range("indicators.bbands_momentum.nbdev", 1.5, 3.0, 0.25);
-    check_range("indicators.atr_sl.period", 8.0, 60.0, 2.0);
-    check_range("indicators.atr_signal.period", 8.0, 60.0, 2.0);
-    check_range("indicators.micro_chaos.period", 3.0, 12.0, 1.0);
+    check_range("tactical_sniper.momentum.vol_z_threshold", 0.50, 3.50, Some(0.15));
+    check_range("tactical_sniper.momentum.struct_sl_buffer_atr", 0.10, 2.50, Some(0.15));
+    check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, Some(0.05));
+    check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, Some(0.025));
+    check_range("risk_management.stop_management.reversion_be_trigger_r", 0.20, 1.80, Some(0.05));
+    check_range("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, Some(15.0));
+    check_range("indicators.vol_z_score.lookback", 15.0, 300.0, Some(15.0));
+    check_range("indicators.bbands_momentum.nbdev", 1.25, 3.00, None);
+    check_range("indicators.atr_sl.period", 8.0, 60.0, Some(2.0));
+    check_range("indicators.atr_signal.period", 8.0, 60.0, Some(2.0));
+    check_range("indicators.micro_chaos.period", 5.0, 60.0, Some(1.0));
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];
@@ -770,7 +590,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 68, "Tổng DNA_WIDTH sau Chặng 5 Vòng 3 (Plan 1 + Plan 2 + Plan 3) phải là 68 gen!");
+    assert_eq!(width, 28, "Tổng DNA_WIDTH sau V1-B Isolation-First phải là 28 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 
@@ -887,14 +707,20 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
         assert!(cfg.indicators.vol_z_score.lookback >= 15);
         assert!(
             cfg.macro_regime.min_natr_friction_mult.is_finite()
-                && cfg.macro_regime.min_natr_friction_mult >= 1.0,
-            "[{}] min_natr_friction_mult phải >= 1.0",
+                && cfg.macro_regime.min_natr_friction_mult >= 0.50,
+            "[{}] min_natr_friction_mult phải >= 0.50",
             label
         );
         assert!(
             cfg.macro_regime.chaos_veto_threshold.is_finite()
-                && (0.30..=0.95).contains(&cfg.macro_regime.chaos_veto_threshold),
-            "[{}] chaos_veto_threshold phải nằm trong [0.30, 0.95]",
+                && (0.25..=0.95).contains(&cfg.macro_regime.chaos_veto_threshold),
+            "[{}] chaos_veto_threshold phải nằm trong [0.25, 0.95]",
+            label
+        );
+        assert!(
+            cfg.macro_regime.trend_hysteresis_pct.is_finite()
+                && (0.00..=0.35).contains(&cfg.macro_regime.trend_hysteresis_pct),
+            "[{}] trend_hysteresis_pct phải nằm trong [0.00, 0.35]",
             label
         );
         let sm = &cfg.risk_management.stop_management;

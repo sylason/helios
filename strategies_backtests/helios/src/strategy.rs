@@ -20,7 +20,7 @@ use ferro_trade::strategy::{InitContext, RuntimeMarketContext, Strategy, TickCon
 use crate::config::HeliosConfigV3;
 use crate::sensors::HeliosSensors;
 use crate::matrix::MarketMatrixV3;
-use crate::gatekeeper::{ChaosTracker, MarketRegime};
+use crate::gatekeeper::{MarketRegime, PrecomputedGateSeries, RegimeGatekeeper};
 use crate::arbiter::{HeliosArbiter, AuctionStatus};
 use crate::risk::RiskManager;
 use tracing::warn;
@@ -41,8 +41,8 @@ pub struct HeliosStrategyV3 {
     pub defense_ledger: Option<DefenseLedger>,
     /// Chữ ký và mốc thời gian của lần phát Thẻ Đỏ VETO gần nhất (hỗ trợ First-Strike & Suppression chống spam)
     pub last_veto_signature: Option<(String, i64)>,
-    /// 🌪️ Bộ theo dõi Schmitt Trigger O(1) cho MicroChaos (H-V3-08 / PA K3, reset tại init())
-    pub chaos_tracker: ChaosTracker,
+    /// 🛡️ Chuỗi Gatekeeper tiền tính toán tuần tự `0..len` tại `init()` (xóa lỗi mất state `ChaosTracker::reset()` ở LIVE).
+    pub gate_timeline: PrecomputedGateSeries,
 }
 
 impl HeliosStrategyV3 {
@@ -105,7 +105,7 @@ impl Strategy for HeliosStrategyV3 {
             last_decision_telemetry: None,
             defense_ledger: None,
             last_veto_signature: None,
-            chaos_tracker: ChaosTracker::new(),
+            gate_timeline: PrecomputedGateSeries::default(),
         }
     }
 
@@ -132,6 +132,10 @@ impl Strategy for HeliosStrategyV3 {
         // Nếu sensors rỗng (ví dụ trước khi init trong BacktestBuilder::run_with_dna), giữ matrix ở trạng thái default để tránh cấp phát thừa.
         if !self.sensors.closes.is_empty() {
             self.matrix = MarketMatrixV3::from_sensors(&self.config, &self.sensors);
+            // Xóa cache timeline cũ nếu DNA thay đổi sau init() để tránh đọc ngưỡng Gatekeeper cũ
+            if !self.gate_timeline.is_empty() {
+                self.gate_timeline = PrecomputedGateSeries::default();
+            }
         }
     }
 
@@ -142,7 +146,7 @@ impl Strategy for HeliosStrategyV3 {
                 rb.leverage = v;
             }
         }
-        if let Some(v) = ctx.max_capital_pct {
+        if let Some(v) = ctx.max_margin_pct {
             if v.is_finite() && v > 0.0 && v <= 0.99 {
                 rb.max_margin_pct = v;
             }
@@ -183,12 +187,17 @@ impl Strategy for HeliosStrategyV3 {
         // 🛡️ PA A1.5 & H-CFG-05: Khóa bất biến tập trung kèm khung cơ sở `Vi mô (>= Base) < Vĩ mô`
         let base_tf = ferro_trade::data::Timeframe::from_ms_exact(ctx.raw_data.base_bar_ms());
         self.config.enforce_invariants_for_base(base_tf);
-        // 🌪️ Reset Schmitt Trigger MicroChaos về trạng thái bình thường trước mỗi lần chạy
-        self.chaos_tracker.reset();
 
         // 📡 [TẦNG 1 SENSORS]: Nạp và kiểm định cảm biến qua SensorManager
         self.sensors = crate::sensors::SensorManager::init_sensors(ctx, &self.config.indicators);
         self.matrix = MarketMatrixV3::from_sensors(&self.config, &self.sensors);
+        // 🛡️ [V1-B] Precompute toàn bộ chuỗi Gatekeeper & Hysteresis 1 lần duy nhất tại init()
+        self.gate_timeline = PrecomputedGateSeries::from_raw_data(
+            ctx.raw_data,
+            &self.sensors,
+            &self.matrix,
+            &self.config,
+        );
     }
 
     fn next(&mut self, tick: &mut TickContext) {
@@ -209,17 +218,7 @@ impl Strategy for HeliosStrategyV3 {
 
         // 1. Strict Exclusive Order: Quản lý Trailing Stop & Thoát ngay nếu đang có vị thế mở
         if is_pos_open {
-            // Đồng bộ ChaosTracker O(1) ngay cả khi đang mở vị thế để không lỡ nhịp vào/ra bão (PA K3)
-            let current_chaos = self.matrix.chaos_index.get(i).copied().unwrap_or(f64::NAN);
-            let t_enter = crate::gatekeeper::chaos::sanitize_chaos_enter(
-                self.config.macro_regime.chaos_veto_threshold,
-            );
-            let (chaos_veto, _) = self.chaos_tracker.update(
-                current_chaos,
-                t_enter,
-                self.config.macro_regime.chaos_hysteresis_delta,
-            );
-            // Ghi nhận nhẹ trạng thái bão, Regime thực & Heartbeat khi bật DefenseLedger (0 CPU trong GA)
+            // Ghi nhận nhẹ trạng thái Gatekeeper & Heartbeat khi bật DefenseLedger (0 CPU trong GA)
             if let Some(ref mut ledger) = self.defense_ledger {
                 ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
                 let candle_ts = tick
@@ -233,40 +232,17 @@ impl Strategy for HeliosStrategyV3 {
                 let price = tick.closes().get(i).copied().unwrap_or(0.0);
                 let squeeze = self.matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
                 let dir_force = self.matrix.directional_force_or(i, &self.sensors);
-
-                let raw_natr = self.sensors.natr.get(i).copied().unwrap_or(f64::NAN);
-                let market_natr_pct = crate::gatekeeper::floor::normalize_natr_to_15m(
-                    raw_natr,
-                    self.config.indicators.macro_timeframe,
-                );
-                let risk_base = &self.config.risk_management.risk_base;
-                let roundtrip_fee_pct = crate::risk::RiskManager::effective_friction(risk_base) * 100.0;
-                let friction_mult = if self.config.macro_regime.min_natr_friction_mult.is_finite() {
-                    self.config.macro_regime.min_natr_friction_mult.max(1.0)
+                let gate_eval = if !self.gate_timeline.is_empty() {
+                    self.gate_timeline.get_or_anomaly(i)
                 } else {
-                    1.0
+                    RegimeGatekeeper::evaluate(tick, &self.sensors, &self.matrix, &self.config)
                 };
-                let required_min_natr_pct = roundtrip_fee_pct * friction_mult;
-                let floor_veto =
-                    crate::gatekeeper::floor::check_economic_floor(market_natr_pct, required_min_natr_pct);
-                let actual_regime = crate::gatekeeper::regime::classify_macro_regime(
-                    tick,
-                    &self.sensors,
-                    &self.matrix,
-                    &self.config.macro_regime,
-                    floor_veto,
-                );
 
-                if let Some(msg) = ledger.on_open_position_tick(
+                if let Some(msg) = ledger.on_open_position_gate_tick(
                     i,
                     candle_ts,
                     price,
-                    current_chaos,
-                    t_enter,
-                    chaos_veto.is_some(),
-                    actual_regime,
-                    market_natr_pct,
-                    required_min_natr_pct,
+                    &gate_eval,
                     dir_force,
                     squeeze,
                 ) {
@@ -283,16 +259,21 @@ impl Strategy for HeliosStrategyV3 {
             return;
         }
 
-        // 🎯 KHỐI 3 (TASK-ARB-05 / TODO-AUDIT-NEW-54 / Tiểu chặng 4C-2):
-        // Đánh giá Gatekeeper & Đấu thầu tập trung 1 lần duy nhất tại Arbiter kèm ChaosTracker O(1).
+        // 🎯 KHỐI 3 (V1-B PrecomputedGateSeries):
+        // Đọc GateEvaluation O(1) từ gate_timeline đã tiền tính toán ở init() (fallback evaluate() cho unit test bỏ qua init()).
         // Trong GA (telemetry_enabled = false, debug_mode = false, defense_ledger = None): kích hoạt 0-malloc SmallVec fast path!
+        let gate_eval = if !self.gate_timeline.is_empty() {
+            self.gate_timeline.get_or_anomaly(i)
+        } else {
+            RegimeGatekeeper::evaluate(tick, &self.sensors, &self.matrix, &self.config)
+        };
         let record_ledger = self.telemetry_enabled || self.debug_mode || self.defense_ledger.is_some();
-        let decision = self.arbiter.process_tick_with_tracker(
+        let decision = self.arbiter.process_tick_with_gate(
             tick,
             &self.sensors,
             &self.matrix,
             &self.config,
-            &mut self.chaos_tracker,
+            gate_eval,
             self.debug_mode,
             record_ledger,
         );
@@ -495,7 +476,7 @@ mod market_context_tests {
         // Chấp nhận mọi giá trị hợp lệ bao gồm 0.0 cho Spot/Forex (mmr = 0.0, min_order_usd = 0.0, fee = 0.0)
         let ctx = RuntimeMarketContext {
             leverage: Some(50.0),
-            max_capital_pct: Some(0.10),
+            max_margin_pct: Some(0.10),
             risk_per_trade_pct: Some(0.02),
             min_order_usd: Some(0.0),
             taker_fee_rate: Some(0.0),
@@ -524,7 +505,7 @@ mod market_context_tests {
 
         let bad_ctx = RuntimeMarketContext {
             leverage: Some(f64::NAN),
-            max_capital_pct: Some(1.5),
+            max_margin_pct: Some(1.5),
             risk_per_trade_pct: Some(-0.01),
             min_order_usd: Some(-5.0),
             taker_fee_rate: Some(0.10),
@@ -551,7 +532,7 @@ mod market_context_tests {
         let mut strat = HeliosStrategyV3::default();
         let ctx = RuntimeMarketContext {
             leverage: Some(35.0),
-            max_capital_pct: Some(0.12),
+            max_margin_pct: Some(0.12),
             min_order_usd: Some(105.0),
             maintenance_margin_rate: Some(0.0065),
             live_spread_pct: Some(0.0008),
@@ -588,9 +569,86 @@ mod market_context_tests {
         assert!(!isolated.arbiter.active_scanners.allows(ScannerId::TrendPullback));
         assert!(isolated.arbiter.active_regimes.allows(MarketRegime::Trending));
         assert!(!isolated.arbiter.active_regimes.allows(MarketRegime::RangeBound));
+        assert!(!isolated.arbiter.active_regimes.allows(MarketRegime::Neutral));
         assert_eq!(
             isolated.defense_ledger.as_ref().unwrap().active_scanners,
             ActiveScanners::only(ScannerId::MomentumIgnition)
         );
+    }
+
+    #[test]
+    fn test_v1b_strategy_init_precomputes_gate_timeline_for_next() {
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use ferro_trade::data::{DataView, RawDataCache};
+        use smallvec::SmallVec;
+
+        let len = 300;
+        let start_ns: i64 = 1_767_225_600_000_000_000;
+        let mut dt = Vec::with_capacity(len);
+        let mut o = Vec::with_capacity(len);
+        let mut h = Vec::with_capacity(len);
+        let mut l = Vec::with_capacity(len);
+        let mut c = Vec::with_capacity(len);
+        let mut v = Vec::with_capacity(len);
+        let mut price = 100.0;
+        for idx in 0..len {
+            dt.push(start_ns + (idx as i64) * 60_000_000_000);
+            let open = price;
+            let close = price + 0.05 * ((idx as f64) * 0.1).sin();
+            o.push(open);
+            h.push(open.max(close) + 0.1);
+            l.push((open.min(close) - 0.1).max(1.0));
+            c.push(close);
+            v.push(1000.0 + (idx % 10) as f64 * 10.0);
+            price = close;
+        }
+        let raw_cache = RawDataCache::from_vectors(dt, o, h, l, c, v);
+        let data_view = DataView::new(raw_cache.clone());
+        let mut indicator_manager = IndicatorManager::new();
+        let cache = ferro_trade::data::global_cache::GlobalCache::new(Default::default());
+        let mut init_ctx = InitContext {
+            raw_data: &raw_cache,
+            data_view: &data_view,
+            cache: &cache,
+            indicator_manager: &mut indicator_manager,
+        };
+
+        let mut strat = HeliosStrategyV3::default();
+        strat.set_telemetry_enabled(true);
+        strat.init(&mut init_ctx);
+
+        assert_eq!(strat.gate_timeline.len(), len);
+
+        let trades = Vec::new();
+        let mut actions = SmallVec::new();
+        let mut tick_closed = TickContext {
+            i: len - 1,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+        strat.next(&mut tick_closed);
+
+        let mut open_pos = Position::default();
+        open_pos.size = 1.0;
+        let mut tick_open = TickContext {
+            i: len - 1,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: open_pos,
+        };
+        strat.next(&mut tick_open);
+
+        let ledger = strat.defense_ledger.as_ref().unwrap();
+        assert_eq!(ledger.observed_bars, 2);
     }
 }

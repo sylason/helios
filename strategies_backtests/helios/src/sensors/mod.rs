@@ -9,7 +9,7 @@ pub use normalizer::*;
 use std::sync::Arc;
 use ferro_trade::data::Timeframe;
 use ferro_trade::strategy::InitContext;
-use ferro_trade::indicators::factory::BulkIndicatorFactory;
+use ferro_trade::indicators::factory::{BulkIndicatorFactory, RollingHorizonIndicatorFactory};
 use crate::config::IndicatorsConfig;
 
 /// [SENSOR MANAGER]
@@ -95,65 +95,63 @@ impl SensorManager {
         }
 
         // =========================================================================
-        // TẦNG VĨ MÔ ĐỒNG KHUNG `macro_timeframe` (PA A1.5 — 0 MACRO SPLIT-BRAIN)
+        // TẦNG VĨ MÔ R1 ROLLING (`Timeframe::T15m` chuẩn sàn NATR + `macro_tf`)
         // =========================================================================
-        // 1. Sàn kinh tế vĩ mô NATR
-        s.natr = ctx.natr(macro_tf, "NATR", ind.natr.period);
+        // 1. Sàn kinh tế vĩ mô NATR cố định chuẩn `T15m` Rolling (0 `ffill`, 0 chia `sqrt`)
+        s.natr = ctx.natr_rolling(Timeframe::T15m, ind.natr.period);
 
-        // 2. MacroRegime (ADX + ER đồng trục) & Directional Force
-        s.efficiency_ratio = ctx.efficiency_ratio(macro_tf, "ER", ind.adx.period);
-        let (adx, pdi, mdi) = ctx.adx(macro_tf, "ADX", ind.adx.period);
+        // 2. MacroRegime (ADX + ER đồng trục `R1 Rolling`) & Directional Force
+        s.efficiency_ratio = ctx.efficiency_ratio_rolling(macro_tf, ind.adx.period);
+        let (adx, pdi, mdi) = ctx.adx_rolling(macro_tf, ind.adx.period);
         s.adx = adx;
         s.pdi = pdi;
         s.mdi = mdi;
 
-        // 3. KAMA Trend & KAMA Reversal độc lập + ATR đồng khung KAMA (0 gen DNA — [H-V3-17], [H-V3-20], [H-V3-22])
-        s.kama_trend = ctx.kama(
+        // 3. KAMA Trend & KAMA Reversal (tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
+        s.kama_trend = ctx.kama_rolling(
             macro_tf,
-            "KAMA_Trend",
             ind.kama_trend.short_period,
             2,
             ind.kama_trend.long_period,
         );
-        s.kama_trend_atr = ctx.atr(macro_tf, "KAMA_Trend_ATR", ind.kama_trend.short_period);
+        s.kama_trend_atr = ctx.atr_rolling(macro_tf, ind.kama_trend.short_period);
 
-        s.kama_reversal = ctx.kama(
+        s.kama_reversal = ctx.kama_rolling(
             macro_tf,
-            "KAMA_Rev",
             ind.kama_reversal.short_period,
             2,
             ind.kama_reversal.long_period,
         );
-        s.kama_reversal_atr = ctx.atr(macro_tf, "KAMA_Rev_ATR", ind.kama_reversal.short_period);
+        s.kama_reversal_atr = ctx.atr_rolling(macro_tf, ind.kama_reversal.short_period);
 
         // =========================================================================
         // TẦNG VI MÔ (`MicroChaos` trên `base_tf` + Nén Chiến Thuật + Triggers)
         // =========================================================================
-        // [H-V3-08]: MicroChaos Tầng 1 thuần OHLC trên khung `Base` (0 độ trễ MTF, 1 gen `period [3..12]`, nền dài `10 * period`)
-        let mc_short = ind.micro_chaos.period.max(1);
-        let mc_long = mc_short * 10;
-        s.micro_chaos_atr_short = ctx.atr(base_tf, "MicroChaosATRShort", mc_short);
-        s.micro_chaos_atr_long = ctx.atr(base_tf, "MicroChaosATRLong", mc_long);
-        s.micro_chaos_er = ctx.efficiency_ratio(base_tf, "MicroChaosER", mc_short);
+        // [H-V3-08]: MicroChaos Tầng 1 thuần OHLC trên khung `Base` (quy đổi từ phút thực sang số nến)
+        let mc_short_bars = ctx.rolling_bars_for_minutes(ind.micro_chaos.period);
+        let mc_long_bars = mc_short_bars * 10;
+        s.micro_chaos_atr_short = ctx.atr_rolling(base_tf, mc_short_bars);
+        s.micro_chaos_atr_long = ctx.atr_rolling(base_tf, mc_long_bars);
+        s.micro_chaos_er = ctx.efficiency_ratio_rolling(base_tf, mc_short_bars);
 
-        // Trục Nén Chiến Thuật (BbandsParams): BBands + ATR đồng khung/chu kỳ + lưu gắn liền bb_nbdev
-        let (bb_u, bb_m, bb_l) = ctx.bbands(ind.bbands.timeframe, "BB", ind.bbands.period, ind.bbands.nbdev);
+        // Trục Nén Chiến Thuật (BbandsParams — tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
+        let (bb_u, bb_m, bb_l) =
+            ctx.bbands_rolling(ind.bbands.timeframe, ind.bbands.period, ind.bbands.nbdev);
         s.bb_upper = bb_u;
         s.bb_middle = bb_m;
         s.bb_lower = bb_l;
-        s.bb_atr = ctx.atr(ind.bbands.timeframe, "ATR_BB", ind.bbands.period);
+        s.bb_atr = ctx.atr_rolling(ind.bbands.timeframe, ind.bbands.period);
         s.bb_nbdev = ind.bbands.nbdev;
 
-        // Dải Bollinger Vi Mô cho Momentum Ignition
-        let (bb_mom_u, _, bb_mom_l) = ctx.bbands(
+        // Dải Bollinger Vi Mô R1 Rolling cho Momentum Ignition
+        let (bb_mom_u, _, bb_mom_l) = ctx.bbands_rolling(
             ind.bbands_momentum.timeframe,
-            "BB_Mom",
             ind.bbands_momentum.period,
             ind.bbands_momentum.nbdev,
         );
         s.bb_mom_upper = bb_mom_u;
         s.bb_mom_lower = bb_mom_l;
-        s.bb_mom_atr = ctx.atr(ind.bbands_momentum.timeframe, "ATR_Mom", ind.bbands_momentum.period);
+        s.bb_mom_atr = ctx.atr_rolling(ind.bbands_momentum.timeframe, ind.bbands_momentum.period);
         s.bb_mom_nbdev = ind.bbands_momentum.nbdev;
 
         // Volume SMA & Z-Scores chạy realtime trên khung cơ sở `base_tf` (0 hardcode `T1m`)
@@ -161,33 +159,51 @@ impl SensorManager {
         s.z_score_trend = ctx.z_score(base_tf, "PriceZTrend", ind.price_z_trend.lookback);
         s.z_score_reversal = ctx.z_score(base_tf, "PriceZRev", ind.price_z_reversal.lookback);
 
-        // Universal Guard (Forex 0-vol / Broker dummy const-vol): nếu toàn bộ chuỗi volume hằng số
+        // Universal Guard (Forex 0-vol / Broker dummy const-vol): ưu tiên `"QuoteVolume"` qua `LogZScore`
+        // nếu tồn tại và biến thiên; fallback sang `Volume` khi thiếu/hằng số; nếu toàn bộ chuỗi hằng số
         // (std == 0 -> z_score trả 100% NaN), KHÔNG đăng ký vào IndicatorManager để tránh kích hoạt
         // InfeasibleIndicator abort ở bar 0; giữ vector rỗng (0 cấp phát RAM -> scanner đọc NaN O(1)).
-        let mut first_finite_vol: Option<f64> = None;
-        let mut has_varying_volume = false;
-        for &v in s.volumes.iter() {
-            if v.is_finite() {
-                match first_finite_vol {
-                    None => first_finite_vol = Some(v),
-                    Some(f) if (v - f).abs() > 0.0 => {
-                        has_varying_volume = true;
-                        break;
-                    }
-                    _ => {}
-                }
+        let has_quote_vol_col = ctx.raw_data.custom_columns.contains_key("QuoteVolume");
+        let has_varying_quote_vol = ctx
+            .raw_data
+            .custom_columns
+            .get("QuoteVolume")
+            .is_some_and(|qv| has_varying_non_negative(qv));
+        let has_varying_volume = has_varying_non_negative(&s.volumes);
+
+        if has_varying_quote_vol {
+            s.vol_z_score = ctx.log_z_score_custom("QuoteVolume", true, ind.vol_z_score.lookback);
+        } else if has_varying_volume {
+            if !has_quote_vol_col {
+                s.vol_z_score = ctx.log_z_score_custom("QuoteVolume", true, ind.vol_z_score.lookback);
+            } else {
+                // Cột `QuoteVolume` tồn tại nhưng là hằng số/0: fallback trực tiếp sang `Volume`
+                s.vol_z_score = ctx.log_z_score_volume(base_tf, "VolZScore", ind.vol_z_score.lookback);
             }
         }
-        if has_varying_volume {
-            s.vol_z_score = ctx.z_score_volume(base_tf, "VolZScore", ind.vol_z_score.lookback);
-        }
 
-        // Tách đôi độc lập thước ATR Risk (`atr_sl`) và thước ATR Tín Hiệu (`atr_signal`)
-        s.atr_sl = ctx.atr(ind.atr_sl.timeframe, "ATR_SL", ind.atr_sl.period);
-        s.atr_signal = ctx.atr(ind.atr_signal.timeframe, "ATR_Signal", ind.atr_signal.period);
+        // Tách đôi độc lập thước ATR Risk (`15m` Rolling) và thước ATR Tín Hiệu (`base_tf` Rolling, 0 chia `sqrt`)
+        s.atr_sl = ctx.atr_rolling(Timeframe::T15m, ind.atr_sl.period);
+        s.atr_signal = ctx.atr_rolling(base_tf, ind.atr_signal.period);
 
         s
     }
+}
+
+/// Kiểm tra chuỗi có ít nhất 2 giá trị hợp lệ (`is_finite() && >= 0.0`) khác nhau
+/// để tránh đăng ký `LogZScore` trên chuỗi hằng số hoặc Forex `0-vol`.
+fn has_varying_non_negative(series: &[f64]) -> bool {
+    let mut first_valid: Option<f64> = None;
+    for &v in series {
+        if v.is_finite() && v >= 0.0 {
+            match first_valid {
+                None => first_valid = Some(v),
+                Some(f) if (v - f).abs() > 0.0 => return true,
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -278,5 +294,70 @@ mod tests {
         let s_fx = SensorManager::init_sensors(&mut ctx_fx, &ind);
         assert!(s_fx.orderflow_initialized);
         assert!(s_fx.orderflow_imbalance.is_empty());
+    }
+
+    #[test]
+    fn test_vol_z_score_quote_volume_log_z_fallback_and_zero_vol_guard() {
+        let ind = IndicatorsConfig::default();
+
+        // 1. Có cột "QuoteVolume" biến thiên -> dùng LogZScore trên QuoteVolume
+        let n = 1200;
+        let base_raw = make_raw(n, false);
+        let qv: Vec<f64> = (0..n).map(|i| 50_000.0 + ((i % 19) as f64).powi(2) * 1_500.0).collect();
+        let raw_qv = base_raw.clone().with_custom_column("QuoteVolume", qv.clone());
+        let dv_qv = DataView::new(raw_qv.clone());
+        let cache_qv = GlobalCache::new(CacheConfig::default());
+        let mut mgr_qv = IndicatorManager::new();
+        let mut ctx_qv = InitContext {
+            raw_data: &raw_qv,
+            data_view: &dv_qv,
+            cache: &cache_qv,
+            indicator_manager: &mut mgr_qv,
+        };
+        let s_qv = SensorManager::init_sensors(&mut ctx_qv, &ind);
+        let expected_qv = ferro_trade::indicators::calculate::bulk::log_z_score(&qv, ind.vol_z_score.lookback).unwrap();
+        assert_eq!(s_qv.vol_z_score.len(), n);
+        for i in 0..n {
+            assert_eq!(s_qv.vol_z_score[i].to_bits(), expected_qv[i].to_bits());
+        }
+
+        // 2. Thiếu "QuoteVolume" -> fallback LogZScore trên Volume
+        let dv_vol = DataView::new(base_raw.clone());
+        let cache_vol = GlobalCache::new(CacheConfig::default());
+        let mut mgr_vol = IndicatorManager::new();
+        let mut ctx_vol = InitContext {
+            raw_data: &base_raw,
+            data_view: &dv_vol,
+            cache: &cache_vol,
+            indicator_manager: &mut mgr_vol,
+        };
+        let s_vol = SensorManager::init_sensors(&mut ctx_vol, &ind);
+        let expected_vol =
+            ferro_trade::indicators::calculate::bulk::log_z_score(&base_raw.volume, ind.vol_z_score.lookback).unwrap();
+        assert_eq!(s_vol.vol_z_score.len(), n);
+        for i in 0..n {
+            assert_eq!(s_vol.vol_z_score[i].to_bits(), expected_vol[i].to_bits());
+        }
+
+        // 3. Forex 0-vol (Volume toàn 0.0, không QuoteVolume) -> giữ vector rỗng (0 panic)
+        let start_ns: i64 = 1_767_225_600_000_000_000;
+        let datetime: Vec<i64> = (0..n).map(|i| start_ns + (i as i64) * 60_000_000_000).collect();
+        let close: Vec<f64> = (0..n).map(|i| 1.1000 + (i as f64) * 0.0002).collect();
+        let open = close.clone();
+        let high: Vec<f64> = close.iter().map(|c| c + 0.0005).collect();
+        let low: Vec<f64> = close.iter().map(|c| c - 0.0005).collect();
+        let zero_vol = vec![0.0; n];
+        let raw_fx = RawDataCache::from_vectors(datetime, open, high, low, close, zero_vol);
+        let dv_fx = DataView::new(raw_fx.clone());
+        let cache_fx = GlobalCache::new(CacheConfig::default());
+        let mut mgr_fx = IndicatorManager::new();
+        let mut ctx_fx = InitContext {
+            raw_data: &raw_fx,
+            data_view: &dv_fx,
+            cache: &cache_fx,
+            indicator_manager: &mut mgr_fx,
+        };
+        let s_fx = SensorManager::init_sensors(&mut ctx_fx, &ind);
+        assert!(s_fx.vol_z_score.is_empty());
     }
 }

@@ -30,6 +30,7 @@ pub fn is_scanner_eligible_for_regime(id: ScannerId, regime: MarketRegime) -> (b
                 "Ineligible in RangeBound regime: TrendPullback requires directional macro momentum",
             ),
         },
+        MarketRegime::Neutral => (false, "Ineligible in Neutral transition regime"),
         MarketRegime::VolatilityFlatline | MarketRegime::TurbulentChaos | MarketRegime::DataAnomaly => {
             (false, "Ineligible in un-tradable safety regime")
         }

@@ -20,20 +20,28 @@
 - [x] `[S0-06]` Viết unit test trong `helios` + kiểm tra `cargo test --lib --jobs 1` và `cargo check --examples --jobs 1` xanh cả `walk_forward_smart_seed` và `helios_stage_check`.
 - [x] `[S0-07]` Chạy `walk_forward_smart_seed.rs` lấy **Baseline Sprint 0** trước khi sang Sprint 1 (`run_walk_forward_smart_seed_20261207_010829` — sau khi vá off-by-1 `veto_last_ts`: HTML khớp 1:1 `3284 Trending / 3850 Range / 59 Chaos / 12 MomIGN`, `-$1.33 / -2.21%`, `11 closed trades: 6W/5L`).
 
-### ⬜ Sprint 1 — Bước 1: Thiết Kế Lại Hoàn Chỉnh Tầng Risk *(Chưa viết Spec)*
-- [ ] `[S1-01]` Thảo luận & chốt phương án Position Sizing / Đòn bẩy (`risk_per_trade_pct` vs đánh `%` cọc + hạ đòn bẩy), dẹp `max_margin_loss_ratio`, thống nhất `max_margin_pct` vs `max_capital_pct`.
-- [ ] `[S1-02]` Giải quyết kẹt `[NET BE]`, rà soát kẹp `[SL_Floor..SL_Ceiling]` / `Veto`, guard `Zombie`, dọn `Guard 1/4/5` và xóa 4 trường Cooldown cũ cùng bên `asset_actor.rs`.
-- [ ] `[S1-03]` A/B Test `chaos_tighten_strength` trên `walk_forward_smart_seed.rs`.
+### 🟡 Sprint 1 — Bước 1: Thiết Kế Lại Hoàn Chỉnh Tầng Risk *(Đã chốt 5 bản `/plan` Mảng 1–5; chờ triển khai `/swarm`)*
+- [x] `[S1-01]` Thảo luận & chốt phương án Position Sizing / Đòn bẩy (`risk_per_trade_pct = 0.015`, Strict Fail-Closed, bỏ `max_margin_loss_ratio` / `defense_scale`, thống nhất `max_margin_pct`, đồng bộ kiểm tra `$21` 2 tầng `AssetActor` + `entry.rs` -> Plan Mảng 1).
+- [x] `[S1-02]` Giải quyết kẹt `[NET BE]` & Dead Gap `-1R` (`G1+` 1 bộ 3 gen, Monotonic Ratchet, chặn vùng chết `[entry, entry + friction)` -> Plan Mảng 3), rà soát kẹp `[SL_Floor..SL_Ceiling]` / `Veto` (`InitialSlResolver` -> Plan Mảng 2), `TP-A` Dual-Track trung thực + kẹp SL dưới TP + gộp cổng TP ở `Arbiter` (-> Plan Mảng 4), sửa `Zombie` đếm từ `entry_time`, đổi tên 3 chốt, bỏ `Guard 4` sang `OrderExecutor` và xóa sạch `Cooldown` cả Lớp 1 & Lớp 2 (-> Plan Mảng 5).
+- [x] `[S1-02b]` **Gộp 5 gen `struct_sl_buffer_atr` / `wick_sl_buffer_atr` về 1 gen `sl_buffer_atr` chung tại Risk** & chuẩn hóa `atr_sl` trượt `15m` (bỏ kiểm tra thừa `atr_sl` ở `gatekeeper/mod.rs`, tách `InitialSlResolver` sạch dưới `helios/src/risk/`, gắn comment `// TODO(Sprint-4+)` để điều tra lại khi mở `RangeOsc`/`ClimaxReversal` -> Plan Mảng 2).
+- [x] `[S1-03]` Đánh giá và chốt **bỏ hẳn `chaos_tighten_strength`** khỏi Trailing SL trong Plan Mảng 3 (gắn `// TODO(Sprint-1-Verify)` kiểm chứng lại sau Sprint 1–3).
+- [ ] `[S1-04]` Triển khai code đồng loạt 5 Plan Mảng 1–5 (qua `/swarm-planner` + `/swarm`, không đụng độ file) & chạy kiểm chứng `cargo test --jobs 1`.
+- [ ] `[S1-05]` *(Hậu kiểm sau Sprint 1–3)* Kiểm chứng thực nghiệm tất cả khối gắn `// TODO(Sprint-1-Verify)` (`G1+` 1 bộ 3 gen, bỏ `chaos_tighten_strength`, bỏ `zombie_tighten`, `Zombie` từ `entry`, vùng chết `[entry, entry + friction)`) trên `walk_forward_smart_seed.rs` & `paper_forward_test.rs`.
 
-### ⬜ Sprint 2 — Bước 2: Dọn Sạch `MomentumIgnition` & `Arbiter` *(Chờ Sprint 1)*
-- [ ] `[S2-01]` Xử lý `bbands_momentum.nbdev`, bước nhảy MTF, vai trò `atr_signal` vs `atr_sl` vs `bb_mom_atr`, dọn `chaos_penalty` chết trên `Arbiter` và đánh giá `min_activation_score`.
+### 🟡 Sprint 2 — Bước 2: Dọn Sạch `MomentumIgnition` & `Arbiter` *(Đang chốt từng `/plan`; [S2-01] đã lập `/plan`)*
+- [x] `[S2-01]` **Bước 1 (Dọn `Arbiter` & Telemetry phễu `MomentumIgnition`):** Thảo luận `/grill-me` và lập `/plan` riêng — xóa biến chết `chaos_penalty` & hàm giả `compute_confidence`, giữ ghi chú kiểm đúp `min_activation_score = 0.05` tới `[S2-03]`, thêm bảng phễu rớt từng cổng của `MomentumIgnition` vào `DefenseLedger` (`0` CPU GA) + in `MomSqz` trên `Heartbeat`.
+- [x] `[S2-02]` **Bước 2 (Cụm Cảm biến Vi mô):** Bỏ `timeframe` & `sqrt` tại `atr_signal` (chạy thẳng trên `base_tf`, dùng chung helper `normalizer::reg_clv` cho 5 Scanner); chuyển `bbands_momentum` + `bb_mom_atr` sang `Rolling Base` theo phút `rolling_window_mins [20..240, step 10]` (giảm `-2` gen DNA, dải `nbdev [1.25..2.75, step 0.25]`); nâng `vol_z_score` lên `log_z_score_volume` và giữ `vol_sma(20)` cho hợp đồng 5 scanner (-> Plan Mảng 2 Sprint 2).
+- [ ] `[S2-03]` **Bước 3 (Bản chất vào lệnh `MomentumIgnition`):** Đánh giá `6–7` cổng lọc cứng (`0.44%` trigger), `max_adverse_force = 0.45` ngược hướng vĩ mô, `Effort vs. Result` (`QuoteVolume`/Volume vs biên độ) và chốt `min_activation_score`.
 
 ### ⬜ Sprint 3 — Bước 3: Thu Gọn Chỉ Báo, `Gatekeeper` & Cầu Nối `trading_bot` *(Chờ Sprint 2)*
 - [ ] `[S3-01]` Audit độ chính xác dải màu `REGIME_TRENDING` / `REGIME_RANGE_BOUND`, xem lại luật WFE Gate `val_trades == 0` (`prospector_runner.rs:519`), gỡ chỉ báo thừa đã chứng minh.
-- [ ] `[S3-02]` Nối `@markPrice@1s` vào LIVE `AssetActor` dùng hàm trailing nhẹ `O(1)` (giữ Paper `1m`), dọn trùng lặp `check_insufficient_budget_for_entry`.
+- [ ] `[S3-01b]` Sửa lỗi **`ChaosTracker::reset()` trong `HeliosStrategyV3::init()` bị `HeliosBridge::evaluate_live_tick()` gọi lại mỗi nến làm mất Hysteresis ở Live**, và nối `RuntimeMarketContext` vào `ProspectorRunner::run_optimization_cycle_smart_seed`.
+- [ ] `[S3-02]` **[Mảng 6 Risk — Lưu lại quay lại sau]:** Nối `@markPrice@1s` vào LIVE `AssetActor` dùng hàm trailing `O(1)` (`evaluate_trailing_stop_o1`) + bổ sung Anti-Spam API throttle tại `OrderExecutor` *(tạm hoãn đến Sprint 3 sau khi `Paper Trade` đạt chuẩn và có đủ bằng chứng)*; dọn trùng lặp `check_insufficient_budget_for_entry`.
 
-### ⬜ Sprint 4+ — Mở Khóa Tuần Tự 4 Scanner Còn Lại *(Chờ Sprint 3)*
-- [ ] `[S4-01]` Mở & kiểm chứng `TrendPullback` → `RangeOsc` (sửa `range_osc.rs:196`) → `Absorption` (điều tra `0` triggers) → `ClimaxReversal`.
+### ⬜ Sprint 4+ — Mở Khóa Tuần Tự 4 Scanner Còn Lại & Rà Soát Mở Rộng *(Chờ Sprint 3)*
+- [ ] `[S4-01]` Mở & kiểm chứng `TrendPullback` → `RangeOsc` (sửa `range_osc.rs:196`) → `Absorption` (điều tra `0` triggers) → `ClimaxReversal` (rà lại `min_rr_ratio` & TP `kama_mid`).
+- [ ] `[S4-02]` Điều tra lại **`sl_buffer_atr` dùng chung tại Risk** và **`G1+` dùng chung 1 bộ 3 gen** khi mở `TrendPullback` / `RangeOsc` / `Absorption` / `ClimaxReversal`.
+- [ ] `[S4-03]` **[Mảng 7 Risk — Lưu lại quay lại sau]:** Rà soát tổng thể kiến trúc đa thị trường (Crypto / Forex / Chứng khoán — Gap qua đêm, thông số hợp đồng sàn) và ý tưởng chế độ đòn bẩy cao `Ghost Nuke Leverage` *(tạm hoãn — quay lại khi Sprint 1–3 chạy ổn định và có đủ dữ liệu kiểm chứng)* .
 
 ---
 
