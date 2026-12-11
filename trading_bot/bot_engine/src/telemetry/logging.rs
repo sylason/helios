@@ -102,25 +102,17 @@ fn build_stdout_filter(console_bins: &[&str]) -> Result<EnvFilter, Box<dyn Error
     Ok(filter)
 }
 
-/// Initializes the 3-layer Dual-Logging pipeline (`stdout`, `system.log`, `trades.log`).
+/// Initializes the 3-layer Dual-Logging pipeline (`stdout`, `system.log`, `trades.log`) inside an exact `log_dir`.
 ///
 /// Uses `try_init()` so repeated invocations (e.g. across unit tests) remain idempotent
 /// without panicking.
-pub fn init_dual_logging(
-    log_root: &str,
-    strategy_id: &str,
+pub fn init_dual_logging_at_dir(
+    log_dir: &Path,
     console_bins: &[&str],
 ) -> Result<DualLoggingGuards, Box<dyn Error + Send + Sync>> {
-    let clean_strategy = if strategy_id.trim().is_empty() {
-        "default"
-    } else {
-        strategy_id.trim()
-    };
-    let timestamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let log_dir = Path::new(log_root).join(format!("run_{}_{}", clean_strategy, timestamp));
-    std::fs::create_dir_all(&log_dir)?;
+    std::fs::create_dir_all(log_dir)?;
 
-    let system_appender = tracing_appender::rolling::never(&log_dir, "system.log");
+    let system_appender = tracing_appender::rolling::never(log_dir, "system.log");
     let (system_non_blocking, system_guard) = tracing_appender::non_blocking(system_appender);
     let system_filter = build_system_filter(console_bins)?;
     let system_layer = fmt::layer()
@@ -128,7 +120,7 @@ pub fn init_dual_logging(
         .with_ansi(false)
         .with_filter(system_filter);
 
-    let trades_appender = tracing_appender::rolling::never(&log_dir, "trades.log");
+    let trades_appender = tracing_appender::rolling::never(log_dir, "trades.log");
     let (trades_non_blocking, trades_guard) = tracing_appender::non_blocking(trades_appender);
     let trades_filter = build_trades_filter(console_bins)?;
     let trades_layer = fmt::layer()
@@ -150,8 +142,27 @@ pub fn init_dual_logging(
     Ok(DualLoggingGuards {
         _system: system_guard,
         _trades: trades_guard,
-        log_dir,
+        log_dir: log_dir.to_path_buf(),
     })
+}
+
+/// Initializes the 3-layer Dual-Logging pipeline (`stdout`, `system.log`, `trades.log`).
+///
+/// Uses `try_init()` so repeated invocations (e.g. across unit tests) remain idempotent
+/// without panicking.
+pub fn init_dual_logging(
+    log_root: &str,
+    strategy_id: &str,
+    console_bins: &[&str],
+) -> Result<DualLoggingGuards, Box<dyn Error + Send + Sync>> {
+    let clean_strategy = if strategy_id.trim().is_empty() {
+        "default"
+    } else {
+        strategy_id.trim()
+    };
+    let timestamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let log_dir = Path::new(log_root).join(format!("run_{}_{}", clean_strategy, timestamp));
+    init_dual_logging_at_dir(&log_dir, console_bins)
 }
 
 #[cfg(test)]
@@ -180,6 +191,23 @@ mod tests {
         drop(g1);
         drop(g2);
         let _ = std::fs::remove_dir_all(&temp_root);
+    }
+
+    #[test]
+    fn test_init_dual_logging_at_dir_creates_exact_directory() {
+        let exact_dir = std::env::temp_dir().join(format!(
+            "bot_engine_exact_dir_{}",
+            uuid::Uuid::new_v4()
+        ));
+
+        let res = init_dual_logging_at_dir(&exact_dir, &["walk_forward_smart_seed"]);
+        assert!(res.is_ok(), "init_dual_logging_at_dir failed: {:?}", res.err());
+        let guard = res.unwrap();
+        assert_eq!(guard.log_dir, exact_dir);
+        assert!(exact_dir.exists());
+
+        drop(guard);
+        let _ = std::fs::remove_dir_all(&exact_dir);
     }
 
     #[test]

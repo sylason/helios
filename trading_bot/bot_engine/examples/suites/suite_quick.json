@@ -1,0 +1,51 @@
+{
+  "suite_name": "universal_quick_45d",
+  "defaults": {
+    "strategy_id": "walk_forward_smart_seed",
+    "total_fetch_days": 45,
+    "train_window_days": 40,
+    "validation_span_days": 3,
+    "reopt_interval_mins": 720,
+    "backtest_interval_mins": 240,
+    "mode": "fast_chunked",
+    "enable_diag_eval": false,
+    "enable_paper_trade": true,
+    "initial_cash": 60.0,
+    "leverage": 20.0,
+    "risk_per_trade_pct": 0.015,
+    "max_capital_fraction": 0.10,
+    "commission_rate": 0.0004,
+    "fractional_unit": 0.0001,
+    "buffer_padding_bars": 200,
+    "weight_limit": 2400,
+    "channel_capacity": 64,
+    "scanners": "momentum",
+    "regimes": "trending"
+  },
+  "cases": [
+    {
+      "enabled": true,
+      "market": "futures",
+      "symbol": "ETHUSDT",
+      "notes": "Tier 1 - High Liquidity (~5.84B USD / 24h, MinNotional 20 USDT)"
+    },
+    {
+      "enabled": true,
+      "market": "futures",
+      "symbol": "ADAUSDT",
+      "notes": "Tier 2 - Mid Liquidity (~72.2M USD / 24h, MinNotional 5 USDT)"
+    },
+    {
+      "enabled": true,
+      "market": "futures",
+      "symbol": "WIFUSDT",
+      "notes": "Tier 3 - Low Liquidity Memecoin (~7.39M USD / 24h, ~58 trades/m, MinNotional 5 USDT)"
+    },
+    {
+      "enabled": false,
+      "market": "forex_ctrader",
+      "symbol": "EURUSD",
+      "notes": "Placeholder Forex thanh khoan cao (cho adapter cTrader)"
+    }
+  ]
+}
