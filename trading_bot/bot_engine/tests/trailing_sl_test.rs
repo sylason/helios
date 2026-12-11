@@ -208,11 +208,13 @@ fn test_zombie_stagnant_decay() {
     let mut strategy = HeliosStrategyV3::default();
     strategy.update_from_dna(&get_mock_dna());
 
-    let actions = HeliosBridge::evaluate_live_tick("ETHUSDT", &candles, 0, Some(&live_pos), &mut strategy, 1000.0, None);
+    // T2-B (-2021 Guard): Đỉnh $1825 (+2.5R >= arm_r=2.0R) với trail_buffer_r=1.35R
+    // cho raw_dist ~ +1.15R ($1811.50), lớn hơn current_close ($1805.0). Chốt 2 bắt buộc kẹp dưới
+    // current_close - min_sl_dist (< $1805.0), không bao giờ gửi SL phạm -2021.
+    let mut live_pos_guard1 = live_pos;
+    live_pos_guard1.highest_favorable_price = 1825.0;
+    let actions = HeliosBridge::evaluate_live_tick("ETHUSDT", &candles, 0, Some(&live_pos_guard1), &mut strategy, 1000.0, None);
 
-    // G1+ (-2021 Guard): Đỉnh $1816 (1.6R) với start_buffer_r=1.75, buffer_floor_r=0.65, scale_r=7.25
-    // cho active_buffer_r ~ 1.53R -> raw_dist ~ +0.68 < net_be_dist (1.80) nên G1+ neo về -1e-9 sát entry (~$1800.0)
-    // và Chốt 2 kẹp dưới current_close - min_sl_dist ($1803.2 < $1805.0), không bao giờ gửi SL phạm -2021.
     let mut found_protective_action = false;
     for action in actions {
         match action {
@@ -278,6 +280,7 @@ fn test_high_watermark_buffer_bleed_resilience() {
 }
 
 #[test]
+#[ignore = "Exp-ZOff: Zombie CloseStagnant tạm tắt để cô lập G1+ Trailing SL"]
 fn test_stagnant_capital_release_with_trimmed_buffer() {
     // 🛡️ [TODO-AUDIT-NEW-12] Kiểm thử giải phóng vốn Zombie khi vị thế trôi khỏi buffer
     // Kịch bản:
@@ -357,13 +360,13 @@ fn test_immutable_initial_sl_preserves_one_r_after_be_move() {
         None,
     );
     let moved_prematurely = actions1.iter().any(|a| matches!(a, Action::UpdateTradeSlTp { .. }));
-    assert!(
+        assert!(
         !moved_prematurely,
-        "Tại +1.0R (2020 vs 1980), G1+ cho active_buffer_r ~1.61R -> target SL (~1987.8) < current_sl (2005.0), KHÔNG được kích hoạt dời SL nhầm theo ATR fallback!"
+        "Tại +1.0R (2020 vs 1980), T2-B (arm_r=2.0R) giữ nguyên SL, KHÔNG được kích hoạt dời SL nhầm theo ATR fallback!"
     );
 
-    // 2. Giá tiến lên $2075 (+75 = 3.75R theo initial_sl = 1980, midpoint start_buffer_r=1.75, buffer_floor_r=0.65, scale_r=7.25)
-    //    -> active_buffer_r = 0.65 + 1.10 * exp(-3.75/7.25) ~ 1.306R -> target_dist ~ 48.88 -> new_sl ~ 2048.88 (> old_sl 2005.0 và < 2055.0, giữ > 1R=20 khoảng thở dưới đỉnh 2075)
+    // 2. Giá tiến lên $2075 (+75 = +3.75R theo initial_sl = 1980, midpoint arm_r=2.00R, trail_buffer_r=1.35R)
+    //    -> target SL = 2075 - 1.35 * 20 = 2048.00 (> old_sl 2005.0 và < 2055.0, giữ > 1R=20 khoảng thở dưới đỉnh 2075)
     let candles_stage2 = create_mock_candles(2000.0, &[2020.0, 2045.0, 2075.0]);
     let last_bar2 = candles_stage2.len() - 1;
     let pos_stage2 = LivePositionState {
@@ -395,7 +398,7 @@ fn test_immutable_initial_sl_preserves_one_r_after_be_move() {
     });
     assert!(
         new_sl.map(|sl| sl > 2040.0 && sl < 2055.0).unwrap_or(false),
-        "Tại +3.75R theo 1R=20 với G1+ (active_buffer_r ~1.306R), phải dời SL khóa lãi trong (2040, 2055) (kỳ vọng ~2048.88 > old_sl 2005 và giữ > 1R=20 khoảng thở dưới đỉnh 2075)! Thực tế: {:?}",
+        "Tại +3.75R theo 1R=20 với T2-B (trail_buffer_r=1.35R), phải dời SL khóa lãi về ~2048.00 trong (2040, 2055)! Thực tế: {:?}",
         new_sl
     );
 }

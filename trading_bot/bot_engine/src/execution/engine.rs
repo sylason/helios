@@ -74,6 +74,14 @@ pub trait ExecutionEngine: Send + Sync {
         Vec::new()
     }
 
+    /// Ghi nhận ảnh chụp mức Trailing SL tại nến `timestamp` phục vụ vẽ đường SuperTrend
+    fn record_sl_snapshot(&mut self, _timestamp: i64) {}
+
+    /// Lấy toàn bộ quỹ đạo Trailing SL theo từng nến đã ghi nhận
+    fn get_sl_trajectory(&self) -> Vec<crate::execution::paper_trader::SlTrajectoryPoint> {
+        Vec::new()
+    }
+
     /// Lấy `AssetSpec` hiện tại của Engine
     fn get_asset_spec(&self) -> Option<AssetSpec> {
         None

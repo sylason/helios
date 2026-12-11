@@ -350,6 +350,30 @@ impl HeliosBridge {
         paper_engine: &mut crate::execution::paper_engine::PaperExecutionEngine,
         block_new_entries: bool,
     ) -> Result<OosChunkReport, String> {
+        Self::evaluate_oos_chunk_with_policy_until_flat(
+            symbol,
+            window_candles,
+            oos_start_idx,
+            strategy,
+            paper_engine,
+            block_new_entries,
+            false,
+        )
+        .await
+    }
+
+    /// Đánh giá Fast Chunked OOS kèm tùy chọn `stop_on_flat_transition`:
+    /// Khi đang có `pending_dna` chờ vị thế đóng, dừng ngay ở nến vị thế chuyển `open -> flat`
+    /// để caller áp dụng DNA mới ngay từ nến kế tiếp (đạt parity 1:1 với `AssetActor`).
+    pub async fn evaluate_oos_chunk_with_policy_until_flat(
+        symbol: &str,
+        window_candles: &[Candle],
+        oos_start_idx: usize,
+        strategy: &mut dyn Strategy,
+        paper_engine: &mut crate::execution::paper_engine::PaperExecutionEngine,
+        block_new_entries: bool,
+        stop_on_flat_transition: bool,
+    ) -> Result<OosChunkReport, String> {
         if window_candles.is_empty() {
             return Err("evaluate_oos_chunk: window_candles is empty".into());
         }
@@ -409,6 +433,7 @@ impl HeliosBridge {
 
         for i in eval_start..full_len {
             data_view.set_len(i + 1);
+            let had_open_pos_at_start = paper_engine.get_position().is_some();
 
             paper_engine
                 .on_candle_ctx(&window_candles[i], i)
@@ -444,14 +469,20 @@ impl HeliosBridge {
                 strategy.next(&mut tick_context);
             }
 
+            let closed_on_candle_with_pending = stop_on_flat_transition
+                && had_open_pos_at_start
+                && paper_engine.get_position().is_none();
+            let mut suppressed_by_policy = false;
+            let mut suppressed_by_execution = false;
             for action in &actions_buffer {
-                if block_new_entries
+                if (block_new_entries || closed_on_candle_with_pending)
                     && matches!(
                         action,
                         ferro_trade::broker::actions::Action::Buy { .. }
                             | ferro_trade::broker::actions::Action::Sell { .. }
                     )
                 {
+                    suppressed_by_policy = true;
                     continue;
                 }
                 match paper_engine
@@ -467,6 +498,7 @@ impl HeliosBridge {
                         report.actions_executed += 1;
                     }
                     Ok(crate::execution::engine::OrderExecutionOutcome::Vetoed { reason }) => {
+                        suppressed_by_execution = true;
                         tracing::debug!(
                             "🛡️ [OOS VETO] Symbol: {} | Bar {} | Bỏ qua lệnh bị Veto và tiếp tục đánh giá OOS: {}",
                             symbol,
@@ -477,8 +509,22 @@ impl HeliosBridge {
                     Err(e) => return Err(e.to_string()),
                 }
             }
-            let _ = strategy.take_decision_telemetry();
+            if let Some(card) = strategy.take_decision_telemetry() {
+                if !suppressed_by_policy && !suppressed_by_execution {
+                    tracing::info!(target: "quant_telemetry", "\n{}", card);
+                }
+            }
+            paper_engine
+                .paper_trader
+                .record_sl_snapshot(window_candles[i].timestamp);
             report.bars_evaluated += 1;
+
+            if stop_on_flat_transition
+                && had_open_pos_at_start
+                && paper_engine.get_position().is_none()
+            {
+                break;
+            }
         }
 
         Ok(report)

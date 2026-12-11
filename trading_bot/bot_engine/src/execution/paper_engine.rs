@@ -200,6 +200,14 @@ impl ExecutionEngine for PaperExecutionEngine {
         self.paper_trader.log_final_summary(current_price);
     }
 
+    fn record_sl_snapshot(&mut self, timestamp: i64) {
+        self.paper_trader.record_sl_snapshot(timestamp);
+    }
+
+    fn get_sl_trajectory(&self) -> Vec<crate::execution::paper_trader::SlTrajectoryPoint> {
+        self.paper_trader.sl_trajectory.clone()
+    }
+
     fn take_last_closed_trade(&mut self) -> Option<crate::execution::paper_trader::PaperTradeRecord> {
         self.paper_trader.take_last_closed_trade()
     }

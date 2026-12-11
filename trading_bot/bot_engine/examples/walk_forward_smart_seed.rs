@@ -31,10 +31,12 @@ use bot_engine::models::models::{Candle, DnaChannelState};
 use bot_engine::models::repository::{CandleRepository, StrategyRepository};
 use bot_engine::optimizer::helios_bridge::HeliosBridge;
 use bot_engine::optimizer::prospector_runner::ProspectorRunner;
-use bot_engine::telemetry::visual_report::VisualReportGenerator;
+use bot_engine::telemetry::visual_report::{VisualReportGenerator, VisualReportTelemetry};
 use ferro_trade::strategy::{InitContext, RuntimeMarketContext, Strategy, TickContext};
 use helios::arbiter::{ActiveRegimes, ActiveScanners, ScannerId};
+use helios::config::HeliosConfigV3;
 use helios::strategy::HeliosStrategyV3;
+use helios::telemetry::{format_active_dna_log_lines, resolve_active_dna_fields, ActiveDnaField};
 
 #[path = "common/mod.rs"]
 mod common;
@@ -48,7 +50,7 @@ const SYMBOL: &str = "ETHUSDT";
 const STRATEGY_ID: &str = "walk_forward_smart_seed";
 
 // 2. Dữ liệu & Cửa sổ thời gian
-const TOTAL_FETCH_DAYS: i64 = 45;        // Tổng số ngày dữ liệu tải về: 40 ngày Train + 5 ngày OOS Paper Trade test
+const TOTAL_FETCH_DAYS: i64 = 75;        // Tổng số ngày dữ liệu tải về: 40 ngày Train + 5 ngày OOS Paper Trade test
 const TRAIN_WINDOW_DAYS: i64 = 40;       // Độ dài cửa sổ nến huấn luyện In-Sample (40 ngày, 57.600 nến 1m)
 const VALIDATION_SPAN_DAYS: i64 = 3;     // Độ dài cửa sổ nến kiểm định Out-Of-Sample WFE Gate (3 ngày = 4.320 nến 1m)
 const VALIDATION_SPAN_BARS: usize = (VALIDATION_SPAN_DAYS * 24 * 60) as usize; // 4.320 nến
@@ -213,6 +215,8 @@ struct OosRunStats {
     reopt_count: usize,
     backtest_count: usize,
     reopt_events: Vec<(i64, String)>,
+    reopt_dna_history: Vec<(i64, String, Vec<ActiveDnaField>)>,
+    final_active_dna: Vec<ActiveDnaField>,
     total_bars_evaluated: usize,
     total_actions_executed: usize,
 }
@@ -389,15 +393,53 @@ fn build_warmup_slice_bounds(
     warmup_start_idx
 }
 
-async fn apply_dna_state_to_strategy(
+fn log_active_dna_auto(dna: &[f64], label: &str) {
+    if dna.is_empty() {
+        info!("🧬 [DNA: {}] Không có Active DNA.", label);
+        return;
+    }
+    match format_active_dna_log_lines::<HeliosConfigV3>(dna) {
+        Ok(lines) => {
+            info!("🧬 [ACTIVE DNA: {}] ({} genes):", label, dna.len());
+            for line in lines {
+                info!("   {}", line);
+            }
+        }
+        Err(err) => {
+            warn!("⚠️ [ACTIVE DNA: {}] Lỗi giải mã: {}", label, err);
+        }
+    }
+}
+
+async fn resolve_dna_channel_state(
     dna_rx: &tokio::sync::watch::Receiver<DnaChannelState>,
     db_store: &Arc<SqliteStore>,
+) -> DnaChannelState {
+    let mut state = dna_rx.borrow().clone();
+    match &mut state {
+        DnaChannelState::Active(opt) if opt.dna.is_empty() => {
+            if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
+                opt.dna = best_dna.dna;
+                opt.fitness = best_dna.fitness;
+            }
+        }
+        DnaChannelState::Pending => {
+            if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
+                state = DnaChannelState::Active(best_dna);
+            }
+        }
+        _ => {}
+    }
+    state
+}
+
+fn apply_resolved_dna_state(
+    state: DnaChannelState,
     strategy_inst: &mut HeliosStrategyV3,
     current_dna_vec: &mut Vec<f64>,
     is_flat_defense: &mut bool,
     context_label: &str,
-) {
-    let state = dna_rx.borrow().clone();
+) -> Option<Vec<ActiveDnaField>> {
     match state {
         DnaChannelState::Active(opt) => {
             if *is_flat_defense {
@@ -409,12 +451,13 @@ async fn apply_dna_state_to_strategy(
             }
             if !opt.dna.is_empty() {
                 *current_dna_vec = opt.dna;
-            } else if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
-                *current_dna_vec = best_dna.dna;
             }
             if !current_dna_vec.is_empty() {
                 strategy_inst.update_from_dna(current_dna_vec);
+                log_active_dna_auto(current_dna_vec, context_label);
+                return resolve_active_dna_fields::<HeliosConfigV3>(current_dna_vec).ok();
             }
+            None
         }
         DnaChannelState::FlatDefense => {
             *is_flat_defense = true;
@@ -425,38 +468,16 @@ async fn apply_dna_state_to_strategy(
                 "🛡️ [FLAT DEFENSE ACTIVATED] ({}) WFE Gate từ chối toàn bộ Top-K -> Chặn mở lệnh mới (vẫn quản lý vị thế đang mở nếu có).",
                 context_label
             );
+            None
         }
         DnaChannelState::Pending => {
-            if current_dna_vec.is_empty() {
-                if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
-                    *current_dna_vec = best_dna.dna;
-                }
-            }
             if !current_dna_vec.is_empty() {
                 *is_flat_defense = false;
                 strategy_inst.update_from_dna(current_dna_vec);
             }
+            None
         }
     }
-}
-
-fn log_champion_dna_snapshot(config: &helios::config::HeliosConfigV3, label: &str) {
-    let ind = &config.indicators;
-    let mr = &config.macro_regime;
-    let mom = &config.tactical_sniper.momentum;
-    let risk_stop = &config.risk_management.stop_management;
-    info!("🧬 [CHAMPION DNA: {}] (GATEKEEPER + MOMENTUM):", label);
-    info!(
-        "   Gatekeeper: macro_tf={:?} | adx_p={} | min_er={:.2} | min_adx={:.1} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
-        ind.macro_timeframe, ind.adx.period, mr.min_trending_er, mr.min_trending_adx,
-        ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
-    );
-    info!(
-        "   Momentum  : bb_mom=(p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | max_ext={:.2} | min_flow={:.2} | sl_buf={:.2}",
-        ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
-        mom.squeeze_threshold, mom.vol_z_threshold,
-        mom.max_breakout_extension_atr, mom.min_flow_dir, risk_stop.sl_buffer_atr
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -486,16 +507,20 @@ async fn run_fast_chunked_oos(
     strategy_inst.set_active_regimes(options.active_regimes);
     strategy_inst.update_market_context(&shared_market_ctx);
 
+    let mut stats = OosRunStats::default();
     let mut is_flat_defense = false;
-    apply_dna_state_to_strategy(
-        &dna_rx,
-        &db_store,
+    let initial_state = resolve_dna_channel_state(&dna_rx, &db_store).await;
+    if let Some(fields) = apply_resolved_dna_state(
+        initial_state,
         &mut strategy_inst,
         &mut current_dna_vec,
         &mut is_flat_defense,
         "Initial Opt",
-    )
-    .await;
+    ) {
+        stats
+            .reopt_dna_history
+            .push((train_end_ts, "Initial Opt".to_string(), fields));
+    }
 
     let core = ExecutionCore::new(
         SYMBOL.to_string(),
@@ -508,7 +533,7 @@ async fn run_fast_chunked_oos(
     let reopt_span_ms = options.reopt_interval_mins * 60 * 1000;
     let backtest_span_ms = BACKTEST_INTERVAL_MINS * 60 * 1000;
 
-    let mut stats = OosRunStats::default();
+    let mut pending_dna_state: Option<(String, DnaChannelState)> = None;
     let mut chunk_oos_idx = oos_start_global;
     let mut last_reopt_ts = train_end_ts;
     let mut last_backtest_ts = train_end_ts;
@@ -525,33 +550,64 @@ async fn run_fast_chunked_oos(
             None => (candles.len(), None),
         };
 
-        let open_pos_entry_ts = paper_engine.get_position().map(|p| p.entry_timestamp);
-        let warmup_start_idx =
-            build_warmup_slice_bounds(candles, chunk_oos_idx, eval_window_ms, open_pos_entry_ts);
-        let window_slice = &candles[warmup_start_idx..chunk_end_exclusive];
-        let oos_start_idx = chunk_oos_idx - warmup_start_idx;
-
-        let has_valid_dna = !current_dna_vec.is_empty();
-        if is_flat_defense && !has_valid_dna && paper_engine.get_position().is_none() {
-            // Chưa từng có DNA được WFE Gate duyệt: bỏ qua không vẽ thông tin Gatekeeper giả
-            if let Some(last_c) = window_slice.last() {
-                if last_c.close.is_finite() && last_c.close > 0.0 {
-                    paper_engine.last_close = last_c.close;
+        let mut inner_oos_idx = chunk_oos_idx;
+        while inner_oos_idx < chunk_end_exclusive {
+            if paper_engine.get_position().is_none() {
+                if let Some((pending_label, pending_state)) = pending_dna_state.take() {
+                    let unlock_ts = candles[inner_oos_idx].timestamp;
+                    if let Some(fields) = apply_resolved_dna_state(
+                        pending_state,
+                        &mut strategy_inst,
+                        &mut current_dna_vec,
+                        &mut is_flat_defense,
+                        &format!("Pending Unlocked ({})", pending_label),
+                    ) {
+                        stats.reopt_dna_history.push((
+                            unlock_ts,
+                            format!("{} (Activated)", pending_label),
+                            fields,
+                        ));
+                    }
                 }
             }
-        } else {
-            let report = HeliosBridge::evaluate_oos_chunk_with_policy(
+
+            let open_pos_entry_ts = paper_engine.get_position().map(|p| p.entry_timestamp);
+            let warmup_start_idx =
+                build_warmup_slice_bounds(candles, inner_oos_idx, eval_window_ms, open_pos_entry_ts);
+            let window_slice = &candles[warmup_start_idx..chunk_end_exclusive];
+            let oos_start_idx = inner_oos_idx - warmup_start_idx;
+
+            let has_valid_dna = !current_dna_vec.is_empty();
+            if is_flat_defense && !has_valid_dna && paper_engine.get_position().is_none() {
+                // Chưa từng có DNA được WFE Gate duyệt: bỏ qua không vẽ thông tin Gatekeeper giả
+                if let Some(last_c) = window_slice.last() {
+                    if last_c.close.is_finite() && last_c.close > 0.0 {
+                        paper_engine.last_close = last_c.close;
+                    }
+                }
+                break;
+            }
+
+            let stop_on_flat_transition =
+                pending_dna_state.is_some() && open_pos_entry_ts.is_some();
+            let report = HeliosBridge::evaluate_oos_chunk_with_policy_until_flat(
                 SYMBOL,
                 window_slice,
                 oos_start_idx,
                 &mut strategy_inst,
                 &mut paper_engine,
                 is_flat_defense,
+                stop_on_flat_transition,
             )
             .await
-            .map_err(|e| format!("HeliosBridge::evaluate_oos_chunk_with_policy error: {}", e))?;
+            .map_err(|e| format!("HeliosBridge::evaluate_oos_chunk_with_policy_until_flat error: {}", e))?;
             stats.total_bars_evaluated += report.bars_evaluated;
             stats.total_actions_executed += report.actions_executed;
+
+            if report.bars_evaluated == 0 {
+                break;
+            }
+            inner_oos_idx += report.bars_evaluated;
         }
 
         if options.enable_diag_eval {
@@ -629,19 +685,64 @@ async fn run_fast_chunked_oos(
             {
                 warn!("⚠️ Lỗi Re-Optimize lần {}: {}", stats.reopt_count, e);
             } else {
-                apply_dna_state_to_strategy(
-                    &dna_rx,
-                    &db_store,
+                let reopt_label = format!("Re-Opt #{:04}", stats.reopt_count);
+                let resolved_state = resolve_dna_channel_state(&dna_rx, &db_store).await;
+                if let Some(pos) = paper_engine.get_position() {
+                    let side_str = if pos.position_amt > 0.0 { "LONG" } else { "SHORT" };
+                    match resolved_state {
+                        DnaChannelState::FlatDefense => {
+                            is_flat_defense = true;
+                            pending_dna_state = None;
+                            warn!(
+                                "🛡️ [FLAT DEFENSE ACTIVATED] ({}) WFE Gate từ chối Top-K khi đang mở {} @ {:.2} -> Chặn mở lệnh mới nhưng vẫn giữ DNA cũ quản lý vị thế.",
+                                reopt_label, side_str, pos.entry_price
+                            );
+                        }
+                        DnaChannelState::Active(opt) => {
+                            if is_flat_defense {
+                                is_flat_defense = false;
+                            }
+                            let fitness = opt.fitness;
+                            warn!(
+                                "🔒 [LOCK DNA ON ACTIVE TRADE] (FastChunked) Đang giữ {} @ {:.2} -> Giữ DNA cũ quản lý Trailing SL, hoãn nạp DNA {} (Fitness: {:.2}%) tới khi đóng lệnh.",
+                                side_str, pos.entry_price, reopt_label, fitness
+                            );
+                            pending_dna_state = Some((reopt_label, DnaChannelState::Active(opt)));
+                        }
+                        DnaChannelState::Pending => {}
+                    }
+                } else if let Some(fields) = apply_resolved_dna_state(
+                    resolved_state,
                     &mut strategy_inst,
                     &mut current_dna_vec,
                     &mut is_flat_defense,
-                    &format!("Re-Opt #{}", stats.reopt_count),
-                )
-                .await;
+                    &reopt_label,
+                ) {
+                    stats.reopt_dna_history.push((trigger_ts, reopt_label, fields));
+                }
             }
         }
 
         chunk_oos_idx = chunk_end_exclusive;
+    }
+
+    if paper_engine.get_position().is_none() {
+        if let Some((pending_label, pending_state)) = pending_dna_state.take() {
+            if let Some(fields) = apply_resolved_dna_state(
+                pending_state,
+                &mut strategy_inst,
+                &mut current_dna_vec,
+                &mut is_flat_defense,
+                &format!("Final Unlock ({})", pending_label),
+            ) {
+                let final_ts = candles.last().map(|c| c.timestamp).unwrap_or(0);
+                stats.reopt_dna_history.push((
+                    final_ts,
+                    format!("{} (Activated)", pending_label),
+                    fields,
+                ));
+            }
+        }
     }
 
     let last_price = candles.last().map(|c| c.close).unwrap_or(0.0);
@@ -657,7 +758,10 @@ async fn run_fast_chunked_oos(
         info!(target: "quant_telemetry", "{}", ledger.format_regime_distribution());
     }
     if !current_dna_vec.is_empty() {
-        log_champion_dna_snapshot(&strategy_inst.config, "FINAL ACTIVE");
+        log_active_dna_auto(&current_dna_vec, "FINAL ACTIVE");
+        if let Ok(fields) = resolve_active_dna_fields::<HeliosConfigV3>(&current_dna_vec) {
+            stats.final_active_dna = fields;
+        }
     } else {
         info!("🧬 [CHAMPION DNA] Không có DNA nào vượt WFE Gate trong suốt phiên chạy.");
     }
@@ -665,6 +769,7 @@ async fn run_fast_chunked_oos(
     stats.run_output = ActorRunOutput {
         closed_trades: paper_engine.paper_trader.closed_trades,
         gatekeeper_zones_json: strategy_inst.get_gatekeeper_zones_json(),
+        sl_trajectory: paper_engine.paper_trader.sl_trajectory,
     };
     Ok(stats)
 }
@@ -753,6 +858,14 @@ async fn run_parity_actor_oos(
     let backtest_span_ms = BACKTEST_INTERVAL_MINS * 60 * 1000;
 
     let mut stats = OosRunStats::default();
+    if !current_dna_vec.is_empty() {
+        log_active_dna_auto(&current_dna_vec, "Initial Opt (ParityActor)");
+        if let Ok(fields) = resolve_active_dna_fields::<HeliosConfigV3>(&current_dna_vec) {
+            stats
+                .reopt_dna_history
+                .push((train_end_ts, "Initial Opt".to_string(), fields));
+        }
+    }
     let mut last_reopt_ts = train_end_ts;
     let mut last_backtest_ts = train_end_ts;
 
@@ -832,6 +945,11 @@ async fn run_parity_actor_oos(
                 warn!("⚠️ Lỗi Re-Optimize lần {}: {}", stats.reopt_count, e);
             } else if let Ok(Some(best_dna)) = db_store.get_best_dna(SYMBOL, STRATEGY_ID).await {
                 current_dna_vec = best_dna.dna;
+                let reopt_label = format!("Re-Opt #{:04}", stats.reopt_count);
+                log_active_dna_auto(&current_dna_vec, &reopt_label);
+                if let Ok(fields) = resolve_active_dna_fields::<HeliosConfigV3>(&current_dna_vec) {
+                    stats.reopt_dna_history.push((current_ts, reopt_label, fields));
+                }
             }
         }
     }
@@ -842,6 +960,11 @@ async fn run_parity_actor_oos(
     } else {
         ActorRunOutput::default()
     };
+    if !current_dna_vec.is_empty() {
+        if let Ok(fields) = resolve_active_dna_fields::<HeliosConfigV3>(&current_dna_vec) {
+            stats.final_active_dna = fields;
+        }
+    }
 
     Ok(stats)
 }
@@ -1046,7 +1169,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 7. TẠO BÁO CÁO TRỰC QUAN OOS VISUAL REPORT (HTML CANVAS 60FPS)
     info!("🎨 [VISUAL REPORT] Đang khởi tạo báo cáo tương tác OOS HTML tại {}...", guard.log_dir);
-    match VisualReportGenerator::generate(
+    let visual_telemetry = VisualReportTelemetry {
+        sl_trajectory: &oos_stats.run_output.sl_trajectory,
+        active_dna_fields: &oos_stats.final_active_dna,
+        reopt_dna_history: &oos_stats.reopt_dna_history,
+    };
+    match VisualReportGenerator::generate_with_telemetry(
         SYMBOL,
         oos_candles,
         &oos_stats.run_output.closed_trades,
@@ -1054,6 +1182,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         oos_stats.run_output.gatekeeper_zones_json.as_deref(),
         INITIAL_CASH,
         &guard.log_dir,
+        &visual_telemetry,
     ) {
         Ok(html_path) => {
             info!("🌟 [VISUAL REPORT] Xuất báo cáo HTML thành công: {}", html_path);

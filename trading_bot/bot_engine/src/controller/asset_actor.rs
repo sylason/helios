@@ -115,6 +115,7 @@ pub struct AssetActor {
 pub struct ActorRunOutput {
     pub closed_trades: Vec<crate::execution::paper_trader::PaperTradeRecord>,
     pub gatekeeper_zones_json: Option<String>,
+    pub sl_trajectory: Vec<crate::execution::paper_trader::SlTrajectoryPoint>,
 }
 
 impl AssetActor {
@@ -566,10 +567,12 @@ impl AssetActor {
         self.log_final_summary(last_price);
         let gatekeeper_zones_json = self.strategy.as_ref().and_then(|s| s.get_gatekeeper_zones_json());
         let closed_trades = self.execution_engine.get_closed_trades();
+        let sl_trajectory = self.execution_engine.get_sl_trajectory();
         info!("🏁 Actor [{}] stopped.", self.symbol);
         ActorRunOutput {
             closed_trades,
             gatekeeper_zones_json,
+            sl_trajectory,
         }
     }
 
@@ -603,81 +606,20 @@ impl AssetActor {
         self.helios_config.enforce_invariants();
         // 🛡️ [TODO-AUDIT-NEW-32 / 5A-Clean]: Đồng bộ lại toàn bộ RuntimeMarketContext sau khi nạp DNA
         self.sync_runtime_market_context(0.0);
-        let stop = &self.helios_config.risk_management.stop_management;
-        let mr = &self.helios_config.macro_regime;
-        let ind = &self.helios_config.indicators;
-        let tac = &self.helios_config.tactical_sniper;
         info!(
             "✨ [{}] Áp dụng DNA thành công [{}]! (Fitness: {:.2}%, Dim: {})",
             self.symbol, context, fitness, dna_slice.len()
         );
-        info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] SLBuf: {:.2}ATR | TrailG1+(Start:{:.2}R, Floor:{:.2}R, Scale:{:.2}R) | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, Hyst:{:.0}%, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
-            stop.sl_buffer_atr,
-            stop.start_buffer_r,
-            stop.buffer_floor_r,
-            stop.scale_r,
-            stop.max_stagnant_hold_mins,
-            mr.min_trending_er,
-            mr.min_trending_adx,
-            mr.trend_hysteresis_pct * 100.0,
-            mr.min_natr_friction_mult,
-            mr.chaos_veto_threshold
-        );
-        info!(
-            "🧬 [DNA INDICATORS] MacroTF: {} | NATR: {} | ADX: {} | KamaT: {}/{} | KamaR: {}/{} | BB: {}({}/{:.2}) | BBMom: {}/{:.2} | AtrSL: 15m({}) | AtrSig: Base({}) | MicroChaos: {} | PZ_T: {} | PZ_R: {} | VolZ: {}",
-            ind.macro_timeframe,
-            ind.natr.period,
-            ind.adx.period,
-            ind.kama_trend.short_period,
-            ind.kama_trend.long_period,
-            ind.kama_reversal.short_period,
-            ind.kama_reversal.long_period,
-            ind.bbands.timeframe,
-            ind.bbands.period,
-            ind.bbands.nbdev,
-            ind.bbands_momentum.period,
-            ind.bbands_momentum.nbdev,
-            ind.atr_sl.period,
-            ind.atr_signal.period,
-            ind.micro_chaos.period,
-            ind.price_z_trend.lookback,
-            ind.price_z_reversal.lookback,
-            ind.vol_z_score.lookback
-        );
-        info!(
-            "🧬 [DNA SCANNERS] TPB(force:{:.3} dist:{:.2} inv:{:.2} maxZ:{:.2} clv:{:.2}) | MOM(volZ:{:.2} flow:{:.2} sqz:{:.2} ext:{:.2}) | RNG(sqz<={:.2} look:{} box:{:.2} dz:{:.2} clv:{:.2} volZ:{:.2} shk:{:.2} adv:{:.3}) | REV(Z:{:.2} disp:{:.2} rng:{:.2} volZ:{:.2} clv:{:.2} adv:{:.3} rr:{:.2}) | ABS(sqz:{:.2} volZ:{:.2} pctB:{:.3} w:{:.2} clv:{:.2} adv:{:.3})",
-            tac.pullback.min_directional_force,
-            tac.pullback.max_pullback_dist_atr,
-            tac.pullback.invalidation_buffer_atr,
-            tac.pullback.max_boundary_z,
-            tac.pullback.min_clv,
-            tac.momentum.vol_z_threshold,
-            tac.momentum.min_flow_dir,
-            tac.momentum.squeeze_threshold,
-            tac.momentum.max_breakout_extension_atr,
-            tac.range.max_squeeze_intensity,
-            tac.range.box_lookback,
-            tac.range.min_box_atr,
-            tac.range.dead_zone_ratio,
-            tac.range.min_clv,
-            tac.range.breakout_vol_z,
-            tac.range.box_shock_atr_threshold,
-            tac.range.max_adverse_force,
-            tac.reversal.z_score_threshold,
-            tac.reversal.min_reversal_displacement,
-            tac.reversal.min_climax_range_atr,
-            tac.reversal.climax_vol_z_threshold,
-            tac.reversal.min_reversal_clv,
-            tac.reversal.max_adverse_force,
-            tac.reversal.min_rr_ratio,
-            tac.absorption.squeeze_threshold,
-            tac.absorption.vol_z_threshold,
-            tac.absorption.max_boundary_pct_b,
-            tac.absorption.squeeze_weight,
-            tac.absorption.min_clv,
-            tac.absorption.max_adverse_force
-        );
+        match helios::telemetry::format_active_dna_log_lines::<HeliosConfigV3>(dna_slice) {
+            Ok(lines) => {
+                for line in lines {
+                    info!("🧬 [ACTIVE DNA] {}", line);
+                }
+            }
+            Err(err) => {
+                warn!("⚠️ [{}] Auto-DNA logger lỗi giải mã: {}", self.symbol, err);
+            }
+        }
         true
     }
 
@@ -970,6 +912,7 @@ impl AssetActor {
 
             // Đồng bộ hóa trạng thái vị thế sau khi thực thi Action (Strategy ClosePosition / Sàn)
             self.sync_and_handle_closed_positions(current_bar_idx, current_close);
+            self.execution_engine.record_sl_snapshot(candle.timestamp);
         }
     }
 

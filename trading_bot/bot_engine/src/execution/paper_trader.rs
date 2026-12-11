@@ -66,6 +66,13 @@ pub enum PositionType {
     Short,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct SlTrajectoryPoint {
+    pub timestamp: i64,
+    pub pos_type: PositionType,
+    pub sl_price: Option<f64>,
+}
+
 pub struct PaperTrader {
     pub symbol: String,
     pub equity: f64,
@@ -91,6 +98,7 @@ pub struct PaperTrader {
     pub highest_price_seen: f64,       // Giá cao nhất đạt được trong vòng đời vị thế (MFE/MAE tracking)
     pub lowest_price_seen: f64,        // Giá thấp nhất đạt được trong vòng đời vị thế (MFE/MAE tracking)
     pub peak_timestamp: i64,           // [TODO-AUDIT-NEW-12] Mốc thời gian khi đạt đỉnh thuận lợi (ms)
+    pub sl_trajectory: Vec<SlTrajectoryPoint>, // Quỹ đạo Trailing SL qua từng nến phục vụ đồ thị SuperTrend
     pub last_logged_trade_idx: AtomicUsize, // Vị trí trade cuối cùng đã log để chống lặp quadratic
 }
 
@@ -121,6 +129,7 @@ impl PaperTrader {
             highest_price_seen: 0.0,
             lowest_price_seen: 0.0,
             peak_timestamp: 0,
+            sl_trajectory: Vec::new(),
             last_logged_trade_idx: AtomicUsize::new(0),
         }
     }
@@ -138,6 +147,19 @@ impl PaperTrader {
         Self::new_with_spec(symbol, initial_equity, commission_rate, spec)
     }
 
+
+    /// Ghi nhận trạng thái SL tại cuối mỗi cây nến phục vụ vẽ đường Trailing SL kiểu SuperTrend
+    pub fn record_sl_snapshot(&mut self, timestamp: i64) {
+        self.sl_trajectory.push(SlTrajectoryPoint {
+            timestamp,
+            pos_type: self.position_type,
+            sl_price: if self.position_type == PositionType::None {
+                None
+            } else {
+                self.current_sl_price.filter(|sl| sl.is_finite() && *sl > 0.0)
+            },
+        });
+    }
 
     /// Cập nhật PnL nếu có vị thế đang mở (Unrealized PnL)
     pub fn get_unrealized_pnl(&self, current_price: f64) -> f64 {
@@ -464,8 +486,84 @@ impl PaperTrader {
         info!("╠══════╬═══════╬══════════════╬══════════════╬══════════════╬══════════╬════════════╬════════════╬════════════╬══════════╬══════════╬══════════╬════════════════════╣");
         Self::log_trade_table_rows(&self.closed_trades);
         info!("╚══════╩═══════╩══════════════╩══════════════╩══════════════╩══════════╩════════════╩════════════╩════════════╩══════════╩══════════╩══════════╩════════════════════╝");
+        for line in Self::format_closed_trades_breakdown(&self.closed_trades) {
+            info!("{}", line);
+        }
 
         self.log_open_position("FINAL OPEN POSITION", current_price);
+    }
+
+    fn format_closed_trades_breakdown(trades: &[PaperTradeRecord]) -> Vec<String> {
+        let mut long_n = 0usize;
+        let mut long_w = 0usize;
+        let mut long_pnl = 0.0_f64;
+        let mut short_n = 0usize;
+        let mut short_w = 0usize;
+        let mut short_pnl = 0.0_f64;
+
+        let mut hard_n = 0usize;
+        let mut hard_pnl = 0.0_f64;
+        let mut tsl_w_n = 0usize;
+        let mut tsl_w_pnl = 0.0_f64;
+        let mut tsl_l_n = 0usize;
+        let mut tsl_l_pnl = 0.0_f64;
+        let mut other_n = 0usize;
+        let mut other_pnl = 0.0_f64;
+
+        for t in trades {
+            let is_win = t.net_pnl > 0.0;
+            match t.pos_type {
+                PositionType::Long => {
+                    long_n += 1;
+                    if is_win {
+                        long_w += 1;
+                    }
+                    long_pnl += t.net_pnl;
+                }
+                PositionType::Short => {
+                    short_n += 1;
+                    if is_win {
+                        short_w += 1;
+                    }
+                    short_pnl += t.net_pnl;
+                }
+                PositionType::None => {}
+            }
+            match t.exit_reason {
+                ExitReason::HardStopLoss => {
+                    hard_n += 1;
+                    hard_pnl += t.net_pnl;
+                }
+                ExitReason::TrailingStopLoss => {
+                    if is_win {
+                        tsl_w_n += 1;
+                        tsl_w_pnl += t.net_pnl;
+                    } else {
+                        tsl_l_n += 1;
+                        tsl_l_pnl += t.net_pnl;
+                    }
+                }
+                _ => {
+                    other_n += 1;
+                    other_pnl += t.net_pnl;
+                }
+            }
+        }
+
+        let wr = |w: usize, n: usize| -> f64 {
+            if n > 0 { (w as f64 / n as f64) * 100.0 } else { 0.0 }
+        };
+        vec![
+            format!(
+                "📊 [SIDE BREAKDOWN] LONG: {} trades ({}W, {:.1}% WR, {:+.2} USD) | SHORT: {} trades ({}W, {:.1}% WR, {:+.2} USD)",
+                long_n, long_w, wr(long_w, long_n), long_pnl,
+                short_n, short_w, wr(short_w, short_n), short_pnl
+            ),
+            format!(
+                "📊 [EXIT BREAKDOWN] HARD_SL: {} ({:+.2}$) | TSL_WIN: {} ({:+.2}$) | TSL_LOSS: {} ({:+.2}$) | OTHER: {} ({:+.2}$)",
+                hard_n, hard_pnl, tsl_w_n, tsl_w_pnl, tsl_l_n, tsl_l_pnl, other_n, other_pnl
+            ),
+        ]
     }
 
     // TODO(Chặng 3 / PLAN_01): Bổ sung Liquidation Watchdog thực tế trên MarkPrice cho PaperTrader
@@ -1489,6 +1587,63 @@ mod tests {
         assert!(matches!(outcome, OrderExecutionOutcome::Vetoed { .. }));
         assert_eq!(trader.position_type, PositionType::None);
         assert_eq!(trader.equity, 100.0);
+    }
+
+    #[test]
+    fn test_paper_trader_records_sl_trajectory_long_and_flat() {
+        let mut trader = PaperTrader::new("ETHUSDT".to_string(), 100.0, 0.0004);
+        trader.record_sl_snapshot(1_000_000);
+        trader.open_position(
+            PositionType::Long,
+            2000.0,
+            Some(0.10),
+            Some(1960.0),
+            None,
+            Some("MOMENTUM_IGN".to_string()),
+            1_060_000,
+            1,
+            None,
+        );
+        trader.record_sl_snapshot(1_060_000);
+        trader.close_position(2040.0, ExitReason::TrailingStopLoss, 1_120_000, 2, None);
+        trader.record_sl_snapshot(1_120_000);
+
+        assert_eq!(trader.sl_trajectory.len(), 3);
+        assert_eq!(trader.sl_trajectory[0].pos_type, PositionType::None);
+        assert_eq!(trader.sl_trajectory[0].sl_price, None);
+        assert_eq!(trader.sl_trajectory[1].pos_type, PositionType::Long);
+        assert_eq!(trader.sl_trajectory[1].sl_price, Some(1960.0));
+        assert_eq!(trader.sl_trajectory[2].pos_type, PositionType::None);
+        assert_eq!(trader.sl_trajectory[2].sl_price, None);
+    }
+
+    #[test]
+    fn test_format_closed_trades_breakdown_separates_side_and_tsl_win_loss() {
+        let mk = |id: usize, pos_type: PositionType, exit_reason: ExitReason, net_pnl: f64| PaperTradeRecord {
+            id,
+            pos_type,
+            entry_price: 2000.0,
+            exit_price: 2010.0,
+            entry_timestamp: 1_000_000,
+            exit_timestamp: 1_060_000,
+            bars_held: 1,
+            exit_reason,
+            opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
+            net_pnl,
+            pnl_pct: net_pnl,
+            equity_after: 60.0 + net_pnl,
+            mfe_pct: 20.0,
+            mae_pct: -5.0,
+        };
+        let trades = vec![
+            mk(1, PositionType::Long, ExitReason::HardStopLoss, -0.80),
+            mk(2, PositionType::Short, ExitReason::TrailingStopLoss, 1.50),
+            mk(3, PositionType::Short, ExitReason::TrailingStopLoss, -0.20),
+        ];
+        let lines = PaperTrader::format_closed_trades_breakdown(&trades);
+        assert!(lines[0].contains("LONG: 1 trades (0W, 0.0% WR, -0.80 USD)"));
+        assert!(lines[0].contains("SHORT: 2 trades (1W, 50.0% WR, +1.30 USD)"));
+        assert!(lines[1].contains("HARD_SL: 1 (-0.80$) | TSL_WIN: 1 (+1.50$) | TSL_LOSS: 1 (-0.20$) | OTHER: 0 (+0.00$)"));
     }
 }
 

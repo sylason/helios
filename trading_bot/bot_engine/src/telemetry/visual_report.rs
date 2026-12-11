@@ -9,8 +9,23 @@ use std::path::Path;
 use chrono::{TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::execution::paper_trader::{ExitReason, PaperTradeRecord, PositionType};
+use crate::execution::paper_trader::{ExitReason, PaperTradeRecord, PositionType, SlTrajectoryPoint};
 use crate::models::models::Candle;
+use helios::telemetry::ActiveDnaField;
+
+#[derive(Debug, Clone, Default)]
+pub struct VisualReportTelemetry<'a> {
+    pub sl_trajectory: &'a [SlTrajectoryPoint],
+    pub active_dna_fields: &'a [ActiveDnaField],
+    pub reopt_dna_history: &'a [(i64, String, Vec<ActiveDnaField>)],
+}
+
+fn html_escape(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GatekeeperZoneInput {
@@ -48,6 +63,29 @@ impl VisualReportGenerator {
         zones_json: Option<&str>,
         initial_cash: f64,
         output_dir: &str,
+    ) -> Result<String, std::io::Error> {
+        Self::generate_with_telemetry(
+            symbol,
+            candles,
+            trades,
+            reopt_events,
+            zones_json,
+            initial_cash,
+            output_dir,
+            &VisualReportTelemetry::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn generate_with_telemetry(
+        symbol: &str,
+        candles: &[Candle],
+        trades: &[PaperTradeRecord],
+        reopt_events: &[(i64, String)],
+        zones_json: Option<&str>,
+        initial_cash: f64,
+        output_dir: &str,
+        telemetry: &VisualReportTelemetry<'_>,
     ) -> Result<String, std::io::Error> {
         if candles.is_empty() {
             return Err(std::io::Error::new(
@@ -217,7 +255,9 @@ impl VisualReportGenerator {
             Chaos,
             Flatline,
             Anomaly,
-            Trending,
+            TrendingBull,
+            TrendingBear,
+            TrendingLegacy,
             RangeBound,
         }
         impl BgKind {
@@ -227,7 +267,7 @@ impl VisualReportGenerator {
                     BgKind::Chaos => 5,
                     BgKind::Flatline => 4,
                     BgKind::Anomaly => 3,
-                    BgKind::Trending => 2,
+                    BgKind::TrendingBull | BgKind::TrendingBear | BgKind::TrendingLegacy => 2,
                     BgKind::RangeBound => 2,
                     BgKind::None => 0,
                 }
@@ -277,8 +317,12 @@ impl VisualReportGenerator {
                 BgKind::Flatline
             } else if r.contains("Anomaly") || r.contains("ANOMALY") {
                 BgKind::Anomaly
+            } else if r == "REGIME_TRENDING_BULL" {
+                BgKind::TrendingBull
+            } else if r == "REGIME_TRENDING_BEAR" {
+                BgKind::TrendingBear
             } else if r == "REGIME_TRENDING" {
-                BgKind::Trending
+                BgKind::TrendingLegacy
             } else if r == "REGIME_RANGE_BOUND" {
                 BgKind::RangeBound
             } else {
@@ -300,7 +344,8 @@ impl VisualReportGenerator {
         let mut chaos_bar_count = 0usize;
         let mut flash_crash_bar_count = 0usize;
         let mut anomaly_bar_count = 0usize;
-        let mut trending_bar_count = 0usize;
+        let mut trending_bull_bar_count = 0usize;
+        let mut trending_bear_bar_count = 0usize;
         let mut range_bound_bar_count = 0usize;
 
         for (idx, c) in candles.iter().enumerate() {
@@ -324,13 +369,18 @@ impl VisualReportGenerator {
                     anomaly_bar_count += 1;
                     (1, "rgba(168, 85, 247, 0.30)")
                 }
-                BgKind::Trending => {
-                    trending_bar_count += 1;
-                    (1, "rgba(34, 197, 94, 0.14)")
+                BgKind::TrendingBull => {
+                    trending_bull_bar_count += 1;
+                    (1, "rgba(34, 197, 94, 0.16)")
                 }
+                BgKind::TrendingBear => {
+                    trending_bear_bar_count += 1;
+                    (1, "rgba(239, 68, 68, 0.15)")
+                }
+                BgKind::TrendingLegacy => (1, "rgba(34, 197, 94, 0.14)"),
                 BgKind::RangeBound => {
                     range_bound_bar_count += 1;
-                    (1, "rgba(239, 68, 68, 0.13)")
+                    (1, "rgba(59, 130, 246, 0.15)")
                 }
                 BgKind::None => (0, "transparent"),
             };
@@ -363,6 +413,98 @@ impl VisualReportGenerator {
         let range_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[2]);
         let abs_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[3]);
         let rev_ribbon_json = build_sparse_ribbon_json(&scanner_active_bars[4]);
+
+        // 6b. Chuẩn bị Quỹ Đạo Trailing SL kiểu SuperTrend (2 đường rời rạc Long Xanh / Short Đỏ)
+        let first_ts_sec = candles.first().map(|c| c.timestamp / 1000).unwrap_or(i64::MIN);
+        let last_ts_sec = candles.last().map(|c| c.timestamp / 1000).unwrap_or(i64::MAX);
+        let mut tsl_long_entries: Vec<String> = Vec::with_capacity(telemetry.sl_trajectory.len());
+        let mut tsl_short_entries: Vec<String> = Vec::with_capacity(telemetry.sl_trajectory.len());
+        let mut prev_sl_time_sec: Option<i64> = None;
+
+        for pt in telemetry.sl_trajectory {
+            let t_sec = pt.timestamp / 1000;
+            if t_sec < first_ts_sec || t_sec > last_ts_sec {
+                continue;
+            }
+            let valid_sl = pt.sl_price.filter(|sl| sl.is_finite() && *sl > 0.0);
+            let long_item = match (pt.pos_type, valid_sl) {
+                (PositionType::Long, Some(sl)) => format!("{{\"time\":{},\"value\":{:.prec$}}}", t_sec, sl, prec = price_prec),
+                _ => format!("{{\"time\":{}}}", t_sec),
+            };
+            let short_item = match (pt.pos_type, valid_sl) {
+                (PositionType::Short, Some(sl)) => format!("{{\"time\":{},\"value\":{:.prec$}}}", t_sec, sl, prec = price_prec),
+                _ => format!("{{\"time\":{}}}", t_sec),
+            };
+            if prev_sl_time_sec == Some(t_sec) {
+                if let Some(last) = tsl_long_entries.last_mut() {
+                    *last = long_item;
+                }
+                if let Some(last) = tsl_short_entries.last_mut() {
+                    *last = short_item;
+                }
+            } else {
+                prev_sl_time_sec = Some(t_sec);
+                tsl_long_entries.push(long_item);
+                tsl_short_entries.push(short_item);
+            }
+        }
+        let tsl_long_json = format!("[{}]", tsl_long_entries.join(","));
+        let tsl_short_json = format!("[{}]", tsl_short_entries.join(","));
+
+        // 6c. Chuẩn bị Khối HTML Active DNA & Lịch sử Re-Opt DNA (Auto-rendered)
+        let active_dna_section_html = if telemetry.active_dna_fields.is_empty() && telemetry.reopt_dna_history.is_empty() {
+            String::new()
+        } else {
+            let mut active_cards = String::new();
+            for field in telemetry.active_dna_fields {
+                active_cards.push_str(&format!(
+                    "<div class=\"dna-chip\"><span class=\"dna-k\">{}</span><span class=\"dna-v\">{}</span></div>",
+                    html_escape(&field.key),
+                    html_escape(&field.value)
+                ));
+            }
+            let mut history_rows = String::new();
+            for (ts_ms, label, fields) in telemetry.reopt_dna_history {
+                let ts_str = Utc
+                    .timestamp_millis_opt(*ts_ms)
+                    .single()
+                    .map(|dt| dt.format("%m-%d %H:%M").to_string())
+                    .unwrap_or_else(|| ts_ms.to_string());
+                let kv_list: Vec<String> = fields
+                    .iter()
+                    .map(|f| format!("<code>{}={}</code>", html_escape(&f.key), html_escape(&f.value)))
+                    .collect();
+                history_rows.push_str(&format!(
+                    "<tr><td>{}</td><td><b>{}</b></td><td class=\"dna-hist-vals\">{}</td></tr>\n",
+                    ts_str,
+                    html_escape(label),
+                    kv_list.join(" ")
+                ));
+            }
+            format!(
+                "<div class=\"table-box\" style=\"margin-bottom:20px;\">\n\
+                    <div class=\"chart-title\"><span>🧬 ACTIVE CHAMPION DNA ({} GENES) &amp; RE-OPT HISTORY</span></div>\n\
+                    <div class=\"dna-grid\">{}</div>\n\
+                    {}\n\
+                </div>",
+                telemetry.active_dna_fields.len(),
+                if active_cards.is_empty() {
+                    "<span class=\"meta\">Không có Active DNA cuối phiên.</span>".to_string()
+                } else {
+                    active_cards
+                },
+                if history_rows.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "<details style=\"margin-top:12px;\"><summary style=\"cursor:pointer;color:#38bdf8;font-size:13px;font-weight:600;\">Xem lịch sử DNA qua {} chu kỳ Re-Opt / Kích hoạt</summary>\n\
+                        <table style=\"margin-top:8px;\"><thead><tr><th>Time UTC</th><th>Event</th><th>Active Parameters</th></tr></thead><tbody>{}</tbody></table></details>",
+                        telemetry.reopt_dna_history.len(),
+                        history_rows
+                    )
+                }
+            )
+        };
 
         // 7. Chuẩn bị Equity Curve (Step-wise qua từng trade)
         #[derive(Serialize)]
@@ -490,7 +632,27 @@ r#"<!DOCTYPE html>
         }}
         .dot {{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }}
         .dot-trending {{ background-color: #22c55e; }}
-        .dot-rangebound {{ background-color: #ef4444; }}
+        .dot-bear {{ background-color: #ef4444; }}
+        .dot-rangebound {{ background-color: #3b82f6; }}
+        .dna-grid {{
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 8px;
+        }}
+        .dna-chip {{
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 6px 10px;
+            display: flex;
+            justify-content: space-between;
+            gap: 8px;
+            font-size: 12px;
+        }}
+        .dna-k {{ color: #94a3b8; word-break: break-all; }}
+        .dna-v {{ color: #38bdf8; font-weight: 700; white-space: nowrap; }}
+        .dna-hist-vals {{ font-size: 11px; line-height: 1.6; }}
+        .dna-hist-vals code {{ background: #0f172a; padding: 1px 4px; border-radius: 3px; color: #cbd5e1; }}
         .dot-flatline {{ background-color: #64748b; }}
         .dot-chaos {{ background-color: #f97316; }}
         .dot-flashcrash {{ background-color: #f59e0b; }}
@@ -596,7 +758,8 @@ r#"<!DOCTYPE html>
             <div class="meta">Asset: <b>{symbol}</b> | OOS Span: <b>{start_time_str}</b> &rarr; <b>{end_time_str}</b> | Bars: <b>{candles_len}</b></div>
         </div>
         <div class="badge-regime">
-            <span><span class="dot dot-trending"></span>Trending ({trending_bar_count} bars / {trending_pct:.1}%)</span>
+            <span><span class="dot dot-trending"></span>Bull ({trending_bull_bar_count} bars / {trending_bull_pct:.1}%)</span>
+            <span><span class="dot dot-bear"></span>Bear ({trending_bear_bar_count} bars / {trending_bear_pct:.1}%)</span>
             <span><span class="dot dot-rangebound"></span>RangeBound ({range_bound_bar_count} bars / {range_bound_pct:.1}%)</span>
             <span><span class="dot dot-flashcrash"></span>FlashCrash Frozen ({flash_crash_bar_count} bars / {flash_crash_hours:.1}h)</span>
             <span><span class="dot dot-flatline"></span>Flatline Protected ({flatline_bar_count} bars / {flatline_hours:.1}h)</span>
@@ -644,7 +807,8 @@ r#"<!DOCTYPE html>
         </div>
         <div class="layer-toggles">
             <span><b>Lớp màu:</b></span>
-            <label><input type="checkbox" checked onchange="regimeSeries.applyOptions({{visible: this.checked}})"> Nền Regime (Xanh=Trending, Đỏ=Range, Cam=Chaos)</label>
+            <label><input type="checkbox" checked onchange="regimeSeries.applyOptions({{visible: this.checked}})"> Nền Regime (Xanh=Bull, Đỏ=Bear, Lam=Range, Cam=Chaos)</label>
+            <label style="color:#22c55e;"><input type="checkbox" checked onchange="tslLongSeries.applyOptions({{visible: this.checked}}); tslShortSeries.applyOptions({{visible: this.checked}});"> Trailing SL (SuperTrend)</label>
             <label style="color:#38bdf8;"><input type="checkbox" checked onchange="momSeries.applyOptions({{visible: this.checked}})"> Momentum</label>
             <label style="color:#2dd4bf;"><input type="checkbox" checked onchange="tpbSeries.applyOptions({{visible: this.checked}})"> TrendPB</label>
             <label style="color:#f472b6;"><input type="checkbox" checked onchange="rngSeries.applyOptions({{visible: this.checked}})"> RangeOsc</label>
@@ -657,6 +821,8 @@ r#"<!DOCTYPE html>
         </div>
         <div id="equityChart"></div>
     </div>
+
+    {active_dna_section_html}
 
     <div class="table-box">
         <div class="chart-title">📋 AUDITED TRADES LEDGER ({total_trades} TRADES)</div>
@@ -695,6 +861,8 @@ r#"<!DOCTYPE html>
         const absRibbonData = {abs_ribbon_json};
         const revRibbonData = {rev_ribbon_json};
         const markersData = {markers_json};
+        const tslLongData = {tsl_long_json};
+        const tslShortData = {tsl_short_json};
         const equityData = {equity_data_json};
 
         // 1. Tạo Main Candlestick Chart
@@ -768,6 +936,35 @@ r#"<!DOCTYPE html>
         candleSeries.setData(candleData);
         candleSeries.setMarkers(markersData);
 
+        // Trailing SL SuperTrend Lines (Xanh = Long dưới nến, Đỏ = Short trên nến, whitespace ngắt đoạn giữa các lệnh)
+        const tslLongSeries = mainChart.addLineSeries({{
+            color: '#22c55e',
+            lineWidth: 2,
+            lineType: LightweightCharts.LineType.WithSteps,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
+        }});
+        tslLongSeries.setData(tslLongData);
+
+        const tslShortSeries = mainChart.addLineSeries({{
+            color: '#ef4444',
+            lineWidth: 2,
+            lineType: LightweightCharts.LineType.WithSteps,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
+        }});
+        tslShortSeries.setData(tslShortData);
+
         // Volume Series
         const volumeSeries = mainChart.addHistogramSeries({{
             priceFormat: {{ type: 'volume' }},
@@ -835,8 +1032,10 @@ r#"<!DOCTYPE html>
             start_time_str = start_time_str,
             end_time_str = end_time_str,
             candles_len = candles.len(),
-            trending_bar_count = trending_bar_count,
-            trending_pct = if n_bars > 0 { (trending_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            trending_bull_bar_count = trending_bull_bar_count,
+            trending_bull_pct = if n_bars > 0 { (trending_bull_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            trending_bear_bar_count = trending_bear_bar_count,
+            trending_bear_pct = if n_bars > 0 { (trending_bear_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
             range_bound_bar_count = range_bound_bar_count,
             range_bound_pct = if n_bars > 0 { (range_bound_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
             flatline_bar_count = flatline_bar_count,
@@ -859,6 +1058,7 @@ r#"<!DOCTYPE html>
             winning_trades = winning_trades,
             losing_trades = losing_trades,
             flatline_zones_count = flatline_zones_count,
+            active_dna_section_html = active_dna_section_html,
             table_rows_html = table_rows_html,
             candle_data_json = candle_data_json,
             volume_data_json = volume_data_json,
@@ -869,6 +1069,8 @@ r#"<!DOCTYPE html>
             abs_ribbon_json = abs_ribbon_json,
             rev_ribbon_json = rev_ribbon_json,
             markers_json = markers_json,
+            tsl_long_json = tsl_long_json,
+            tsl_short_json = tsl_short_json,
             equity_data_json = equity_data_json,
         );
 
@@ -1020,6 +1222,104 @@ mod tests {
         assert!(content.contains("FlashCrash Frozen (2 bars"), "Header legend phải đếm đúng số bar FlashCrash");
         assert!(content.contains("+22.4%"), "Bảng lệnh phải hiển thị cột MFE%");
         assert!(content.contains("-1.8%"), "Bảng lệnh phải hiển thị cột MAE%");
+
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
+
+    #[test]
+    fn test_visual_report_supertrend_sl_bull_bear_and_active_dna() {
+        let out_dir = std::env::temp_dir().join("helios_supertrend_visual_report");
+        let _ = std::fs::create_dir_all(&out_dir);
+
+        let candles = vec![
+            Candle {
+                symbol: "ETHUSDT".to_string(),
+                timestamp: 1728000000000,
+                open: 2500.0,
+                high: 2510.0,
+                low: 2495.0,
+                close: 2505.0,
+                volume: 100.0,
+                extras: Default::default(),
+            },
+            Candle {
+                symbol: "ETHUSDT".to_string(),
+                timestamp: 1728000060000,
+                open: 2505.0,
+                high: 2515.0,
+                low: 2500.0,
+                close: 2512.0,
+                volume: 120.0,
+                extras: Default::default(),
+            },
+            Candle {
+                symbol: "ETHUSDT".to_string(),
+                timestamp: 1728000120000,
+                open: 2512.0,
+                high: 2514.0,
+                low: 2490.0,
+                close: 2492.0,
+                volume: 150.0,
+                extras: Default::default(),
+            },
+        ];
+        let sl_trajectory = vec![
+            SlTrajectoryPoint {
+                timestamp: 1728000000000,
+                pos_type: PositionType::Long,
+                sl_price: Some(2480.0),
+            },
+            SlTrajectoryPoint {
+                timestamp: 1728000060000,
+                pos_type: PositionType::None,
+                sl_price: None,
+            },
+            SlTrajectoryPoint {
+                timestamp: 1728000120000,
+                pos_type: PositionType::Short,
+                sl_price: Some(2525.0),
+            },
+        ];
+        let active_dna = vec![ActiveDnaField {
+            key: "risk_management.stop_management.arm_r".to_string(),
+            value: "1.80".to_string(),
+        }];
+        let reopt_history = vec![(
+            1728000060000_i64,
+            "Re-Opt #0001".to_string(),
+            active_dna.clone(),
+        )];
+        let zones_json = r#"[{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"REGIME_TRENDING_BULL"},{"start_bar":2,"end_bar":2,"start_ts":1728000120000,"end_ts":1728000120000,"reason":"REGIME_TRENDING_BEAR"}]"#;
+
+        let telemetry = VisualReportTelemetry {
+            sl_trajectory: &sl_trajectory,
+            active_dna_fields: &active_dna,
+            reopt_dna_history: &reopt_history,
+        };
+        let path = VisualReportGenerator::generate_with_telemetry(
+            "ETHUSDT",
+            &candles,
+            &[],
+            &[(1728000060000, "Re-Opt #0001".to_string())],
+            Some(zones_json),
+            60.0,
+            out_dir.to_str().unwrap(),
+            &telemetry,
+        )
+        .unwrap();
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("rgba(34, 197, 94, 0.16)"), "Phải tô nền Bull xanh lá");
+        assert!(content.contains("rgba(239, 68, 68, 0.15)"), "Phải tô nền Bear đỏ");
+        assert!(content.contains("Bull (2 bars"));
+        assert!(content.contains("Bear (1 bars"));
+        assert!(content.contains("{\"time\":1728000000,\"value\":2480.00}"));
+        assert!(content.contains("{\"time\":1728000060}"));
+        assert!(content.contains("{\"time\":1728000120,\"value\":2525.00}"));
+        assert!(content.contains("risk_management.stop_management.arm_r"));
+        assert!(content.contains("1.80"));
+        assert!(content.contains("tslLongSeries"));
+        assert!(content.contains("tslShortSeries"));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }
