@@ -355,7 +355,9 @@ impl OrderExecutor {
     }
 
     /// 🛡️ [E-V2-04] Phiên bản nhận `tick_size` từ `AssetSpec` để chống đóng băng Trailing SL trên Memecoin
-    /// đồng thời tránh spam API Weight khi thay đổi nhỏ hơn nửa tick.
+    /// đồng thời giữ vai trò tầng duy nhất (cùng `WeightMonitor`) chịu trách nhiệm chống spam API Weight
+    /// trên sàn bằng bước tối thiểu `tick_size * 0.5` (giữ nguyên Monotonic Ratchet thuần).
+    // TODO(Sprint-3): Đánh giá cơ chế throttle cập nhật Cloud SL trên sàn nếu API Weight tăng cao khi chạy Live thực tế.
     pub fn evaluate_ratchet_sl_with_tick(
         is_long: bool,
         old_sl: Option<f64>,

@@ -160,6 +160,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         historical_sync_days: TOTAL_FETCH_DAYS as u64,
         buffer_padding_bars: 200,
         opt_num_threads: 4,
+        risk_per_trade_pct: 0.015,
     };
 
     let paper_engine = ExecutionEngineFactory::create_paper(

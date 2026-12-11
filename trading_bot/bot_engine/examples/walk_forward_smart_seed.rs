@@ -444,6 +444,7 @@ fn log_champion_dna_snapshot(config: &helios::config::HeliosConfigV3, label: &st
     let ind = &config.indicators;
     let mr = &config.macro_regime;
     let mom = &config.tactical_sniper.momentum;
+    let risk_stop = &config.risk_management.stop_management;
     info!("🧬 [CHAMPION DNA: {}] (GATEKEEPER + MOMENTUM):", label);
     info!(
         "   Gatekeeper: macro_tf={:?} | adx_p={} | min_er={:.2} | min_adx={:.1} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
@@ -451,10 +452,10 @@ fn log_champion_dna_snapshot(config: &helios::config::HeliosConfigV3, label: &st
         ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
     );
     info!(
-        "   Momentum  : bb_mom=({:?}, p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | clv={:.2} | max_ext={:.2} | max_adv={:.3} | sl_buf={:.2}",
-        ind.bbands_momentum.timeframe, ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
-        mom.squeeze_threshold, mom.vol_z_threshold, mom.min_clv,
-        mom.max_breakout_extension_atr, mom.max_adverse_force, mom.struct_sl_buffer_atr
+        "   Momentum  : bb_mom=(p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | max_ext={:.2} | min_flow={:.2} | sl_buf={:.2}",
+        ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
+        mom.squeeze_threshold, mom.vol_z_threshold,
+        mom.max_breakout_extension_atr, mom.min_flow_dir, risk_stop.sl_buffer_atr
     );
 }
 
@@ -912,8 +913,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         e
     })?;
     let ref_price = candles.last().map(|c| c.close).unwrap_or(0.0);
-    let raw_min_notional = asset_spec.min_effective_notional(ref_price);
-    let dynamic_min_order_usd = (raw_min_notional * 1.05).max(0.0);
+    let dynamic_min_order_usd = asset_spec.min_effective_order_usd(ref_price, LEVERAGE, Some(COMMISSION_RATE));
     let dynamic_mmr = asset_spec.resolve_mmr_for_notional(INITIAL_CASH * LEVERAGE);
     let exchange_min_sl_pct = if ref_price > 0.0 && asset_spec.tick_size > 0.0 {
         Some(((2.0 * asset_spec.tick_size) / ref_price).min(0.19))
@@ -923,7 +923,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let shared_market_ctx = RuntimeMarketContext {
         leverage: Some(LEVERAGE),
-        max_capital_pct: Some(MAX_CAPITAL_FRACTION),
+        max_margin_pct: Some(MAX_CAPITAL_FRACTION),
         risk_per_trade_pct: Some(RISK_PER_TRADE_PCT),
         min_order_usd: Some(dynamic_min_order_usd),
         taker_fee_rate: Some(COMMISSION_RATE),

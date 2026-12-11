@@ -940,7 +940,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let market_ctx = RuntimeMarketContext {
         leverage: Some(LEVERAGE),
-        max_capital_pct: Some(0.10),
+        max_margin_pct: Some(0.10),
         risk_per_trade_pct: Some(0.015),
         min_order_usd: Some(21.0),
         taker_fee_rate: Some(COMMISSION_RATE),
@@ -1141,6 +1141,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ind = &strategy.config.indicators;
     let mr = &strategy.config.macro_regime;
     let mom = &strategy.config.tactical_sniper.momentum;
+    let risk_stop = &strategy.config.risk_management.stop_management;
     println!("\n🧬 CHAMPION DNA (GATEKEEPER + MOMENTUM):");
     println!(
         "  Gatekeeper: macro_tf={:?} | adx_p={} | min_er={:.2} | min_adx={:.1} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
@@ -1148,10 +1149,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
     );
     println!(
-        "  Momentum  : bb_mom=({:?}, p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | clv={:.2} | max_ext={:.2} | max_adv={:.3} | sl_buf={:.2}",
-        ind.bbands_momentum.timeframe, ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
-        mom.squeeze_threshold, mom.vol_z_threshold, mom.min_clv,
-        mom.max_breakout_extension_atr, mom.max_adverse_force, mom.struct_sl_buffer_atr
+        "  Momentum  : bb_mom=(p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | max_ext={:.2} | min_flow={:.2} | sl_buf={:.2}",
+        ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
+        mom.squeeze_threshold, mom.vol_z_threshold,
+        mom.max_breakout_extension_atr, mom.min_flow_dir, risk_stop.sl_buffer_atr
     );
 
     // 💾 LƯU CHAMPION DNA RA FILE JSON CÙNG THƯ MỤC `examples/` ĐỂ TÁI SỬ DỤNG CHO PROBE

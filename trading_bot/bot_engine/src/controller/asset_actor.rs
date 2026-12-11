@@ -9,11 +9,9 @@ use ferro_trade::strategy::{RuntimeMarketContext, Strategy};
 use ferro_trade::broker::actions::Action;
 use ferro_trade::optimizer::DnaMappable;
 use helios::config::HeliosConfigV3;
-use helios::risk::RiskManager;
 use crate::models::account_state::AccountEvent;
 use crate::models::config::EngineConfig;
 use crate::execution::engine::{ExecutionEngine, OrderExecutionOutcome};
-use crate::execution::paper_trader::{ExitReason, PositionType};
 use crate::error::BotError;
 
 /// Tính tỷ suất biến động giá thô thuần túy (bất biến mệnh giá token, xử lý an toàn token < 1e-5 USD).
@@ -69,56 +67,6 @@ impl LivePositionState {
     }
 }
 
-/// 🛡️ CẦU DAO BẢO VỆ TÀI KHOẢN (ACCOUNT CIRCUIT BREAKER - UNIVERSAL PURE TTL)
-/// Bảo vệ tài khoản chống bẫy cào lệnh trả thù (Revenge Trading) và bẫy vả 2 đầu (Whipsaw)
-/// sau chuỗi lệnh thua liên tiếp. Tự động mở khóa 100% khi hết hạn nến phạt (Pure TTL).
-#[derive(Debug, Clone, Default)]
-pub struct EngineCooldownGuard {
-    pub locked_until_bar: usize,
-    pub consecutive_losses: usize,
-}
-
-impl EngineCooldownGuard {
-    /// Tính toán số nến cooldown phạt lũy tiến (Exponential Backoff) với trần tối đa max_cap
-    #[inline]
-    pub fn calculate_exponential_cooldown(base_bars: usize, consecutive_losses: usize, max_cap: usize) -> usize {
-        if base_bars == 0 || consecutive_losses == 0 {
-            return 0;
-        }
-        let streak_power = (consecutive_losses.saturating_sub(1)).min(2) as u32;
-        let multiplier = 1usize << streak_power; // 1, 2, hoặc 4
-        let penalty = base_bars.saturating_mul(multiplier);
-        let cap = if max_cap == 0 { 45 } else { max_cap };
-        penalty.min(cap)
-    }
-
-    /// Kiểm tra xem một Action (Buy/Sell) có bị chặn bởi Cầu Dao hay không (Universal Pure TTL)
-    /// Trả về `true` nếu bị VETO (đang trong thời gian phạt), `false` nếu HỢP LỆ (hết hạn hoặc tắt cooldown)
-    #[inline]
-    pub fn should_veto(&self, current_bar_idx: usize, enable_cooldown: bool) -> bool {
-        if !enable_cooldown {
-            return false;
-        }
-        current_bar_idx < self.locked_until_bar
-    }
-
-    /// Phân loại lệnh thoát Hòa Vốn (True Break-Even) bất biến theo đòn bẩy (1x..2000x).
-    /// So sánh tỷ suất giá ròng sau phí với vùng dung sai `2.0 * roundtrip_friction` (thay cho ngưỡng `-5% ROE` thiên vị 20x).
-    #[inline]
-    pub fn is_true_break_even(
-        is_net_win: bool,
-        exit_reason: Option<ExitReason>,
-        net_price_ret: f64,
-        roundtrip_friction: f64,
-    ) -> bool {
-        if is_net_win || exit_reason == Some(ExitReason::HardStopLoss) {
-            return false;
-        }
-        let tolerance = 2.0 * roundtrip_friction.max(0.0);
-        net_price_ret.is_finite() && net_price_ret > -tolerance
-    }
-}
-
 /// Actor quản lý một Tài sản Giao dịch (AssetActor)
 /// Đóng vai trò Bộ não Điều phối (Orchestrator), tích hợp Strategy và ủy quyền thực thi sang ExecutionEngine.
 pub struct AssetActor {
@@ -145,12 +93,12 @@ pub struct AssetActor {
     /// Khi `true`: vẫn quản lý SL/Trailing bình thường cho vị thế đang mở, nhưng chặn tuyệt đối mở lệnh mới (`Buy`/`Sell`)
     /// cho tới khi nhận được `DnaChannelState::Active(dna)` mới.
     pub is_flat_defense: bool,
-    /// 🛡️ [E-V2-07]: Tỷ lệ tiền cọc tối đa trên mỗi lệnh do người dùng chọn (mặc định `0.10` = 10%).
-    pub max_capital_pct: f64,
+    /// 🛡️ [E-V2-07 & Risk M1]: Trần ký quỹ tối đa cho phép trên mỗi lệnh (mặc định `0.10` = 10%).
+    pub max_margin_pct: f64,
+    /// 🛡️ [Risk M1]: Tỷ lệ rủi ro ví mục tiêu trên mỗi lệnh (Equity Risk-Parity, khởi tạo từ `EngineConfig::risk_per_trade_pct`).
+    pub risk_per_trade_pct: f64,
     /// 🛡️ [E-V2-07]: Cờ đánh dấu asset đã dừng mở lệnh mới do không đủ `min_notional` (tuyệt đối không tự nâng size).
     pub is_insufficient_budget_halted: bool,
-    /// Chốt chặn Cooldown hai chiều tại Engine chống bẫy Alternating Whipsaw (Dual Sentinels)
-    pub cooldown_guard: EngineCooldownGuard,
     /// Bộ đếm số lượng nến đơn điệu tăng dần (Monotonic Sequence Counter)
     /// Đảm bảo không bao giờ bị bão hòa trần khi bộ đệm trượt ohlcv đạt 43,200 nến
     pub processed_candles_count: usize,
@@ -183,6 +131,7 @@ impl AssetActor {
         execution_engine: Box<dyn ExecutionEngine>,
         config: EngineConfig,
     ) -> Self {
+        let risk_per_trade_pct = config.risk_per_trade_pct;
         let mut actor = Self {
             symbol: symbol.clone(),
             strategy_id,
@@ -203,9 +152,9 @@ impl AssetActor {
             initial_sync_until: None,
             pending_dna: None,
             is_flat_defense: false,
-            max_capital_pct: 0.10,
+            max_margin_pct: 0.10,
+            risk_per_trade_pct,
             is_insufficient_budget_halted: false,
-            cooldown_guard: EngineCooldownGuard::default(),
             processed_candles_count: 0,
             helios_config: HeliosConfigV3::default(),
             previous_position: None,
@@ -222,7 +171,7 @@ impl AssetActor {
 
     /// 🛡️ [5A-Clean]: Đồng bộ duy nhất 1 nguồn `RuntimeMarketContext` từ `EngineConfig` & `AssetSpec`
     /// vào đồng thời `self.helios_config` và `self.strategy` (loại bỏ lệch pha 2 bản sao & lỗi thứ tự khởi tạo).
-    // TODO(Chặng 4 / PLAN_09): Gỡ bỏ self.helios_config & EngineCooldownGuard khi nối StrategyBridge sạch
+    // TODO(Chặng 4 / PLAN_09): Gỡ bỏ self.helios_config khi nối StrategyBridge sạch
     pub fn sync_runtime_market_context(&mut self, ref_price: f64) {
         let leverage = if self.config.trading_leverage.is_finite() && self.config.trading_leverage >= 1.0 {
             self.config.trading_leverage.clamp(1.0, 2000.0)
@@ -258,9 +207,10 @@ impl AssetActor {
                 self.asset.ohlcv.back().map(|c| c.close).unwrap_or(0.0)
             };
 
-            let raw_min_notional = spec.min_effective_notional(effective_price);
-            if raw_min_notional.is_finite() && raw_min_notional > 0.0 {
-                dynamic_min_order_usd = Some(raw_min_notional * 1.05);
+            let effective_min_order_usd =
+                spec.min_effective_order_usd(effective_price, leverage, Some(taker_fee_rate));
+            if effective_min_order_usd.is_finite() && effective_min_order_usd > 0.0 {
+                dynamic_min_order_usd = Some(effective_min_order_usd);
             }
 
             if effective_price > 0.0 && spec.tick_size.is_finite() && spec.tick_size > 0.0 {
@@ -273,8 +223,8 @@ impl AssetActor {
 
         let ctx = RuntimeMarketContext {
             leverage: Some(leverage),
-            max_capital_pct: Some(self.max_capital_pct),
-            risk_per_trade_pct: None,
+            max_margin_pct: Some(self.max_margin_pct),
+            risk_per_trade_pct: Some(self.risk_per_trade_pct),
             min_order_usd: dynamic_min_order_usd,
             taker_fee_rate: Some(taker_fee_rate),
             slippage_allowance_pct: None,
@@ -285,7 +235,13 @@ impl AssetActor {
 
         let rb = &mut self.helios_config.risk_management.risk_base;
         rb.leverage = leverage;
-        rb.max_margin_pct = self.max_capital_pct;
+        rb.max_margin_pct = self.max_margin_pct;
+        if self.risk_per_trade_pct.is_finite()
+            && self.risk_per_trade_pct > 0.0
+            && self.risk_per_trade_pct < 1.0
+        {
+            rb.risk_per_trade_pct = self.risk_per_trade_pct;
+        }
         rb.taker_fee_rate = taker_fee_rate;
         if let Some(mmr) = dynamic_mmr {
             if mmr.is_finite() && (0.0..0.50).contains(&mmr) {
@@ -335,7 +291,9 @@ impl AssetActor {
     /// Thiết lập cấu hình Động cơ (EngineConfig)
     pub fn with_config(mut self, config: EngineConfig) -> Self {
         self.asset.max_capacity = config.max_live_mem_candles;
+        self.risk_per_trade_pct = config.risk_per_trade_pct;
         self.config = config;
+        self.sync_runtime_market_context(0.0);
         self
     }
 
@@ -347,9 +305,9 @@ impl AssetActor {
         self
     }
 
-    /// 🛡️ [E-V2-07]: Thiết lập phần trăm tiền cọc tối đa trên mỗi lệnh (mặc định `0.10` = 10%) và đồng bộ sang Helios
-    pub fn with_max_capital_pct(mut self, max_capital_pct: f64) -> Self {
-        self.max_capital_pct = max_capital_pct;
+    /// 🛡️ [E-V2-07 & Risk M1]: Thiết lập trần ký quỹ tối đa trên mỗi lệnh (mặc định `0.10` = 10%) và đồng bộ sang Helios
+    pub fn with_max_margin_pct(mut self, max_margin_pct: f64) -> Self {
+        self.max_margin_pct = max_margin_pct;
         self.sync_runtime_market_context(0.0);
         self
     }
@@ -375,7 +333,7 @@ impl AssetActor {
             }
         };
         let leverage = self.helios_config.risk_management.risk_base.leverage;
-        let margin_pct = self.max_capital_pct;
+        let margin_pct = self.max_margin_pct;
 
         let required_min_notional = if let Some(spec) = self.execution_engine.get_asset_spec() {
             let effective_price = if ref_price.is_finite() && ref_price > 0.0 {
@@ -414,7 +372,7 @@ impl AssetActor {
 
     /// 🛡️ ĐIỂM CHỐT DUY NHẤT: ĐỒNG BỘ VÀ XỬ LÝ VỊ THẾ VỪA ĐÓNG (UNIFIED LIFECYCLE SENTINEL)
     /// Trả về true nếu vừa có vị thế đóng trong nhịp xử lý này.
-    pub fn sync_and_handle_closed_positions(&mut self, current_bar_idx: usize, current_close: f64) -> bool {
+    pub fn sync_and_handle_closed_positions(&mut self, _current_bar_idx: usize, current_close: f64) -> bool {
         let current_pos = self.execution_engine.get_position();
         let pos_closed = self.previous_position.is_some() && current_pos.is_none();
         
@@ -425,78 +383,6 @@ impl AssetActor {
             // 🎯 LƯU VẾT CHO HELIOS BRIDGE TRUYỀN VÀO STRATEGY QUA TICKCONTEXT
             if let Some(ref trade) = engine_closed_trade {
                 self.last_closed_trade_for_bridge = Some(trade.clone());
-            }
-
-            let stop_cfg = &self.helios_config.risk_management.stop_management;
-            let roundtrip_friction = RiskManager::effective_friction(&self.helios_config.risk_management.risk_base)
-                .max(2.0 * self.config.commission_rate);
-
-            // Phân định thắng/thua bất biến mệnh giá & đòn bẩy bằng tỷ suất biến động giá + ma sát sàn:
-            let (is_net_win, is_true_be, pnl_display, side_str) = if let Some(ref trade) = engine_closed_trade {
-                let is_win = trade.net_pnl > 0.0;
-                let display = format!("{:+.2} USD ({:+.2}%)", trade.net_pnl, trade.pnl_pct);
-                let side = format!("{:?}", trade.pos_type);
-                let raw_ret = compute_price_return(
-                    matches!(trade.pos_type, PositionType::Long),
-                    trade.entry_price,
-                    trade.exit_price,
-                );
-                let net_price_ret = raw_ret - roundtrip_friction;
-                let is_be = EngineCooldownGuard::is_true_break_even(
-                    is_win,
-                    Some(trade.exit_reason),
-                    net_price_ret,
-                    roundtrip_friction,
-                );
-                (is_win, is_be, display, side)
-            } else if let Some(ref prev) = self.previous_position {
-                let is_long = prev.position_amt > 0.0;
-                let side = if is_long { "LONG" } else { "SHORT" };
-                let raw_ret = compute_price_return(is_long, prev.entry_price, current_close);
-                let net_price_ret = raw_ret - roundtrip_friction;
-                let is_win = net_price_ret > 0.0;
-                let is_be = EngineCooldownGuard::is_true_break_even(
-                    is_win,
-                    None,
-                    net_price_ret,
-                    roundtrip_friction,
-                );
-                (is_win, is_be, format!("{:+.2}% Net", net_price_ret * 100.0), side.to_string())
-            } else {
-                (false, false, "0.00 (Unknown)".to_string(), "UNKNOWN".to_string())
-            };
-
-            if stop_cfg.enable_re_entry_cooldown {
-                if is_net_win {
-                    // KỊCH BẢN 1: THẮNG THỰC TẾ -> Reset toàn bộ streak & cooldown
-                    self.cooldown_guard.consecutive_losses = 0;
-                    self.cooldown_guard.locked_until_bar = 0;
-                    info!(
-                        "🎉 [COOLDOWN FULL RESET] Symbol: {} | Side: {} | PnL: {} > 0 -> Reset streak & Cooldown to 0!",
-                        self.symbol, side_str, pnl_display
-                    );
-                } else if is_true_be {
-                    // KỊCH BẢN 2: HÒA VỐN TRUE BREAK-EVEN / TRƯỢT GIÁ NHẸ -> Giữ nguyên streak, phạt nhẹ để nến ổn định
-                    let be_penalty = stop_cfg.be_tolerance_cooldown_bars.max(1);
-                    self.cooldown_guard.locked_until_bar = current_bar_idx + be_penalty;
-                    info!(
-                        "🛡️ [TRUE BE TOLERANCE] Symbol: {} | Side: {} | PnL: {} | Streak maintained: {} | Cooldown: {} bars | Locked until bar_idx: {}",
-                        self.symbol, side_str, pnl_display, self.cooldown_guard.consecutive_losses, be_penalty, self.cooldown_guard.locked_until_bar
-                    );
-                } else {
-                    // KỊCH BẢN 3: THUA NẶNG CẤU TRÚC / HARD SL -> Tăng streak & phạt lũy tiến đầy đủ với trần max_cap
-                    self.cooldown_guard.consecutive_losses = self.cooldown_guard.consecutive_losses.saturating_add(1);
-                    let effective_cooldown = EngineCooldownGuard::calculate_exponential_cooldown(
-                        stop_cfg.re_entry_cooldown_bars,
-                        self.cooldown_guard.consecutive_losses,
-                        stop_cfg.max_cooldown_cap_bars,
-                    );
-                    self.cooldown_guard.locked_until_bar = current_bar_idx + effective_cooldown;
-                    warn!(
-                        "🛑 [CIRCUIT BREAKER ACTIVATED] Symbol: {} | Side: {} | PnL: {} <= 0 | Streak: {} | Penalty: {} bars | Locked until bar_idx: {}",
-                        self.symbol, side_str, pnl_display, self.cooldown_guard.consecutive_losses, effective_cooldown, self.cooldown_guard.locked_until_bar
-                    );
-                }
             }
 
             // Tự động kích hoạt Pending DNA mới (nếu có)
@@ -726,21 +612,20 @@ impl AssetActor {
             self.symbol, context, fitness, dna_slice.len()
         );
         info!(
-            "🧬 [ACTIVE DNA SNAPSHOT] BE(Trend:{:.2}R/Rev:{:.2}R) | LockR(Trend:{:.2}R/Rev:{:.2}R) | MaxLock: {:.0}% | ChaosTighten: {:.0}% | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
-            stop.trend_be_trigger_r,
-            stop.reversion_be_trigger_r,
-            stop.trend_lock_r,
-            stop.reversion_lock_r,
-            stop.max_profit_lock_ratio * 100.0,
-            stop.chaos_tighten_strength * 100.0,
+            "🧬 [ACTIVE DNA SNAPSHOT] SLBuf: {:.2}ATR | TrailG1+(Start:{:.2}R, Floor:{:.2}R, Scale:{:.2}R) | Stag: {:.0}m | Regime(ER>={:.2}, ADX>={:.1}, Hyst:{:.0}%, NATR>={:.2}x) | ChaosMax: {:.2} | Shock: OFF (OHLCV Soft-Lock)",
+            stop.sl_buffer_atr,
+            stop.start_buffer_r,
+            stop.buffer_floor_r,
+            stop.scale_r,
             stop.max_stagnant_hold_mins,
             mr.min_trending_er,
             mr.min_trending_adx,
+            mr.trend_hysteresis_pct * 100.0,
             mr.min_natr_friction_mult,
             mr.chaos_veto_threshold
         );
         info!(
-            "🧬 [DNA INDICATORS] MacroTF: {} | NATR: {} | ADX: {} | KamaT: {}/{} | KamaR: {}/{} | BB: {}({}/{:.2}) | BBMom: {}({}/{:.2}) | AtrSL: Base({}) | AtrSig: {}({}) | MicroChaos: {} | PZ_T: {} | PZ_R: {} | VolZ: {} | Cooldown: {}",
+            "🧬 [DNA INDICATORS] MacroTF: {} | NATR: {} | ADX: {} | KamaT: {}/{} | KamaR: {}/{} | BB: {}({}/{:.2}) | BBMom: {}/{:.2} | AtrSL: 15m({}) | AtrSig: Base({}) | MicroChaos: {} | PZ_T: {} | PZ_R: {} | VolZ: {}",
             ind.macro_timeframe,
             ind.natr.period,
             ind.adx.period,
@@ -751,32 +636,26 @@ impl AssetActor {
             ind.bbands.timeframe,
             ind.bbands.period,
             ind.bbands.nbdev,
-            ind.bbands_momentum.timeframe,
             ind.bbands_momentum.period,
             ind.bbands_momentum.nbdev,
             ind.atr_sl.period,
-            ind.atr_signal.timeframe,
             ind.atr_signal.period,
             ind.micro_chaos.period,
             ind.price_z_trend.lookback,
             ind.price_z_reversal.lookback,
-            ind.vol_z_score.lookback,
-            if stop.enable_re_entry_cooldown { "ON" } else { "OFF" }
+            ind.vol_z_score.lookback
         );
         info!(
-            "🧬 [DNA SCANNERS] TPB(force:{:.3} dist:{:.2} inv:{:.2} maxZ:{:.2} clv:{:.2} sl:{:.2}) | MOM(volZ:{:.2} clv:{:.2} adv:{:.3} sqz:{:.2} ext:{:.2} sl:{:.2}) | RNG(sqz<={:.2} look:{} box:{:.2} dz:{:.2} clv:{:.2} volZ:{:.2} shk:{:.2} adv:{:.3} sl:{:.2}) | REV(Z:{:.2} disp:{:.2} rng:{:.2} volZ:{:.2} clv:{:.2} adv:{:.3} rr:{:.2} sl:{:.2}) | ABS(sqz:{:.2} volZ:{:.2} pctB:{:.3} w:{:.2} clv:{:.2} adv:{:.3} sl:{:.2})",
+            "🧬 [DNA SCANNERS] TPB(force:{:.3} dist:{:.2} inv:{:.2} maxZ:{:.2} clv:{:.2}) | MOM(volZ:{:.2} flow:{:.2} sqz:{:.2} ext:{:.2}) | RNG(sqz<={:.2} look:{} box:{:.2} dz:{:.2} clv:{:.2} volZ:{:.2} shk:{:.2} adv:{:.3}) | REV(Z:{:.2} disp:{:.2} rng:{:.2} volZ:{:.2} clv:{:.2} adv:{:.3} rr:{:.2}) | ABS(sqz:{:.2} volZ:{:.2} pctB:{:.3} w:{:.2} clv:{:.2} adv:{:.3})",
             tac.pullback.min_directional_force,
             tac.pullback.max_pullback_dist_atr,
             tac.pullback.invalidation_buffer_atr,
             tac.pullback.max_boundary_z,
             tac.pullback.min_clv,
-            tac.pullback.struct_sl_buffer_atr,
             tac.momentum.vol_z_threshold,
-            tac.momentum.min_clv,
-            tac.momentum.max_adverse_force,
+            tac.momentum.min_flow_dir,
             tac.momentum.squeeze_threshold,
             tac.momentum.max_breakout_extension_atr,
-            tac.momentum.struct_sl_buffer_atr,
             tac.range.max_squeeze_intensity,
             tac.range.box_lookback,
             tac.range.min_box_atr,
@@ -785,7 +664,6 @@ impl AssetActor {
             tac.range.breakout_vol_z,
             tac.range.box_shock_atr_threshold,
             tac.range.max_adverse_force,
-            tac.range.struct_sl_buffer_atr,
             tac.reversal.z_score_threshold,
             tac.reversal.min_reversal_displacement,
             tac.reversal.min_climax_range_atr,
@@ -793,14 +671,12 @@ impl AssetActor {
             tac.reversal.min_reversal_clv,
             tac.reversal.max_adverse_force,
             tac.reversal.min_rr_ratio,
-            tac.reversal.wick_sl_buffer_atr,
             tac.absorption.squeeze_threshold,
             tac.absorption.vol_z_threshold,
             tac.absorption.max_boundary_pct_b,
             tac.absorption.squeeze_weight,
             tac.absorption.min_clv,
-            tac.absorption.max_adverse_force,
-            tac.absorption.struct_sl_buffer_atr
+            tac.absorption.max_adverse_force
         );
         true
     }
@@ -960,9 +836,8 @@ impl AssetActor {
             let rolling_buffer = &full_buffer[slice_start..];
 
             // BƯỚC 3.1: Quét nến real-time cho ExecutionEngine (Paper Trader tự kiểm tra Trailing SL/TP tại đây)
-            let prev_side_before = self.execution_engine.get_position().map(|p| if p.position_amt > 0.0 { "LONG" } else { "SHORT" }.to_string());
             let _ = self.execution_engine.on_candle_ctx(&candle, current_bar_idx).await;
-            let closed_intra_candle = self.sync_and_handle_closed_positions(current_bar_idx, current_close);
+            let _ = self.sync_and_handle_closed_positions(current_bar_idx, current_close);
             let pos_after = self.execution_engine.get_position();
 
             // BƯỚC 3.2: Lấy số dư vốn thực tế và trạng thái vị thế mới nhất
@@ -978,7 +853,7 @@ impl AssetActor {
                         let msg = format!(
                             "Ngân sách dự kiến (${:.2} với cọc {:.1}% x {:.1}x) thấp hơn mức tối thiểu sàn (${:.2}). Dừng mở lệnh mới (không tự nâng size).",
                             planned_notional,
-                            self.max_capital_pct * 100.0,
+                            self.max_margin_pct * 100.0,
                             self.helios_config.risk_management.risk_base.leverage,
                             required_min
                         );
@@ -1002,7 +877,7 @@ impl AssetActor {
                 );
                 self.last_closed_trade_for_bridge = None;
 
-                // 🛡️ BƯỚC 2: CHỐT CHẶN FLAT DEFENSE, INSUFFICIENT BUDGET, REVENGE RE-ENTRY & COOLDOWN GUARD
+                // 🛡️ BƯỚC 2: CHỐT CHẶN FLAT DEFENSE & INSUFFICIENT BUDGET
                 let mut valid_actions = Vec::new();
                 let mut suppressed_by_actor = false;
                 let mut insufficient_budget_notice: Option<String> = None;
@@ -1025,7 +900,7 @@ impl AssetActor {
                                 let msg = format!(
                                     "Ngân sách dự kiến (${:.2} với cọc {:.1}% x {:.1}x) thấp hơn mức tối thiểu sàn (${:.2}). Dừng mở lệnh mới (không tự nâng size).",
                                     planned_notional,
-                                    self.max_capital_pct * 100.0,
+                                    self.max_margin_pct * 100.0,
                                     self.helios_config.risk_management.risk_base.leverage,
                                     required_min
                                 );
@@ -1034,31 +909,6 @@ impl AssetActor {
                                 if current_position.is_none() {
                                     insufficient_budget_notice = Some(msg);
                                 }
-                                suppressed_by_actor = true;
-                                continue;
-                            }
-
-                            // TẦNG 1: CẤM TUYỆT ĐỐI MỞ LỆNH TRÊN CÙNG CÂY NẾN VỪA ĐÓNG VỊ THẾ (No Same-Bar Re-entry)
-                            if closed_intra_candle {
-                                let prev_side = prev_side_before.as_deref().unwrap_or("UNKNOWN");
-                                warn!(
-                                    "🛡️ [REVENGE RE-ENTRY BLOCKED] Symbol: {} | Position {} was closed intra-candle at bar_idx {} -> SUPPRESSED new order {:?} on the SAME candle!",
-                                    self.symbol, prev_side, current_bar_idx, action
-                                );
-                                suppressed_by_actor = true;
-                                continue;
-                            }
-
-                            // TẦNG 2: CẦU DAO BẢO VỆ TÀI KHOẢN (Pure TTL Circuit Breaker)
-                            let stop_cfg = &self.helios_config.risk_management.stop_management;
-
-                            if self.cooldown_guard.should_veto(current_bar_idx, stop_cfg.enable_re_entry_cooldown) {
-                                let remaining = self.cooldown_guard.locked_until_bar.saturating_sub(current_bar_idx);
-                                warn!(
-                                    "🛡️ [ENGINE COOLDOWN VETO] Symbol: {} | Action {:?} BLOCKED by Circuit Breaker! \
-                                    Locked until bar_idx: {} (Remaining: {} bars) | Streak: {}",
-                                    self.symbol, action, self.cooldown_guard.locked_until_bar, remaining, self.cooldown_guard.consecutive_losses
-                                );
                                 suppressed_by_actor = true;
                                 continue;
                             }
@@ -1099,7 +949,7 @@ impl AssetActor {
                 } else {
                     // 🛡️ QUANT DECISION TELEMETRY: Xuất Thẻ Đỏ VETO hoặc cảnh báo Chuyển đổi trạng thái bão nếu có.
                     // Luôn gọi take_decision_telemetry() để xả sạch buffer (tránh rò sang nến sau),
-                    // nhưng KHÔNG in thẻ ORDER APPROVED giả nếu lệnh đã bị Actor chặn (REVENGE / COOLDOWN).
+                    // nhưng KHÔNG in thẻ ORDER APPROVED giả nếu lệnh đã bị Actor chặn (FLAT DEFENSE / INSUFFICIENT BUDGET).
                     if let Some(card) = self.strategy.as_mut().and_then(|s| s.take_decision_telemetry()) {
                         if !suppressed_by_actor {
                             info!(target: "quant_telemetry", "\n{}", card);
@@ -1176,103 +1026,6 @@ impl AssetActor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::paper_trader::ExitReason;
-
-    #[test]
-    fn test_calculate_exponential_cooldown_with_hard_cap_45() {
-        // Base bars = 15, Max Cap = 45
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(15, 0, 45), 0);
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(15, 1, 45), 15);
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(15, 2, 45), 30);
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(15, 3, 45), 45); // Chặn cứng tại Cap 45
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(15, 4, 45), 45); // Vẫn ở Cap 45
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(15, 10, 45), 45); // Không bao giờ vượt quá 45 bars
-
-        // Base bars = 20, Max Cap = 60
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(20, 1, 60), 20);
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(20, 2, 60), 40);
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(20, 3, 60), 60);
-
-        // Edge case: base_bars = 0
-        assert_eq!(EngineCooldownGuard::calculate_exponential_cooldown(0, 5, 45), 0);
-    }
-
-    #[test]
-    fn test_should_veto_pure_ttl() {
-        let guard = EngineCooldownGuard {
-            locked_until_bar: 100,
-            consecutive_losses: 2,
-        };
-
-        // 1. Đang trong thời gian phạt (current_bar < locked_until_bar): Bị Veto
-        assert!(
-            guard.should_veto(95, true),
-            "Bar 95 < 100 phải bị VETO!"
-        );
-
-        // 2. Chạm đúng mốc hết hạn (current_bar == locked_until_bar): Mở khóa
-        assert!(
-            !guard.should_veto(100, true),
-            "Bar 100 >= 100 phải được MỞ KHÓA!"
-        );
-
-        // 3. Sau thời gian phạt (current_bar > locked_until_bar): Mở khóa
-        assert!(
-            !guard.should_veto(105, true),
-            "Bar 105 > 100 phải được MỞ KHÓA!"
-        );
-
-        // 4. Khi enable_cooldown = false: Luôn mở khóa
-        assert!(
-            !guard.should_veto(95, false),
-            "Khi enable_cooldown = false, không bao giờ được VETO!"
-        );
-    }
-
-    #[test]
-    fn test_pure_ttl_unlock_no_deadlock() {
-        // Mô phỏng VULN-AA-09: kiểm tra tính bảo đảm không bị deadlock vĩnh viễn
-        let guard = EngineCooldownGuard {
-            locked_until_bar: 50,
-            consecutive_losses: 3,
-        };
-
-        // Qua 50 bars, bảo đảm 100% được mở khóa bất kể giá thị trường
-        assert!(!guard.should_veto(50, true));
-        assert!(!guard.should_veto(51, true));
-    }
-
-    #[test]
-    fn test_true_be_classification_logic() {
-        let friction = 0.0014; // Chuẩn Crypto Futures mặc định (2 * (0.04% fee + 0.03% slippage))
-
-        // Kịch bản A: Lệnh dính TrailingStopLoss ở sát Entry, lỗ nhẹ phí sàn (-0.09% giá)
-        // Bất biến ở Spot 1x, Futures 20x lẫn 100x!
-        let raw_ret_a = compute_price_return(true, 100.0, 100.05); // +0.05% giá
-        let net_ret_a = raw_ret_a - friction; // -0.09% > -0.28% (2 * friction)
-        assert!(
-            EngineCooldownGuard::is_true_break_even(false, Some(ExitReason::TrailingStopLoss), net_ret_a, friction),
-            "Phải nhận diện là True Break-Even bất biến theo đòn bẩy!"
-        );
-
-        // Kịch bản B: Lệnh dính HardStopLoss dù nhỏ hay lớn -> TUYỆT ĐỐI KHÔNG phải True BE
-        assert!(
-            !EngineCooldownGuard::is_true_break_even(false, Some(ExitReason::HardStopLoss), -0.001, friction),
-            "HardStopLoss tuyệt đối không được coi là True BE!"
-        );
-
-        // Kịch bản C: Lỗ cấu trúc -0.8% giá (Spot 1x chỉ là -0.8% ROE, nhưng thực chất thua cấu trúc > 2*friction)
-        assert!(
-            !EngineCooldownGuard::is_true_break_even(false, Some(ExitReason::TrailingStopLoss), -0.008, friction),
-            "Lỗ cấu trúc -0.8% giá trên Spot 1x phải bị phạt Streak, không được coi là True BE!"
-        );
-
-        // Kịch bản D: Lệnh thắng ròng -> Không phải True BE
-        assert!(
-            !EngineCooldownGuard::is_true_break_even(true, Some(ExitReason::TrailingStopLoss), 0.005, friction),
-            "Lệnh thắng ròng phải đi nhánh reset streak!"
-        );
-    }
 
     #[test]
     fn test_compute_price_return_subcent_tokens_and_guards() {
@@ -1287,46 +1040,6 @@ mod tests {
         assert_eq!(compute_price_return(true, 0.0, 100.0), 0.0);
         assert_eq!(compute_price_return(true, f64::NAN, 100.0), 0.0);
         assert_eq!(compute_price_return(true, 100.0, f64::INFINITY), 0.0);
-    }
-
-    #[test]
-    fn test_cooldown_b1_disabled_by_default() {
-        let stop_cfg = helios::config::risk::RiskStopParams::default();
-        assert!(
-            !stop_cfg.enable_re_entry_cooldown,
-            "Cooldown B1: mặc định phải TẮT (false) để đánh giá Walk-Forward 5 Scanner độc lập!"
-        );
-        let guard = EngineCooldownGuard {
-            locked_until_bar: 999,
-            consecutive_losses: 5,
-        };
-        assert!(!guard.should_veto(10, stop_cfg.enable_re_entry_cooldown));
-    }
-
-    #[test]
-    fn test_monotonic_sequence_counter_cooldown_saturated_buffer() {
-        // Mô phỏng TODO-ACT-01: Bộ đệm đã bão hòa ở ngưỡng 43,200 nến
-        let mut processed_candles_count: usize = 43_200;
-        let mut guard = EngineCooldownGuard::default();
-
-        // Lệnh bị dính StopLoss tại cây nến 43,199 (current_bar_idx = processed_candles_count - 1)
-        let current_bar_idx: usize = processed_candles_count.saturating_sub(1); // 43,199
-        let cooldown_penalty: usize = 15;
-        guard.locked_until_bar = current_bar_idx + cooldown_penalty; // 43,214
-
-        // Tại các cây nến tiếp theo trong thời gian phạt: VETO phải chặn
-        for _ in 0..15 {
-            processed_candles_count += 1;
-            let bar_idx = processed_candles_count.saturating_sub(1);
-            if bar_idx < guard.locked_until_bar {
-                assert!(guard.should_veto(bar_idx, true), "Phải chặn vào lệnh khi chưa hết cooldown");
-            }
-        }
-
-        // Cây nến thứ 16 sau lệnh thua: bar_idx = 43,214 -> guard mở khóa hoàn toàn
-        let unlock_bar_idx = processed_candles_count.saturating_sub(1);
-        assert_eq!(unlock_bar_idx, 43_214);
-        assert!(!guard.should_veto(unlock_bar_idx, true), "Cooldown phải tự giải phóng sau 15 nến!");
     }
 
     #[test]
@@ -1569,12 +1282,24 @@ mod tests {
         let ctx = captured.lock().unwrap().expect("with_strategy & sync_runtime_market_context phải đẩy RuntimeMarketContext vào strategy!");
         assert!(ctx.leverage.unwrap_or(0.0) >= 1.0);
         assert!(ctx.taker_fee_rate.is_some());
-        assert_eq!(ctx.max_capital_pct, Some(0.10), "Mặc định phải truyền max_capital_pct = 0.10 sang Helios");
+        assert_eq!(ctx.max_margin_pct, Some(0.10), "Mặc định phải truyền max_margin_pct = 0.10 sang Helios");
+        assert_eq!(
+            ctx.risk_per_trade_pct,
+            Some(EngineConfig::default().risk_per_trade_pct),
+            "Mặc định phải truyền risk_per_trade_pct từ EngineConfig sang Helios"
+        );
 
-        let mut actor = actor.with_max_capital_pct(0.25);
+        let mut actor = actor.with_max_margin_pct(0.25);
         actor.sync_runtime_market_context(90_000.0);
-        let ctx2 = captured.lock().unwrap().expect("Phải cập nhật max_capital_pct mới");
-        assert_eq!(ctx2.max_capital_pct, Some(0.25), "Phải truyền đúng max_capital_pct người dùng chọn");
+        let ctx2 = captured.lock().unwrap().expect("Phải cập nhật max_margin_pct mới");
+        assert_eq!(ctx2.max_margin_pct, Some(0.25), "Phải truyền đúng max_margin_pct người dùng chọn");
+
+        let mut custom_cfg = EngineConfig::default();
+        custom_cfg.risk_per_trade_pct = 0.02;
+        let mut actor = actor.with_config(custom_cfg);
+        actor.sync_runtime_market_context(90_000.0);
+        let ctx3 = captured.lock().unwrap().expect("Phải cập nhật risk_per_trade_pct mới từ EngineConfig");
+        assert_eq!(ctx3.risk_per_trade_pct, Some(0.02), "Phải truyền đúng risk_per_trade_pct cấu hình");
     }
 
     #[tokio::test]
@@ -1630,9 +1355,9 @@ mod tests {
         let (mut actor, mut status_rx) = create_test_actor("ETHUSDT", None);
         actor.state = AssetState::Trading;
         // Giả lập vốn nhỏ (initial_cash = 60, equity mock = 1000 -> kiểm tra bằng min_order_usd cao hơn planned notional)
-        // Với equity = 1000, max_capital_pct = 0.01 (1%), leverage = 20x => planned_notional = 200 USD.
+        // Với equity = 1000, max_margin_pct = 0.01 (1%), leverage = 20x => planned_notional = 200 USD.
         // Đặt min_order_usd = 250 USD -> phải phát hiện thiếu ngân sách!
-        actor = actor.with_max_capital_pct(0.01);
+        actor = actor.with_max_margin_pct(0.01);
         actor.helios_config.risk_management.risk_base.min_order_usd = 250.0;
 
         let check = actor.check_insufficient_budget_for_entry(3000.0);

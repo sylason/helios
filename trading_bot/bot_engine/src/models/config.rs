@@ -297,9 +297,14 @@ impl ResourceProfileConfig {
     }
 }
 
+fn default_risk_per_trade_pct() -> f64 {
+    0.015
+}
+
 /// Cấu hình tập trung cho toàn bộ Động cơ Bot (EngineConfig)
 /// Gom toàn bộ các hằng số hardcoded về một nguồn duy nhất (Single Source of Truth).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct EngineConfig {
     /// Vốn ban đầu (USD / USDT)
     pub initial_cash: f64,
@@ -307,6 +312,9 @@ pub struct EngineConfig {
     pub commission_rate: f64,
     /// Đòn bẩy giao dịch mục tiêu (Single Source of Truth thay thế `margin_rate`, mặc định 20x)
     pub trading_leverage: f64,
+    /// Tỷ lệ rủi ro vốn tối đa cho mỗi lệnh (Equity Risk-Parity, mặc định 0.015 = 1.5%)
+    #[serde(default = "default_risk_per_trade_pct")]
+    pub risk_per_trade_pct: f64,
     /// Đơn vị làm tròn số lượng nhỏ nhất (Fractional Unit)
     pub fractional_unit: Option<f64>,
     /// Số lượng nến 1m tối đa lưu trữ trong Rolling Buffer RAM
@@ -327,6 +335,7 @@ impl Default for EngineConfig {
             initial_cash: 60.0,
             commission_rate: 0.0004,
             trading_leverage: 20.0,
+            risk_per_trade_pct: default_risk_per_trade_pct(),
             fractional_unit: Some(0.0001),
             max_live_mem_candles: 43_200, // [TODO-AUDIT-NEW-15] Chuẩn hóa 30 ngày mặc định (30 * 1440 nến 1m)
             historical_sync_days: 30,
@@ -377,6 +386,12 @@ impl EngineConfig {
         }
         if !self.trading_leverage.is_finite() || self.trading_leverage < 1.0 {
             return Err("trading_leverage must be finite and >= 1.0".to_string());
+        }
+        if !self.risk_per_trade_pct.is_finite()
+            || self.risk_per_trade_pct <= 0.0
+            || self.risk_per_trade_pct >= 1.0
+        {
+            return Err("risk_per_trade_pct must be finite and within (0.0, 1.0)".to_string());
         }
         if self.max_live_mem_candles < 1000 {
             return Err("max_live_mem_candles must be at least 1000 for MTF warmup".to_string());
@@ -543,5 +558,38 @@ mod tests {
         let engine_cfg = EngineConfig::default();
         let resolved = engine_cfg.resolve_resource_profile();
         assert!(resolved.validate().is_ok());
+    }
+
+    #[test]
+    fn test_engine_config_risk_per_trade_pct_default_validate_and_serde() {
+        let default_cfg = EngineConfig::default();
+        assert!((default_cfg.risk_per_trade_pct - 0.015).abs() < 1e-12);
+        assert!(default_cfg.validate().is_ok());
+
+        for invalid in [0.0, -0.01, 1.0, 1.5, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad = EngineConfig::default();
+            bad.risk_per_trade_pct = invalid;
+            assert!(bad.validate().is_err(), "risk_per_trade_pct={} must fail validation", invalid);
+        }
+
+        for valid in [0.001, 0.015, 0.25, 0.99] {
+            let mut ok = EngineConfig::default();
+            ok.risk_per_trade_pct = valid;
+            assert!(ok.validate().is_ok(), "risk_per_trade_pct={} must pass validation", valid);
+        }
+
+        let partial_json = r#"{"initial_cash": 120.0, "trading_leverage": 10.0}"#;
+        let parsed: EngineConfig =
+            serde_json::from_str(partial_json).expect("partial EngineConfig JSON must deserialize");
+        assert!((parsed.initial_cash - 120.0).abs() < 1e-12);
+        assert!((parsed.trading_leverage - 10.0).abs() < 1e-12);
+        assert!((parsed.risk_per_trade_pct - 0.015).abs() < 1e-12);
+        assert!(parsed.validate().is_ok());
+
+        let empty_json = "{}";
+        let parsed_empty: EngineConfig =
+            serde_json::from_str(empty_json).expect("empty EngineConfig JSON must fallback to defaults");
+        assert!((parsed_empty.risk_per_trade_pct - 0.015).abs() < 1e-12);
+        assert!(parsed_empty.validate().is_ok());
     }
 }

@@ -199,6 +199,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         historical_sync_days: 30,
         buffer_padding_bars: 200,
         opt_num_threads: 4,
+        risk_per_trade_pct: 0.015,
     };
 
     let live_engine = ExecutionEngineFactory::create_live(

@@ -480,6 +480,18 @@ impl AssetSpec {
                 }
             })
         });
+        if let Some(raw_tp) = tp_price {
+            if rounded_tp.is_none() {
+                tracing::warn!(
+                    "⚠️ [{}] TP ({}) bị hạ xuống None sau làm tròn theo tick_size {} hoặc sai phía so với exec_price ({}, is_long={})",
+                    self.asset_key.symbol,
+                    raw_tp,
+                    self.tick_size,
+                    exec_price,
+                    is_long
+                );
+            }
+        }
 
         PreparedEntryResult::Approved(PreparedEntryOrder {
             exec_price,
@@ -488,6 +500,59 @@ impl AssetSpec {
             tp_price: rounded_tp,
             est_entry_fee: effective_notional * fee_rate,
         })
+    }
+
+    /// Tính giá trị danh nghĩa tối thiểu hiệu dụng để mở lệnh sạch trên sàn (`USD`),
+    /// gồm mức tối thiểu sàn `min_effective_notional(ref_price)` cộng đệm `1` bước làm tròn
+    /// khối lượng lệnh Market (`effective_step_size(true)`) và dự phòng phí mở lệnh
+    /// `* (1.0 + leverage.max(1.0) * fee_rate)`, loại bỏ hoàn toàn hệ số ma thuật `* 1.05`.
+    pub fn min_effective_order_usd(
+        &self,
+        ref_price: f64,
+        leverage: f64,
+        fee_override: Option<f64>,
+    ) -> f64 {
+        let raw_min = self.min_effective_notional(ref_price);
+        if !raw_min.is_finite() || raw_min <= 0.0 {
+            return 0.0;
+        }
+        let fee_rate = fee_override
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or_else(|| {
+                if self.taker_fee.is_finite() && self.taker_fee >= 0.0 {
+                    self.taker_fee
+                } else {
+                    0.0
+                }
+            });
+        let eff_leverage = if leverage.is_finite() {
+            leverage.max(1.0)
+        } else {
+            1.0
+        };
+        let unit_notional = if ref_price.is_finite()
+            && ref_price > 0.0
+            && self.contract_size.is_finite()
+            && self.contract_size > 0.0
+            && self.quote_to_account_rate.is_finite()
+            && self.quote_to_account_rate > 0.0
+        {
+            ref_price * self.contract_size * self.quote_to_account_rate
+        } else {
+            0.0
+        };
+        let step = self.effective_step_size(true);
+        let step_cushion = if step.is_finite() && step > 0.0 && unit_notional.is_finite() && unit_notional > 0.0 {
+            step * unit_notional
+        } else {
+            0.0
+        };
+        let order_usd = (raw_min + step_cushion) * (1.0 + eff_leverage * fee_rate);
+        if order_usd.is_finite() && order_usd > 0.0 {
+            order_usd
+        } else {
+            0.0
+        }
     }
 
     /// Tính giá trị danh nghĩa tối thiểu hiệu dụng (quy về đơn vị tiền tệ ví tài khoản)
@@ -728,5 +793,67 @@ mod tests {
             coarse_spec.prepare_entry_order(true, 100.0, 1.0, 100.2, Some(100.1), None, 20.0, true, None),
             PreparedEntryResult::Vetoed { .. }
         ));
+    }
+
+    #[test]
+    fn test_min_effective_order_usd_and_tp_rounding_drop() {
+        // 1. Trả về 0.0 nếu min_effective_notional <= 0.0 hoặc non-finite
+        let zero_min_spec = AssetSpec {
+            min_notional: 0.0,
+            min_qty: 0.0,
+            ..AssetSpec::for_unit_test("ZERO")
+        };
+        assert_eq!(zero_min_spec.min_effective_order_usd(100.0, 20.0, None), 0.0);
+        assert_eq!(zero_min_spec.min_effective_order_usd(f64::NAN, 20.0, None), 0.0);
+
+        let nan_min_spec = AssetSpec {
+            min_notional: f64::NAN,
+            min_qty: 0.0,
+            ..AssetSpec::for_unit_test("NANMIN")
+        };
+        assert_eq!(nan_min_spec.min_effective_order_usd(100.0, 20.0, None), 0.0);
+
+        // 2. Bù 1 bước market_lot_step_size + phí mở lệnh theo đòn bẩy, đủ qua prepare_entry_order
+        let mut spec = AssetSpec::for_unit_test("SOLUSDT");
+        spec.tick_size = 0.01;
+        spec.step_size = 0.001;
+        spec.market_lot_step_size = Some(0.1);
+        spec.min_qty = 0.1;
+        spec.min_notional = 5.0;
+        spec.taker_fee = 0.0004;
+
+        // raw_min = max(5.0, 0.1 * 100) = 10.0; step_cushion = 0.1 * 100 = 10.0; lev = 20x, fee = 0.0004
+        // expected = (10.0 + 10.0) * (1.0 + 20.0 * 0.0004) = 20.16
+        let order_usd = spec.min_effective_order_usd(100.0, 20.0, None);
+        assert!((order_usd - 20.16).abs() < 1e-9);
+
+        let order_usd_override = spec.min_effective_order_usd(100.0, 20.0, Some(0.001));
+        assert!((order_usd_override - 20.4).abs() < 1e-9);
+
+        // Đảm bảo mức min_effective_order_usd vượt qua prepare_entry_order sạch sẽ (không bị veto vì floor/fee)
+        let budget = order_usd / 20.0;
+        assert!(matches!(
+            spec.prepare_entry_order(true, budget, 1.0, 100.0, Some(98.0), None, 20.0, true, None),
+            PreparedEntryResult::Approved(_)
+        ));
+
+        // leverage < 1.0 hoặc NaN được clamp về 1.0
+        let order_usd_lev1 = spec.min_effective_order_usd(100.0, 0.5, None);
+        assert!((order_usd_lev1 - 20.0 * (1.0 + 0.0004)).abs() < 1e-9);
+
+        // 3. Risk M4: TP trùng exec_price sau làm tròn hoặc sai phía bị hạ sạch về None mà không chặn entry
+        let res_tp_rounded_to_entry =
+            spec.prepare_entry_order(true, 100.0, 1.0, 100.0, Some(98.0), Some(100.004), 20.0, true, None);
+        match res_tp_rounded_to_entry {
+            PreparedEntryResult::Approved(prep) => assert_eq!(prep.tp_price, None),
+            other => panic!("Expected Approved with tp_price=None, got {:?}", other),
+        }
+
+        let res_tp_wrong_side =
+            spec.prepare_entry_order(true, 100.0, 1.0, 100.0, Some(98.0), Some(99.0), 20.0, true, None);
+        match res_tp_wrong_side {
+            PreparedEntryResult::Approved(prep) => assert_eq!(prep.tp_price, None),
+            other => panic!("Expected Approved with tp_price=None, got {:?}", other),
+        }
     }
 }

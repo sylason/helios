@@ -329,6 +329,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         historical_sync_days: HISTORICAL_SYNC_DAYS as u64,
         buffer_padding_bars: BUFFER_PADDING_BARS,
         opt_num_threads: 4,
+        risk_per_trade_pct: RISK_PER_TRADE_PCT,
     };
 
     let actor = AssetActor::new(
