@@ -182,8 +182,8 @@ mod tests {
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
         assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
-        assert_eq!(RiskManagementConfig::DNA_WIDTH, 5);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
+        assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 22);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
         assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.bbands_momentum.timeframe < config.indicators.macro_timeframe);
@@ -196,9 +196,8 @@ mod tests {
         assert!((config.risk_management.risk_base.sl_ceiling_atr_mult - 5.0).abs() < 1e-12);
         assert!((config.risk_management.risk_base.max_sl_price_pct - 0.05).abs() < 1e-12);
         assert!((config.risk_management.stop_management.sl_buffer_atr - 0.50).abs() < 1e-12);
-        assert!((config.risk_management.stop_management.start_buffer_r - 1.50).abs() < 1e-12);
-        assert!((config.risk_management.stop_management.buffer_floor_r - 0.50).abs() < 1e-12);
-        assert!((config.risk_management.stop_management.scale_r - 4.00).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.arm_r - 1.80).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.trail_buffer_r - 1.00).abs() < 1e-12);
         assert!(config.risk_management.stop_management.max_stagnant_hold_mins > 0.0);
         assert!((config.risk_management.stop_management.base_sl_atr - 2.0).abs() < 1e-12);
     }
@@ -269,11 +268,11 @@ mod tests {
         assert_eq!(BbandsMomentumParams::DNA_WIDTH, 3);
         assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
         assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
-        assert_eq!(RiskStopParams::DNA_WIDTH, 5);
-        assert_eq!(RiskManagementConfig::DNA_WIDTH, 5);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 3);
+        assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 22);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
@@ -319,24 +318,23 @@ mod tests {
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_breakout_extension_atr"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_flow_dir"));
         assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.sl_buffer_atr"));
-        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.start_buffer_r"));
-        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.buffer_floor_r"));
-        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.scale_r"));
-        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.max_stagnant_hold_mins"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.arm_r"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.trail_buffer_r"));
+        // TODO(Exp-ZOff): max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập T2-B
+        assert!(!root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.max_stagnant_hold_mins"));
     }
 
     #[test]
     fn test_risk_stop_params_true_float_dna_ranges() {
         let stop_defs = RiskStopParams::parameter_defs();
         assert_eq!(stop_defs.len(), RiskStopParams::DNA_WIDTH);
-        assert_eq!(RiskStopParams::DNA_WIDTH, 5);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         let expected = [
             ("sl_buffer_atr", 0.10, 2.00),
-            ("start_buffer_r", 1.00, 2.50),
-            ("buffer_floor_r", 0.30, 1.00),
-            ("scale_r", 2.50, 12.00),
-            ("max_stagnant_hold_mins", 15.0, 720.0),
+            ("arm_r", 1.00, 3.00),
+            ("trail_buffer_r", 0.50, 2.20),
         ];
+        assert!(!stop_defs.iter().any(|(k, _)| k == "max_stagnant_hold_mins"));
         for (field, exp_min, exp_max) in expected {
             let def = stop_defs.iter().find(|(k, _)| k == field).unwrap();
             match &def.1 {
@@ -566,11 +564,10 @@ mod tests {
             "dynamic_tp_min_gain_pct": 0.002
         });
         let parsed: RiskStopParams = serde_json::from_value(legacy_stop_json).unwrap();
-        assert_eq!(RiskStopParams::DNA_WIDTH, 5);
+        assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         assert!((parsed.sl_buffer_atr - 0.50).abs() < 1e-12);
-        assert!((parsed.start_buffer_r - 1.50).abs() < 1e-12);
-        assert!((parsed.buffer_floor_r - 0.50).abs() < 1e-12);
-        assert!((parsed.scale_r - 4.00).abs() < 1e-12);
+        assert!((parsed.arm_r - 1.80).abs() < 1e-12);
+        assert!((parsed.trail_buffer_r - 1.00).abs() < 1e-12);
         assert!((parsed.max_stagnant_hold_mins - 240.0).abs() < 1e-12);
         assert!((parsed.base_sl_atr - 2.0).abs() < 1e-12);
 

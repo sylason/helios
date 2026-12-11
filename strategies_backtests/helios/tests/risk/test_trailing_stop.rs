@@ -83,107 +83,92 @@ fn test_resolve_one_r_immutable_policy_and_fallbacks() {
 }
 
 #[test]
-fn test_g1_plus_target_sl_dist_smooth_curve_dead_zone_and_monotonicity() {
+fn test_t2b_armed_chandelier_holds_sub_arm_protects_net_be_and_is_monotonic() {
     let one_r = 5.0;
-    let net_be = 1.0; // Vùng chết lỗ phí [0, 1.0)
-    let start = 1.50;
-    let floor = 0.50;
-    let scale = 4.00;
+    let net_be = 1.0;
 
-    // 1. Khi peak chưa đủ kéo raw_dist > -1R (ví dụ peak_dist = 1.0 -> 0.2R, active_buf ≈ 1.451 -> raw_dist ≈ -6.25 <= -5.0)
-    assert!(
-        RiskManager::calculate_g1_plus_target_sl_dist(1.0, one_r, net_be, start, floor, scale).is_none()
+    // 1. Pha 0 (peak_r < arm_r): giữ nguyên -1R (Hold), tuyệt đối KHÔNG kéo SL vào vùng lỗ (-1R, Net_BE).
+    for peak_dist in [1.0, 3.0, 6.5, 8.99] {
+        assert!(
+            RiskManager::calculate_t2b_target_sl_dist(peak_dist, one_r, net_be, 1.80, 1.00).is_none(),
+            "peak_dist={} (< 1.8R * 5 = 9.0) phải giữ nguyên -1R!",
+            peak_dist
+        );
+    }
+
+    // 2. Khi trail_buffer_r >= arm_r (arm=1.80, trail=2.00):
+    //    Tại peak=9.0 (+1.8R): raw = 9.0 - 10.0 = -1.0 -> nâng về sàn Net_BE = +1.0!
+    //    Tại peak=12.5 (+2.5R): raw = 12.5 - 10.0 = +2.5 >= +1.0 -> trả +2.5!
+    assert_eq!(
+        RiskManager::calculate_t2b_target_sl_dist(9.0, one_r, net_be, 1.80, 2.00),
+        Some(net_be)
+    );
+    assert_eq!(
+        RiskManager::calculate_t2b_target_sl_dist(12.5, one_r, net_be, 1.80, 2.00),
+        Some(2.5)
     );
 
-    // 2. M3: Xóa "khoảng chết -1R": tại peak = 3.0 (0.6R), active_buf ≈ 1.3607 -> raw_dist ≈ -3.8035 > -5.0!
-    //    SL bắt đầu nhích mượt từ -1R lên sát entry, và active_buffer_r nằm gọn trong [floor, start].
-    let (d_06r, buf_06r) =
-        RiskManager::calculate_g1_plus_target_sl_dist(3.0, one_r, net_be, start, floor, scale)
-            .expect("0.6R phải bắt đầu nhấc SL khỏi -1R");
-    assert!(buf_06r >= floor && buf_06r <= start);
-    assert!(d_06r > -one_r && d_06r < 0.0);
+    // 3. Khi trail_buffer_r < arm_r (arm=1.80, trail=0.80):
+    //    Tại peak=9.0 (+1.8R): khóa ngay max(Net_BE, 9.0 - 4.0) = +5.0 (+1.0R)!
+    assert_eq!(
+        RiskManager::calculate_t2b_target_sl_dist(9.0, one_r, net_be, 1.80, 0.80),
+        Some(5.0)
+    );
 
-    // 3. M3: Vùng chết lỗ phí [0, net_be_dist): tại peak = 6.5 (1.3R), raw_dist ≈ +0.387 nằm trong [0, 1.0)
-    //    -> PHẢI trả -1e-9 (neo ngay sát dưới entry, không đỗ trong vùng âm phí và không nhảy vọt lên +1.0)!
-    let (d_dead, buf_dead) =
-        RiskManager::calculate_g1_plus_target_sl_dist(6.5, one_r, net_be, start, floor, scale)
-            .expect("Trong vùng [0, net_be) phải trả -1e-9");
-    assert!(buf_dead >= floor && buf_dead <= start);
-    assert!((d_dead - (-1e-9_f64)).abs() < 1e-12);
-
-    // 4. Vượt vùng chết: tại peak = 8.0 (1.6R), raw_dist ≈ +1.648 >= 1.0 -> vượt qua Net BE vào vùng lãi ròng!
-    let (d_profit, buf_profit) =
-        RiskManager::calculate_g1_plus_target_sl_dist(8.0, one_r, net_be, start, floor, scale)
-            .expect("Vượt net_be phải trả thẳng mức khóa lãi");
-    assert!(d_profit >= net_be && buf_profit < buf_dead);
-
-    // 5. Đơn điệu không giảm trên toàn miền (không bao giờ thụt lùi khi peak tăng)
-    let mut prev = -one_r;
-    for k in 1..=200 {
+    // 4. Đơn điệu không giảm và không bao giờ nằm trong vùng âm (< net_be) sau khi đã arm
+    let mut prev = net_be;
+    for k in 18..=200 {
         let peak = (k as f64) * 0.5;
-        if let Some((curr, buf)) =
-            RiskManager::calculate_g1_plus_target_sl_dist(peak, one_r, net_be, start, floor, scale)
-        {
-            assert!(buf >= floor - 1e-12 && buf <= start + 1e-12);
-            assert!(curr >= prev - 1e-12, "Vi phạm đơn điệu tại peak={}: curr={} < prev={}", peak, curr, prev);
-            assert!(!(0.0..net_be).contains(&curr), "Vi phạm vùng chết [0, net_be) tại peak={}: curr={}", peak, curr);
-            prev = curr;
-        }
+        let curr = RiskManager::calculate_t2b_target_sl_dist(peak, one_r, net_be, 1.80, 1.00)
+            .expect("Đã vượt arm_r=1.8R phải luôn trả Some(>= net_be)");
+        assert!(curr >= net_be - 1e-12, "Không được thấp hơn net_be tại peak={}", peak);
+        assert!(curr >= prev - 1e-12, "Vi phạm đơn điệu tại peak={}: {} < {}", peak, curr, prev);
+        prev = curr;
     }
 }
 
 #[test]
-fn test_g1_plus_smooth_ratchet_empty_sensors_and_tp_clamp() {
+fn test_t2b_holds_below_arm_pure_ratchet_empty_sensors_and_tp_clamp() {
     let len = 10;
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
     config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // friction = 0.1% -> net_be = 0.10, min_sl_dist = 0.10
-    config.risk_management.stop_management.start_buffer_r = 1.50;
-    config.risk_management.stop_management.buffer_floor_r = 0.50;
-    config.risk_management.stop_management.scale_r = 4.00;
+    config.risk_management.stop_management.arm_r = 1.80;
+    config.risk_management.stop_management.trail_buffer_r = 1.00;
 
-    // M3: Không phụ thuộc sensors.atr_sl hay matrix.chaos_index khi trade có initial_sl!
     let empty_sensors = HeliosSensors::default();
     let empty_matrix = MarketMatrixV3::default();
 
-    // 1. M3: Smooth lift từ -1R (entry=100, init_sl=95 => 1R=5, peak=103 => +0.6R, close=102.5)
-    //    Dù mới +0.6R, SL nâng mượt từ 95 lên ~96.196 (không Dead Gap -1R) dù sensors rỗng!
-    let dv_lift = DataView::new(make_bar_cache(len, 103.0, 99.0, 102.5));
-    let mut act_lift = SmallVec::new();
-    let trade_lift = make_trade(1, 1.0, 100.0, 95.0, 95.0, None, 103.0, 2, 9, Some("MOMENTUM_IGN"));
-    let trades_lift = vec![trade_lift];
-    let mut tick_lift = TickContext {
+    // 1. Pha 0 (+0.6R và +1.2R < arm_r=1.80): GIỮ NGUYÊN -1R (actions rỗng), KHÔNG bóp SL trong vùng âm!
+    let dv_sub_arm = DataView::new(make_bar_cache(len, 106.0, 99.0, 105.0));
+    let mut act_sub_arm = SmallVec::new();
+    let trade_sub_arm = make_trade(1, 1.0, 100.0, 95.0, 95.0, None, 106.0, 2, 9, Some("MOMENTUM_IGN"));
+    let trades_sub_arm = vec![trade_sub_arm];
+    let mut tick_sub_arm = TickContext {
         i: 9,
         equity: 1000.0,
-        data_view: &dv_lift,
+        data_view: &dv_sub_arm,
         indicator_manager: &im,
-        trades: &trades_lift,
+        trades: &trades_sub_arm,
         last_closed_trade: None,
-        actions: &mut act_lift,
+        actions: &mut act_sub_arm,
         position: Position::default(),
     };
-    RiskManager::manage_trailing_stop(&config, &empty_matrix, &mut tick_lift, &empty_sensors, false);
-    let expected_lift_buf = 0.50 + 1.00 * (-0.6_f64 / 4.0).exp();
-    let expected_lift_sl = 103.0 - expected_lift_buf * 5.0;
-    match act_lift.first() {
-        Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), new_tp_price: None, .. }) => {
-            assert!((*sl - expected_lift_sl).abs() < 1e-6, "0.6R phải nâng SL mượt lên {:.4}, nhận {:.4}", expected_lift_sl, sl);
-        }
-        other => panic!("Kỳ vọng UpdateTradeSlTp({:.4}) với sensors rỗng, nhận {:?}", expected_lift_sl, other),
-    }
+    RiskManager::manage_trailing_stop(&config, &empty_matrix, &mut tick_sub_arm, &empty_sensors, false);
+    assert!(act_sub_arm.is_empty(), "+1.2R (< arm_r=1.80R) phải Hold giữ nguyên -1R!");
 
-    // 2. M5: Pure Monotonic Ratchet (đã gỡ Guard 4 0.05*ATR) -> bước tiến nhỏ 0.01 (> 1e-12) vẫn cập nhật mượt!
-    let dv_1_5r = DataView::new(make_bar_cache(len, 107.5, 104.0, 107.0));
-    let expected_1_5r_buf = 0.50 + 1.00 * (-1.5_f64 / 4.0).exp();
-    let expected_1_5r_sl = 107.5 - expected_1_5r_buf * 5.0;
+    // 2. Pha 1 + Pure Monotonic Ratchet: peak=110 (+2.0R >= arm_r=1.80R) -> SL = max(100.10, 110 - 5) = 105.00
+    //    Bước tiến nhỏ 0.01 (> 1e-12) vẫn cập nhật mượt!
+    let dv_2r = DataView::new(make_bar_cache(len, 110.0, 104.0, 109.0));
+    let expected_2r_sl = 105.0;
     let mut act_micro_step = SmallVec::new();
-    let trade_micro = make_trade(2, 1.0, 100.0, 95.0, expected_1_5r_sl - 0.01, None, 107.5, 2, 9, Some("MOMENTUM_IGN"));
+    let trade_micro = make_trade(2, 1.0, 100.0, 95.0, expected_2r_sl - 0.01, None, 110.0, 2, 9, Some("MOMENTUM_IGN"));
     let trades_micro = vec![trade_micro];
     let mut tick_micro = TickContext {
         i: 9,
         equity: 1000.0,
-        data_view: &dv_1_5r,
+        data_view: &dv_2r,
         indicator_manager: &im,
         trades: &trades_micro,
         last_closed_trade: None,
@@ -193,9 +178,9 @@ fn test_g1_plus_smooth_ratchet_empty_sensors_and_tp_clamp() {
     RiskManager::manage_trailing_stop(&config, &empty_matrix, &mut tick_micro, &empty_sensors, false);
     match act_micro_step.first() {
         Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => {
-            assert!((*sl - expected_1_5r_sl).abs() < 1e-9, "M5: Bước tiến nhỏ 0.01 phải cập nhật SL mượt không bị nén Guard 4!");
+            assert!((*sl - expected_2r_sl).abs() < 1e-9, "T2-B: Bước tiến nhỏ 0.01 phải cập nhật SL lên 105.0, nhận {}", sl);
         }
-        other => panic!("M5: Kỳ vọng UpdateTradeSlTp cho bước tiến 0.01, nhận {:?}", other),
+        other => panic!("T2-B: Kỳ vọng UpdateTradeSlTp(105.0), nhận {:?}", other),
     }
 
     // 3. M4: TP Distance Guard trong evaluate_trailing_stop_o1 & manage_trailing_stop:
@@ -252,9 +237,8 @@ fn test_guard1_exchange_clamp_and_monotonic_ratchet_symmetry() {
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
     config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // min_sl_dist = 0.10
-    config.risk_management.stop_management.start_buffer_r = 1.50;
-    config.risk_management.stop_management.buffer_floor_r = 0.50;
-    config.risk_management.stop_management.scale_r = 4.00;
+    config.risk_management.stop_management.arm_r = 1.80;
+    config.risk_management.stop_management.trail_buffer_r = 1.00;
 
     let sensors = HeliosSensors::default();
     let matrix = MarketMatrixV3::default();
@@ -346,13 +330,13 @@ fn test_guard1_exchange_clamp_and_monotonic_ratchet_symmetry() {
 #[test]
 fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
     let len = 10;
-    let raw_cache = make_bar_cache(len, 108.0, 103.0, 107.5); // +1.6R trên entry=100, 1R=5
+    let raw_cache = make_bar_cache(len, 110.0, 103.0, 109.5); // +2.0R >= arm_r=1.80R trên entry=100, 1R=5
     let dv = DataView::new(raw_cache);
     let im = IndicatorManager::new();
     let sensors = HeliosSensors::default();
     let matrix = MarketMatrixV3::default();
 
-    let trade = make_trade(1, 1.0, 100.0, 95.0, 95.0, None, 108.0, 2, 9, Some("MOMENTUM_IGN"));
+    let trade = make_trade(1, 1.0, 100.0, 95.0, 95.0, None, 110.0, 2, 9, Some("MOMENTUM_IGN"));
     let trades = vec![trade];
 
     let mut sl_results = Vec::new();
@@ -361,9 +345,8 @@ fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
         config.risk_management.risk_base.leverage = lev;
         config.risk_management.risk_base.taker_fee_rate = 0.0004;
         config.risk_management.risk_base.slippage_allowance_pct = 0.0002;
-        config.risk_management.stop_management.start_buffer_r = 1.50;
-        config.risk_management.stop_management.buffer_floor_r = 0.50;
-        config.risk_management.stop_management.scale_r = 4.00;
+        config.risk_management.stop_management.arm_r = 1.80;
+        config.risk_management.stop_management.trail_buffer_r = 1.00;
 
         let mut actions = SmallVec::new();
         let mut tick = TickContext {
@@ -379,7 +362,7 @@ fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
         RiskManager::manage_trailing_stop(&config, &matrix, &mut tick, &sensors, false);
         match actions.first() {
             Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => sl_results.push(*sl),
-            other => panic!("Lev {}x phải cập nhật G1+ SL, nhận {:?}", lev, other),
+            other => panic!("Lev {}x phải cập nhật T2-B SL, nhận {:?}", lev, other),
         }
     }
 

@@ -56,6 +56,7 @@ fn make_trade(
 }
 
 #[test]
+#[ignore = "Exp-ZOff: Zombie CloseStagnant tạm tắt để cô lập G1+"]
 fn test_stagnant_time_stop_counts_from_entry_and_spares_net_profit() {
     let len = 100;
     let im = IndicatorManager::new();
@@ -155,15 +156,14 @@ fn test_stagnant_spares_profitable_runner_for_g1_plus() {
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
     config.risk_management.stop_management.max_stagnant_hold_mins = 60.0;
-    config.risk_management.stop_management.start_buffer_r = 1.50;
-    config.risk_management.stop_management.buffer_floor_r = 0.50;
-    config.risk_management.stop_management.scale_r = 4.00;
+    config.risk_management.stop_management.arm_r = 1.80;
+    config.risk_management.stop_management.trail_buffer_r = 1.00;
 
     let sensors = HeliosSensors::default();
     let matrix = MarketMatrixV3::default();
 
-    // Siêu sóng (entry=100, 1R=5, peak=120 => 4.0R), đi ngang 80 phút quanh 119.0
-    // Không đóng Stagnant và giao cho G1+ Trailing SL tính toán trực tiếp (không có zombie_tighten)
+    // Siêu sóng (entry=100, 1R=5, peak=120 => 4.0R >= arm_r 1.80R), đi ngang 80 phút quanh 119.0
+    // Không đóng Stagnant và giao cho T2-B Trailing SL: 120.0 - 1.00 * 5.0 = 115.0
     let dv = DataView::new(make_cache(len, 119.5, 118.5, 119.0));
     let mut actions = SmallVec::new();
     let trade_mega = make_trade(3, 1.0, 100.0, 95.0, 107.0, 120.0, 10, 25, "MOMENTUM_IGN");
@@ -181,17 +181,17 @@ fn test_stagnant_spares_profitable_runner_for_g1_plus() {
     RiskManager::manage_trailing_stop(&config, &matrix, &mut tick, &sensors, false);
 
     assert!(!actions.iter().any(|a| matches!(a, Action::ClosePosition { .. })), "Siêu sóng đang lãi ròng phải được miễn Stagnant!");
-    let expected_buf = 0.50 + (1.50 - 0.50) * (-4.0_f64 / 4.0).exp();
-    let expected_sl = 120.0 - expected_buf * 5.0;
+    let expected_sl = 120.0 - 1.00 * 5.0;
     match actions.first() {
         Some(Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. }) => {
-            assert!((*sl - expected_sl).abs() < 1e-6, "Phải để G1+ kéo SL lên {:.4}, nhận {:.4}", expected_sl, sl);
+            assert!((*sl - expected_sl).abs() < 1e-6, "Phải để T2-B kéo SL lên {:.4}, nhận {:.4}", expected_sl, sl);
         }
-        other => panic!("Kỳ vọng UpdateTradeSlTp({:.4}) từ G1+, nhận {:?}", expected_sl, other),
+        other => panic!("Kỳ vọng UpdateTradeSlTp({:.4}) từ T2-B, nhận {:?}", expected_sl, other),
     }
 }
 
 #[test]
+#[ignore = "Exp-ZOff: Zombie CloseStagnant tạm tắt để cô lập G1+"]
 fn test_zombie_real_minutes_consistency_between_1m_and_15m_base_timeframes() {
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
@@ -284,6 +284,7 @@ fn test_zombie_real_minutes_consistency_between_1m_and_15m_base_timeframes() {
 }
 
 #[test]
+#[ignore = "Exp-ZOff: Zombie CloseStagnant tạm tắt để cô lập G1+"]
 fn test_5d3_weekend_gap_and_live_bridge_timestamp_bar_counting() {
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();

@@ -5,12 +5,17 @@
 //! Tầng quan sát và kiểm toán toàn diện cho Helios Core V3:
 //! - `cards`: Định dạng thẻ kiểm toán quyết định phê duyệt (`format_approved_card`) và thẻ từ chối (`format_veto_card`).
 //! - `defense_ledger`: Sổ cái tích lũy và kiểm toán Ma Trận 3 Tầng Phòng Thủ Vốn.
+//! - `dna_snapshot`: Giải mã và định dạng tự động toàn bộ gene DNA đang mở (Zero-Maintenance).
 
 pub mod cards;
 pub mod defense_ledger;
+pub mod dna_snapshot;
 
 pub use cards::DecisionCardFormatter;
 pub use defense_ledger::DefenseLedger;
+pub use dna_snapshot::{
+    format_active_dna_log_lines, resolve_active_dna_fields, ActiveDnaField,
+};
 
 use crate::arbiter::eligibility::is_scanner_eligible_for_regime;
 use crate::arbiter::ActiveScanners;

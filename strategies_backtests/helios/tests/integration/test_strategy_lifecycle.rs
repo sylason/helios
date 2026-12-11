@@ -81,7 +81,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 24, "V1-C: DNA_WIDTH phải là 24!");
+    assert_eq!(width, 22, "V1-C + Exp-ZOff + T2-B: DNA_WIDTH phải là 22!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
@@ -154,14 +154,16 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
     }
-    // 🛡️ Sprint 1 Risk (M2 + M3 + M5): 5 gen Float thực (step = None) trong RiskStopParams
-    let expected_risk_stop_genes: [(&str, f64, f64); 5] = [
+    // 🛡️ Sprint 1 Risk (M2 + T2-B) + Exp-ZOff: 3 gen Float thực (step = None) trong RiskStopParams
+    let expected_risk_stop_genes: [(&str, f64, f64); 3] = [
         ("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00),
-        ("risk_management.stop_management.start_buffer_r", 1.00, 2.50),
-        ("risk_management.stop_management.buffer_floor_r", 0.30, 1.00),
-        ("risk_management.stop_management.scale_r", 2.50, 12.00),
-        ("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0),
+        ("risk_management.stop_management.arm_r", 1.00, 3.00),
+        ("risk_management.stop_management.trail_buffer_r", 0.50, 2.20),
     ];
+    assert!(
+        !defs.iter().any(|(name, _)| name.ends_with("risk_management.stop_management.max_stagnant_hold_mins")),
+        "Exp-ZOff: max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập G1+!"
+    );
     for (suffix, exp_min, exp_max) in expected_risk_stop_genes {
         let def = defs
             .iter()
@@ -238,7 +240,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    assert_eq!(width, 24, "DNA_WIDTH phải là 24 chiều sau V1-C!");
+    assert_eq!(width, 22, "DNA_WIDTH phải là 22 chiều sau V1-C + Exp-ZOff + T2-B!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -368,10 +370,9 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.max_breakout_extension_atr", 1.80, 5.40, None);
     check_range("tactical_sniper.momentum.min_flow_dir", -0.80, 0.50, None);
     check_range("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00, None);
-    check_range("risk_management.stop_management.start_buffer_r", 1.00, 2.50, None);
-    check_range("risk_management.stop_management.buffer_floor_r", 0.30, 1.00, None);
-    check_range("risk_management.stop_management.scale_r", 2.50, 12.00, None);
-    check_range("risk_management.stop_management.max_stagnant_hold_mins", 15.0, 720.0, None);
+    check_range("risk_management.stop_management.arm_r", 1.00, 3.00, None);
+    check_range("risk_management.stop_management.trail_buffer_r", 0.50, 2.20, None);
+    // TODO(Exp-ZOff): max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập G1+
     check_range("indicators.vol_z_score.lookback", 15.0, 300.0, Some(15.0));
     check_range("indicators.bbands_momentum.nbdev", 1.25, 3.00, None);
     check_range("indicators.atr_sl.period", 8.0, 60.0, Some(2.0));
@@ -594,7 +595,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 24, "Tổng DNA_WIDTH sau V1-C phải là 24 gen!");
+    assert_eq!(width, 22, "Tổng DNA_WIDTH sau V1-C + Exp-ZOff + T2-B phải là 22 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 
@@ -735,22 +736,16 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
             sm.sl_buffer_atr
         );
         assert!(
-            sm.start_buffer_r.is_finite() && (1.00..=2.50).contains(&sm.start_buffer_r),
-            "[{}] start_buffer_r ({}) phải nằm trong [1.00, 2.50]",
+            sm.arm_r.is_finite() && (1.00..=3.00).contains(&sm.arm_r),
+            "[{}] arm_r ({}) phải nằm trong [1.00, 3.00]",
             label,
-            sm.start_buffer_r
+            sm.arm_r
         );
         assert!(
-            sm.buffer_floor_r.is_finite() && (0.30..=1.00).contains(&sm.buffer_floor_r),
-            "[{}] buffer_floor_r ({}) phải nằm trong [0.30, 1.00]",
+            sm.trail_buffer_r.is_finite() && (0.50..=2.20).contains(&sm.trail_buffer_r),
+            "[{}] trail_buffer_r ({}) phải nằm trong [0.50, 2.20]",
             label,
-            sm.buffer_floor_r
-        );
-        assert!(
-            sm.scale_r.is_finite() && (2.50..=12.00).contains(&sm.scale_r),
-            "[{}] scale_r ({}) phải nằm trong [2.50, 12.00]",
-            label,
-            sm.scale_r
+            sm.trail_buffer_r
         );
         assert!(
             sm.max_stagnant_hold_mins.is_finite() && (15.0..=720.0).contains(&sm.max_stagnant_hold_mins),

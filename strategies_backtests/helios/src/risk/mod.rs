@@ -145,21 +145,19 @@ impl RiskManager {
     }
 
     #[inline]
-    pub fn calculate_g1_plus_target_sl_dist(
+    pub fn calculate_t2b_target_sl_dist(
         peak_dist: f64,
         one_r: f64,
         net_be_dist: f64,
-        start_buffer_r: f64,
-        buffer_floor_r: f64,
-        scale_r: f64,
-    ) -> Option<(f64, f64)> {
-        trailing::calculate_g1_plus_target_sl_dist(
+        arm_r: f64,
+        trail_buffer_r: f64,
+    ) -> Option<f64> {
+        trailing::calculate_t2b_target_sl_dist(
             peak_dist,
             one_r,
             net_be_dist,
-            start_buffer_r,
-            buffer_floor_r,
-            scale_r,
+            arm_r,
+            trail_buffer_r,
         )
     }
 

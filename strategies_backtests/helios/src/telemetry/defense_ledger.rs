@@ -110,6 +110,10 @@ pub struct DefenseLedger {
     pub observed_bars: usize,
     /// Số thanh nến thị trường đang ở pha xu hướng hợp lệ (`MarketRegime::Trending`)
     pub trending_bars: usize,
+    /// Số thanh nến xu hướng tăng (`MarketRegime::Trending` + `TrendDirection::Bullish`)
+    pub trending_bull_bars: usize,
+    /// Số thanh nến xu hướng giảm (`MarketRegime::Trending` + `TrendDirection::Bearish`)
+    pub trending_bear_bars: usize,
     /// Số thanh nến thị trường đang ở pha đi ngang hợp lệ (`MarketRegime::RangeBound`)
     pub range_bound_bars: usize,
     /// Số thanh nến thị trường đang ở vùng giao thời trung tính (`MarketRegime::Neutral`)
@@ -322,7 +326,17 @@ impl DefenseLedger {
             let regime_label = match gate_eval.regime {
                 MarketRegime::Trending => {
                     self.trending_bars += 1;
-                    Some("REGIME_TRENDING")
+                    match gate_eval.trend_direction {
+                        crate::types::TrendDirection::Bullish => {
+                            self.trending_bull_bars += 1;
+                            Some("REGIME_TRENDING_BULL")
+                        }
+                        crate::types::TrendDirection::Bearish => {
+                            self.trending_bear_bars += 1;
+                            Some("REGIME_TRENDING_BEAR")
+                        }
+                        crate::types::TrendDirection::Neutral => Some("REGIME_TRENDING"),
+                    }
                 }
                 MarketRegime::RangeBound => {
                     self.range_bound_bars += 1;
@@ -783,8 +797,8 @@ impl DefenseLedger {
         let total = self.observed_bars.max(1) as f64;
         format!(
             "\n📊 PHÂN BỔ REGIME GATEKEEPER ({} nến đã đánh giá):\n\
-             \x20 🟢 TRENDING     : {:>6} bars ({:>5.1}%)\n\
-             \x20 🔴 RANGE_BOUND  : {:>6} bars ({:>5.1}%)\n\
+             \x20 🟢 TRENDING     : {:>6} bars ({:>5.1}%) [Bull: {} ({:.1}%) | Bear: {} ({:.1}%)]\n\
+             \x20 🔵 RANGE_BOUND  : {:>6} bars ({:>5.1}%)\n\
              \x20 ⚖️ NEUTRAL      : {:>6} bars ({:>5.1}%)\n\
              \x20 🟠 CHAOS_WHIPSAW: {:>6} bars ({:>5.1}%)\n\
              \x20 ⚪ FLATLINE     : {:>6} bars ({:>5.1}%)\n\
@@ -793,6 +807,10 @@ impl DefenseLedger {
             self.observed_bars,
             self.trending_bars,
             self.trending_bars as f64 * 100.0 / total,
+            self.trending_bull_bars,
+            self.trending_bull_bars as f64 * 100.0 / total,
+            self.trending_bear_bars,
+            self.trending_bear_bars as f64 * 100.0 / total,
             self.range_bound_bars,
             self.range_bound_bars as f64 * 100.0 / total,
             self.neutral_bars,
@@ -1599,5 +1617,40 @@ mod tests {
             .check_hourly_heartbeat_with_mom(60, start_ts + 3_600_000, 2510.0, &eval_trending, 0.22, 0.41, None)
             .expect("Heartbeat phải phát sau 60 phút!");
         assert!(!hb_none.contains("MomSqz:"), "Actual: {}", hb_none);
+    }
+
+    #[test]
+    fn test_defense_ledger_splits_trending_bull_and_bear_zones() {
+        let mut ledger = DefenseLedger::new();
+        let eval_bull = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Trending,
+            trend_direction: crate::types::TrendDirection::Bullish,
+            ..Default::default()
+        };
+        let eval_bear = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Trending,
+            trend_direction: crate::types::TrendDirection::Bearish,
+            ..Default::default()
+        };
+
+        let _ = ledger.on_gatekeeper_tick(1, 60_000, &eval_bull);
+        let _ = ledger.on_gatekeeper_tick(2, 120_000, &eval_bull);
+        let _ = ledger.on_gatekeeper_tick(3, 180_000, &eval_bear);
+        let _ = ledger.on_gatekeeper_tick(4, 240_000, &GateEvaluation::default());
+
+        assert_eq!(ledger.trending_bars, 3);
+        assert_eq!(ledger.trending_bull_bars, 2);
+        assert_eq!(ledger.trending_bear_bars, 1);
+
+        let zones: Vec<GatekeeperZoneRecord> =
+            serde_json::from_str(&ledger.export_zones_json()).unwrap();
+        assert!(zones.iter().any(|z| z.reason == "REGIME_TRENDING_BULL" && z.start_bar == 1 && z.end_bar == 2));
+        assert!(zones.iter().any(|z| z.reason == "REGIME_TRENDING_BEAR" && z.start_bar == 3 && z.end_bar == 3));
+
+        let dist = ledger.format_regime_distribution();
+        assert!(dist.contains("Bull: 2"), "Actual: {}", dist);
+        assert!(dist.contains("Bear: 1"), "Actual: {}", dist);
     }
 }

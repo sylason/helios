@@ -120,7 +120,7 @@ impl Default for RiskBaseParams {
     }
 }
 
-/// 🛡️ CƠ CHẾ INITIAL SL & ĐỘNG CƠ TRAILING STOP G1+ O(1) (5 GEN DNA FLOAT THỰC TRỰC GIAO 100%)
+/// 🛡️ CƠ CHẾ INITIAL SL & ĐỘNG CƠ TRAILING STOP T2-B ARMED CHANDELIER O(1) (3 GEN DNA FLOAT THỰC)
 /// Không gắn `deny_unknown_fields` để JSON champion cũ deserialize an toàn.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct RiskStopParams {
@@ -134,32 +134,32 @@ pub struct RiskStopParams {
     pub sl_buffer_atr: f64,
 
     // =========================================================================
-    // 2. ĐỘNG CƠ TRAILING STOP G1+ O(1) THUẦN 1R (3 GEN - FLOAT THỰC)
+    // 2. ĐỘNG CƠ TRAILING STOP T2-B ARMED CHANDELIER O(1) THUẦN 1R (2 GEN - FLOAT THỰC)
     // =========================================================================
-    // TODO(Sprint-1-Verify): Động cơ G1+ 1 bộ 3 gen (bỏ split Trend/Reversion & bỏ chaos_tighten_strength).
-    // Cần kiểm chứng lại trên walk_forward_smart_seed / paper_forward_test sau Sprint 1-2-3.
+    // TODO(Sprint-1-Verify): Kiểm chứng T2-B (Pha 0 giữ nguyên -1R tới `arm_r`; Pha 1 `max(Net_BE, peak - trail_buffer_r * 1R)`)
+    // trên `walk_forward_smart_seed` / `paper_forward_test` (đang giữ `Exp-ZOff` cô lập Zombie).
     // TODO(Sprint-4+): Đánh giá lại có cần tách tham số riêng cho RangeOscillator / ClimaxReversal khi mở lại các scanner này.
-    /// 2. Hệ số đệm ban đầu theo 1R tại chân sóng (`peak_r = 0`, 1.00 -> 2.50 R, Float thực `step = None`)
-    #[dna(min = 1.00, max = 2.50)]
-    #[serde(default = "default_start_buffer_r")]
-    pub start_buffer_r: f64,
+    /// 2. Ngưỡng R kích hoạt Trailing SL (`1.00 -> 3.00 R`, Float thực `step = None`).
+    /// Khi `peak_r < arm_r`, giữ nguyên Initial SL `-1R`, tuyệt đối không dời SL vào vùng lỗ `(-1R, Net_BE)`.
+    #[dna(min = 1.00, max = 3.00)]
+    #[serde(default = "default_arm_r")]
+    pub arm_r: f64,
 
-    /// 3. Sàn đệm tối thiểu tiệm cận theo 1R khi sóng đi xa (`0.30 -> 1.00 R`, Float thực `step = None`)
-    #[dna(min = 0.30, max = 1.00)]
-    #[serde(default = "default_buffer_floor_r")]
-    pub buffer_floor_r: f64,
-
-    /// 4. Thang R điều tiết tốc độ co đệm hàm mũ (`2.50 -> 12.00 R`, Float thực `step = None`)
-    #[dna(min = 2.50, max = 12.00)]
-    #[serde(default = "default_scale_r")]
-    pub scale_r: f64,
+    /// 3. Khoảng đệm bám đỉnh theo 1R sau khi đã kích hoạt (`0.50 -> 2.20 R`, Float thực `step = None`).
+    /// Khi `trail_buffer_r >= arm_r`, SL dịch lên `Net_BE` tại điểm kích hoạt rồi mới bám đỉnh mượt;
+    /// khi `trail_buffer_r < arm_r`, SL khóa ngay phần lãi `arm_r - trail_buffer_r` tại điểm kích hoạt.
+    #[dna(min = 0.50, max = 2.20)]
+    #[serde(default = "default_trail_buffer_r")]
+    pub trail_buffer_r: f64,
 
     // =========================================================================
     // 3. GIẢI PHÓNG ZOMBIE THEO PHÚT THỰC (1 GEN - FLOAT THỰC)
     // =========================================================================
-    /// 5. Thời gian giao dịch thực tối đa kể từ lúc mở lệnh khi chưa vượt Net BE (`15 -> 720 phút`, Float thực `step = None`)
+    // TODO(Exp-ZOff): Tạm gắn #[dna(skip)] để cô lập T2-B Trailing SL và đánh giá thực trạng Trending
+    // khi không có Zombie CloseStagnant. Gỡ skip khi thiết kế lại Zombie.
+    /// Thời gian giao dịch thực tối đa kể từ lúc mở lệnh khi chưa vượt Net BE (`15 -> 720 phút`, Float thực `step = None`)
     /// Tính theo `elapsed_bars * base_bar_secs / 60.0` (nhất quán 1m/5m/15m và miễn nhiễm nghỉ cuối tuần 48h Forex/Chứng khoán).
-    #[dna(min = 15.0, max = 720.0)]
+    #[dna(skip)]
     #[serde(default = "default_max_stagnant_hold_mins", alias = "max_stagnant_hold_bars")]
     pub max_stagnant_hold_mins: f64,
 
@@ -176,9 +176,8 @@ impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
             sl_buffer_atr: default_risk_sl_buffer_atr(),
-            start_buffer_r: default_start_buffer_r(),
-            buffer_floor_r: default_buffer_floor_r(),
-            scale_r: default_scale_r(),
+            arm_r: default_arm_r(),
+            trail_buffer_r: default_trail_buffer_r(),
             max_stagnant_hold_mins: default_max_stagnant_hold_mins(),
             base_sl_atr: default_base_sl_atr(),
         }
@@ -186,8 +185,7 @@ impl Default for RiskStopParams {
 }
 
 fn default_risk_sl_buffer_atr() -> f64 { 0.50 }
-fn default_start_buffer_r() -> f64 { 1.50 }
-fn default_buffer_floor_r() -> f64 { 0.50 }
-fn default_scale_r() -> f64 { 4.00 }
+fn default_arm_r() -> f64 { 1.80 }
+fn default_trail_buffer_r() -> f64 { 1.00 }
 fn default_max_stagnant_hold_mins() -> f64 { 180.0 }
 fn default_base_sl_atr() -> f64 { 2.0 }

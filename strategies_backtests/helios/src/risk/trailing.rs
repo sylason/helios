@@ -26,14 +26,14 @@ pub struct TrailingEvalInput<'a> {
     pub stop_cfg: &'a RiskStopParams,
 }
 
-/// Kết quả đánh giá từ động cơ Trailing Stop `G1+` `O(1)`.
+/// Kết quả đánh giá từ động cơ Trailing Stop `T2-B` Armed Chandelier `O(1)`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TrailingAction {
     Hold,
     UpdateSl {
         new_sl: f64,
         one_r: f64,
-        active_buffer_r: f64,
+        trail_buffer_r: f64,
         peak_r: f64,
         guard1_clamped: bool,
     },
@@ -150,59 +150,45 @@ pub fn resolve_one_r(
     )
 }
 
-/// 📈 Động cơ Trailing SL `G1+` thuần `1R` (1 bộ 3 gen: `start_buffer_r`, `buffer_floor_r`, `scale_r`):
-/// - `active_buffer_r = floor + (start - floor) * exp(-peak_r / scale)`.
-/// - Trả về `Some((target_dist_from_entry, active_buffer_r))` (có thể âm trong `(-one_r, 0.0)`
-///   khi SL nhích mượt từ `-1R` lên sát `entry`, hoàn toàn triệt tiêu "khoảng chết -1R").
-/// - Chặn tuyệt đối vùng chết lỗ phí `[0, net_be_dist)`: giữ `-1e-9` ngay sát dưới `entry` cho đến khi
-///   công thức tự vượt qua `net_be_dist` (tránh đỗ trong vùng âm phí và tránh nhảy vọt `Guard 1`).
+/// 📈 Động cơ Trailing SL `T2-B` Armed Chandelier thuần `1R` (2 gen trực giao: `arm_r`, `trail_buffer_r`):
+/// - Pha 0 (`peak_r < arm_r`): Trả `None` (`Hold`), bảo toàn 100% khoảng thở `-1R` chống bị quét khi re-test vùng entry.
+/// - Pha 1 (`peak_r >= arm_r`): Bảo vệ tối thiểu từ `net_be_dist` trở lên: `max(net_be_dist, peak_dist - trail_buffer_r * one_r)`.
+///   Triệt tiêu hoàn toàn vùng kéo SL âm `(-1R, net_be_dist)`.
 #[inline]
-pub fn calculate_g1_plus_target_sl_dist(
+pub fn calculate_t2b_target_sl_dist(
     peak_dist: f64,
     one_r: f64,
     net_be_dist: f64,
-    start_buffer_r: f64,
-    buffer_floor_r: f64,
-    scale_r: f64,
-) -> Option<(f64, f64)> {
+    arm_r: f64,
+    trail_buffer_r: f64,
+) -> Option<f64> {
     if !(peak_dist.is_finite()
         && peak_dist > 0.0
         && one_r.is_finite()
         && one_r > 0.0
         && net_be_dist.is_finite()
         && net_be_dist >= 0.0
-        && start_buffer_r.is_finite()
-        && start_buffer_r > 0.0
-        && buffer_floor_r.is_finite()
-        && buffer_floor_r > 0.0
-        && scale_r.is_finite()
-        && scale_r > 0.0)
+        && arm_r.is_finite()
+        && arm_r > 0.0
+        && trail_buffer_r.is_finite()
+        && trail_buffer_r > 0.0)
     {
         return None;
     }
 
-    let floor = buffer_floor_r.clamp(0.05, 1.00);
-    let start = start_buffer_r.max(floor);
-    let scale = scale_r.max(0.50);
-
+    let safe_arm_r = arm_r.max(0.50);
+    let safe_trail_buf_r = trail_buffer_r.max(0.20);
     let peak_r = peak_dist / one_r;
-    let active_buffer_r = floor + (start - floor) * (-peak_r / scale).exp();
-    let mut raw_dist_from_entry = peak_dist - active_buffer_r * one_r;
 
-    if raw_dist_from_entry <= -one_r {
+    if peak_r < safe_arm_r {
         return None;
     }
 
-    // TODO(Sprint-1-Verify): Chặn vùng chết lỗ phí [0, net_be_dist) để SL không đỗ ở vùng âm phí
-    // và không ép nhảy vọt lên net_be_dist trước khi công thức G1+ tự vượt qua.
-    if raw_dist_from_entry >= 0.0 && raw_dist_from_entry < net_be_dist {
-        raw_dist_from_entry = -1e-9_f64;
-    }
-
-    Some((raw_dist_from_entry, active_buffer_r))
+    let raw_dist = peak_dist - safe_trail_buf_r * one_r;
+    Some(raw_dist.max(net_be_dist))
 }
 
-/// ⚡ Lõi hàm thuần `O(1)` đánh giá Trailing Stop `G1+` + 3 Chốt Bảo Vệ:
+/// ⚡ Lõi hàm thuần `O(1)` đánh giá Trailing Stop `T2-B` + Chốt Bảo Vệ:
 /// - Chốt 1 (`Stagnant Time-Stop`): chỉ đóng giải phóng vốn khi hết `max_stagnant_hold_mins` kể từ lúc mở lệnh
 ///   VÀ cả giá hiện tại lẫn `SL` hiện tại đều chưa vào vùng lãi ròng (`<= net_be_dist`).
 /// - Động cơ `G1+` thuần `1R` (không phụ thuộc `IndicatorManager`, `HeliosSensors` hay `MarketMatrixV3`).
@@ -233,6 +219,12 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
         return TrailingAction::Hold;
     };
 
+    // -------------------------------------------------------------------------
+    // CHỐT 1: STAGNANT TIME-STOP (đếm từ lúc mở lệnh, không đóng/siết lệnh đang lãi ròng)
+    // -------------------------------------------------------------------------
+    // TODO(Exp-ZOff): Tạm tắt nhánh đóng lệnh Zombie (CloseStagnant) để cô lập và thu thập bằng chứng sạch
+    // cho G1+ Trailing SL trong pha Trending. Mở lại block này khi đánh giá RangeBound / lệnh chết lâm sàng.
+    /*
     let current_dist = if input.is_long {
         current_price - entry
     } else {
@@ -240,9 +232,6 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     };
     let current_r = current_dist / one_r;
 
-    // -------------------------------------------------------------------------
-    // CHỐT 1: STAGNANT TIME-STOP (đếm từ lúc mở lệnh, không đóng/siết lệnh đang lãi ròng)
-    // -------------------------------------------------------------------------
     // TODO(Sprint-1-Verify): Kiểm chứng hành vi Stagnant Time-Stop đếm từ entry_time_ns / entry_bar
     // và điều kiện kép (current_dist <= net_be_dist && !sl_locked_in_net_profit) trên walk_forward_smart_seed.
     let max_hold_mins = if input.stop_cfg.max_stagnant_hold_mins.is_finite()
@@ -270,9 +259,10 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
             }
         }
     }
+    */
 
     // -------------------------------------------------------------------------
-    // ĐỘNG CƠ TRAILING SL G1+ THUẦN 1R
+    // ĐỘNG CƠ TRAILING SL T2-B ARMED CHANDELIER THUẦN 1R
     // -------------------------------------------------------------------------
     let peak_dist = if input.peak_price.is_finite() && input.peak_price > 0.0 {
         if input.is_long {
@@ -283,13 +273,13 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     } else {
         0.0
     };
-    let Some((target_dist, active_buffer_r)) = calculate_g1_plus_target_sl_dist(
+    let trail_buffer_r = input.stop_cfg.trail_buffer_r.max(0.20);
+    let Some(target_dist) = calculate_t2b_target_sl_dist(
         peak_dist,
         one_r,
         net_be_dist,
-        input.stop_cfg.start_buffer_r,
-        input.stop_cfg.buffer_floor_r,
-        input.stop_cfg.scale_r,
+        input.stop_cfg.arm_r,
+        trail_buffer_r,
     ) else {
         return TrailingAction::Hold;
     };
@@ -340,7 +330,7 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     TrailingAction::UpdateSl {
         new_sl: calculated_sl,
         one_r,
-        active_buffer_r,
+        trail_buffer_r,
         peak_r: peak_dist / one_r,
         guard1_clamped,
     }
@@ -470,20 +460,23 @@ pub fn manage_trailing_stop(
             TrailingAction::UpdateSl {
                 new_sl,
                 one_r,
-                active_buffer_r,
+                trail_buffer_r,
                 peak_r,
                 guard1_clamped,
             } => {
                 if debug_mode {
                     let one_r_pct = (one_r / entry) * 100.0;
                     tracing::info!(
-                        "🎯 [TSL G1+ TRACE] Bar: {} | Trade #{} ({}) | peak_r: {:.2}R | 1R: {:.3}% | active_buf: {:.2}R | held: {:.1}m | guard1_clamped: {}",
+                        target: "quant_telemetry",
+                        "🎯 [TSL T2-B TRACE] Bar: {} | Trade #{} ({}) | peak_r: {:.2}R (arm: {:.2}R) | 1R: {:.3}% | trail_buf: {:.2}R | new_sl: {} | held: {:.1}m | guard1_clamped: {}",
                         i,
                         trade.id,
                         trade.tag.as_deref().unwrap_or("UNKNOWN"),
                         peak_r,
+                        risk_cfg.arm_r,
                         one_r_pct,
-                        active_buffer_r,
+                        trail_buffer_r,
+                        crate::telemetry::format_adaptive_price(new_sl),
                         elapsed_mins,
                         guard1_clamped
                     );
