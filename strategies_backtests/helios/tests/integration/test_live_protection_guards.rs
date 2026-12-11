@@ -19,7 +19,7 @@ use helios::strategy::HeliosStrategyV3;
 use helios::strategy::sensors::HeliosSensors;
 use helios::matrix::MarketMatrixV3;
 use helios::config::HeliosConfigV3;
-use helios::gatekeeper::{MarketRegime, GateVetoReason};
+use helios::gatekeeper::{GateEvaluation, GateVetoReason, MarketRegime, TrendDirection};
 use helios::arbiter::{
     ScannerId, SignalType, Proposal, HeliosArbiter, TacticalScanner,
     ArbiterDecision, AuctionCandidate, AuctionStatus,
@@ -312,6 +312,7 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.bb_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_mom_upper = std::sync::Arc::new(vec![2020.0; len]);
+    sensors.bb_mom_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_mom_atr = std::sync::Arc::new(vec![15.0; len]);
     sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
@@ -358,7 +359,13 @@ fn test_structural_sl_per_playbook_integrity() {
         position: Position::default(),
     };
 
-    let mom_prop = MomentumIgnitionScanner.scan(&tick_mom, &sensors, &matrix_mom, &config);
+    let gate_mom = GateEvaluation {
+        passed: true,
+        regime: MarketRegime::Trending,
+        trend_direction: TrendDirection::Bullish,
+        ..Default::default()
+    };
+    let mom_prop = MomentumIgnitionScanner.scan_with_gate(&tick_mom, &sensors, &matrix_mom, &gate_mom, &config);
     assert!(mom_prop.is_some(), "MomentumIgnitionScanner phải sinh Proposal Long!");
     let mom_p = mom_prop.unwrap();
     assert!(mom_p.sl_anchor.is_some(), "MomentumIgnition Proposal phải có sl_anchor!");

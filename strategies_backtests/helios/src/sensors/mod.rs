@@ -144,12 +144,13 @@ impl SensorManager {
         s.bb_nbdev = ind.bbands.nbdev;
 
         // Dải Bollinger Vi Mô R1 Rolling cho Momentum Ignition
-        let (bb_mom_u, _, bb_mom_l) = ctx.bbands_rolling(
+        let (bb_mom_u, bb_mom_m, bb_mom_l) = ctx.bbands_rolling(
             ind.bbands_momentum.timeframe,
             ind.bbands_momentum.period,
             ind.bbands_momentum.nbdev,
         );
         s.bb_mom_upper = bb_mom_u;
+        s.bb_mom_middle = bb_mom_m;
         s.bb_mom_lower = bb_mom_l;
         s.bb_mom_atr = ctx.atr_rolling(ind.bbands_momentum.timeframe, ind.bbands_momentum.period);
         s.bb_mom_nbdev = ind.bbands_momentum.nbdev;

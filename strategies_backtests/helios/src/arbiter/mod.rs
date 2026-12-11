@@ -69,11 +69,6 @@ impl HeliosArbiter {
     }
 
     #[inline]
-    pub fn compute_confidence(raw_score: f64, chaos_index: f64, max_chaos_penalty: f64) -> f64 {
-        confidence::compute_confidence(raw_score, chaos_index, max_chaos_penalty)
-    }
-
-    #[inline]
     pub fn compute_calibrated_confidence(raw_score: f64, min_activation: f64) -> f64 {
         confidence::compute_calibrated_confidence(raw_score, min_activation)
     }
@@ -204,7 +199,6 @@ impl HeliosArbiter {
                 final_sl: None,
                 final_tp: None,
                 chaos_val: gate_eval.current_chaos,
-                chaos_penalty: 0.0,
                 gate_veto: gate_eval.veto_reason,
                 gate_eval,
                 active_scanners: self.active_scanners,
@@ -237,7 +231,6 @@ impl HeliosArbiter {
                 final_sl: None,
                 final_tp: None,
                 chaos_val: gate_eval.current_chaos,
-                chaos_penalty: 0.0,
                 gate_veto: None,
                 gate_eval,
                 active_scanners: self.active_scanners,
@@ -245,9 +238,8 @@ impl HeliosArbiter {
             };
         }
 
-        // Tính chaos penalty thực tế (0.0 dưới mô hình Pure Confidence) & đọc DRY từ gate_eval
+        // Đọc chaos_val DRY từ gate_eval
         let chaos_val = gate_eval.current_chaos;
-        let chaos_penalty = 0.0;
 
         let current_price = match tick.closes().get(i).copied() {
             Some(p) if p.is_finite() && p > 0.0 => p,
@@ -298,7 +290,7 @@ impl HeliosArbiter {
                 continue;
             }
 
-            let opt_prop = scanner.scan(tick, sensors, matrix, config);
+            let opt_prop = scanner.scan_with_gate(tick, sensors, matrix, &gate_eval, config);
             let Some(proposal) = opt_prop else {
                 if capture_ledger {
                     scanned_info.push((
@@ -517,7 +509,6 @@ impl HeliosArbiter {
                 final_sl: None,
                 final_tp: None,
                 chaos_val,
-                chaos_penalty,
                 gate_veto: None,
                 gate_eval,
                 active_scanners: self.active_scanners,
@@ -604,7 +595,6 @@ impl HeliosArbiter {
                 final_sl: resolved_sl_price,
                 final_tp: proposal.suggested_tp,
                 chaos_val,
-                chaos_penalty,
                 gate_veto: None,
                 gate_eval,
                 active_scanners: self.active_scanners,
@@ -649,7 +639,6 @@ impl HeliosArbiter {
                 final_sl: None,
                 final_tp: None,
                 chaos_val,
-                chaos_penalty,
                 gate_veto: None,
                 gate_eval,
                 active_scanners: self.active_scanners,

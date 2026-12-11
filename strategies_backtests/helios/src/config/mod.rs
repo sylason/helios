@@ -181,9 +181,9 @@ mod tests {
         assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 5);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 25);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
         assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.bbands_momentum.timeframe < config.indicators.macro_timeframe);
@@ -267,13 +267,13 @@ mod tests {
         assert_eq!(AdxParams::DNA_WIDTH, 1);
         assert_eq!(NAtrParams::DNA_WIDTH, 1);
         assert_eq!(BbandsMomentumParams::DNA_WIDTH, 3);
-        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 5);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
         assert_eq!(RiskStopParams::DNA_WIDTH, 5);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 5);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 25);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
@@ -312,7 +312,12 @@ mod tests {
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("tactical_sniper.reversal.")));
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("tactical_sniper.absorption.")));
         assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.struct_sl_buffer_atr"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_clv"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_adverse_force"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.vol_z_threshold"));
+        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.squeeze_threshold"));
+        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_breakout_extension_atr"));
+        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_flow_dir"));
         assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.sl_buffer_atr"));
         assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.start_buffer_r"));
         assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.buffer_floor_r"));
@@ -415,6 +420,28 @@ mod tests {
                 _ => panic!("{} phải là ParamDefinition::Range", field),
             }
         }
+
+        // 6. TacticalMomentumParams: toàn bộ 4 gen f64 dùng Float thực (step = None)
+        let mom_defs = TacticalMomentumParams::parameter_defs();
+        assert_eq!(mom_defs.len(), TacticalMomentumParams::DNA_WIDTH);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
+        let expected_mom = [
+            ("vol_z_threshold", -0.50, 3.50),
+            ("squeeze_threshold", 0.10, 0.90),
+            ("max_breakout_extension_atr", 1.80, 5.40),
+            ("min_flow_dir", -0.80, 0.50),
+        ];
+        for (field, exp_min, exp_max) in expected_mom {
+            let def = mom_defs.iter().find(|(k, _)| k == field).unwrap();
+            match &def.1 {
+                ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
+                    assert!((*min - exp_min).abs() < 1e-12, "Mismatch min for {}", field);
+                    assert!((*max - exp_max).abs() < 1e-12, "Mismatch max for {}", field);
+                    assert!(step.is_none(), "Expected step = None (true float) for {}", field);
+                }
+                _ => panic!("{} phải là ParamDefinition::Range", field),
+            }
+        }
     }
 
     #[test]
@@ -468,11 +495,19 @@ mod tests {
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
         let _ = parsed_matrix;
         assert!((parsed.pullback.min_directional_force - 0.08).abs() < 1e-12);
-        assert!((parsed.momentum.max_adverse_force - 0.12).abs() < 1e-12);
+        assert!((parsed.momentum.vol_z_threshold - 1.2).abs() < 1e-12);
+        assert!((parsed.momentum.min_flow_dir - (-0.30)).abs() < 1e-12);
         assert!((parsed.range.max_adverse_force - 0.22).abs() < 1e-12);
         assert!((parsed.reversal.max_adverse_force - 0.45).abs() < 1e-12);
         assert!((parsed.reversal.climax_vol_z_threshold - 2.25).abs() < 1e-12);
         assert!((parsed.absorption.max_adverse_force - 0.18).abs() < 1e-12);
+
+        let mom_alias: TacticalMomentumParams = serde_json::from_value(serde_json::json!({
+            "min_vol_z_score": 1.75
+        }))
+        .unwrap();
+        assert!((mom_alias.vol_z_threshold - 1.75).abs() < 1e-12);
+        assert!((mom_alias.min_flow_dir - (-0.30)).abs() < 1e-12);
     }
 
     #[test]

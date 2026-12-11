@@ -58,7 +58,6 @@ pub struct ArbiterDecision {
     pub final_sl: Option<f64>,
     pub final_tp: Option<f64>,
     pub chaos_val: f64,
-    pub chaos_penalty: f64,
     pub gate_veto: Option<GateVetoReason>,
     pub gate_eval: GateEvaluation,
     /// Công tắc cô lập Scanner đang áp dụng ở tick hiện tại (mặc định bật 100%).
@@ -228,6 +227,19 @@ pub trait TacticalScanner: Send + Sync {
             sensors: &HeliosSensors, 
             matrix: &MarketMatrixV3,
             config: &HeliosConfigV3) -> Option<Proposal>;
+
+    /// Quét tín hiệu kèm kết quả thẩm định vĩ mô từ `Gatekeeper` (`Plan V1-C`).
+    /// Mặc định ủy quyền sang `scan(...)` để không phá các Scanner chưa dùng trực tiếp `GateEvaluation`.
+    fn scan_with_gate(
+        &self,
+        tick: &TickContext,
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        _gate: &GateEvaluation,
+        config: &HeliosConfigV3,
+    ) -> Option<Proposal> {
+        self.scan(tick, sensors, matrix, config)
+    }
 
     /// Hỗ trợ clone trait object theo chuẩn idiomatic Rust
     fn clone_box(&self) -> Box<dyn TacticalScanner>;

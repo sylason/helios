@@ -84,6 +84,23 @@ impl HeliosStrategyV3 {
             None => *slot = Some(msg),
         }
     }
+
+    /// Tính `mom_squeeze` hiện tại trên trục `bb_mom` cho `Hourly Heartbeat` (chỉ gọi khi `defense_ledger.is_some()`).
+    #[inline]
+    fn compute_mom_squeeze_opt(sensors: &HeliosSensors, i: usize, is_mom_active: bool) -> Option<f64> {
+        if !is_mom_active {
+            return None;
+        }
+        let bu = sensors.bb_mom_upper.get(i).copied().unwrap_or(f64::NAN);
+        let bl = sensors.bb_mom_lower.get(i).copied().unwrap_or(f64::NAN);
+        let atr = sensors.bb_mom_atr.get(i).copied().unwrap_or(f64::NAN);
+        let sqz = crate::matrix::regime::compute_squeeze_point(bu, bl, atr, sensors.bb_mom_nbdev);
+        if sqz.is_finite() {
+            Some(sqz)
+        } else {
+            None
+        }
+    }
 }
 
 impl Strategy for HeliosStrategyV3 {
@@ -238,19 +255,22 @@ impl Strategy for HeliosStrategyV3 {
                 let price = tick.closes().get(i).copied().unwrap_or(0.0);
                 let squeeze = self.matrix.squeeze_intensity.get(i).copied().unwrap_or(0.0);
                 let dir_force = self.matrix.directional_force_or(i, &self.sensors);
+                let is_mom_active = self.arbiter.active_scanners.allows(crate::types::ScannerId::MomentumIgnition);
+                let mom_squeeze_opt = Self::compute_mom_squeeze_opt(&self.sensors, i, is_mom_active);
                 let gate_eval = if !self.gate_timeline.is_empty() {
                     self.gate_timeline.get_or_anomaly(i)
                 } else {
                     RegimeGatekeeper::evaluate(tick, &self.sensors, &self.matrix, &self.config)
                 };
 
-                if let Some(msg) = ledger.on_open_position_gate_tick(
+                if let Some(msg) = ledger.on_open_position_gate_tick_with_mom(
                     i,
                     candle_ts,
                     price,
                     &gate_eval,
                     dir_force,
                     squeeze,
+                    mom_squeeze_opt,
                 ) {
                     Self::append_telemetry(&mut self.last_decision_telemetry, msg);
                 }
@@ -296,15 +316,39 @@ impl Strategy for HeliosStrategyV3 {
             ledger.set_base_bar_secs(self.sensors.base_bar_secs_or(tick));
             ledger.record_scanner_activity(tick.i, candle_ts, &decision);
 
+            let is_mom_active = self
+                .arbiter
+                .active_scanners
+                .allows(crate::types::ScannerId::MomentumIgnition);
+            if is_mom_active {
+                let mom_drop = crate::scanners::momentum_ignition::MomentumIgnitionScanner.diagnose_tick(
+                    tick,
+                    &self.sensors,
+                    &self.matrix,
+                    &self.config,
+                    &decision.gate_eval,
+                );
+                ledger.on_momentum_tick(mom_drop);
+            }
+
             // Tầng 1: Chuyển đổi trạng thái Gatekeeper (Vào bão / Ra bão)
             let squeeze = self.matrix.squeeze_intensity.get(tick.i).copied().unwrap_or(0.0);
             let dir_force = self.matrix.directional_force_or(tick.i, &self.sensors);
+            let mom_squeeze_opt = Self::compute_mom_squeeze_opt(&self.sensors, tick.i, is_mom_active);
 
             if let Some(msg) = ledger.on_gatekeeper_tick(tick.i, candle_ts, &decision.gate_eval) {
                 Self::append_telemetry(&mut self.last_decision_telemetry, msg);
             } else {
                 let price = tick.closes().get(tick.i).copied().unwrap_or(0.0);
-                if let Some(hb_msg) = ledger.check_hourly_heartbeat(tick.i, candle_ts, price, &decision.gate_eval, dir_force, squeeze) {
+                if let Some(hb_msg) = ledger.check_hourly_heartbeat_with_mom(
+                    tick.i,
+                    candle_ts,
+                    price,
+                    &decision.gate_eval,
+                    dir_force,
+                    squeeze,
+                    mom_squeeze_opt,
+                ) {
                     Self::append_telemetry(&mut self.last_decision_telemetry, hb_msg);
                 }
             }
@@ -684,5 +728,88 @@ mod market_context_tests {
 
         let ledger = strat.defense_ledger.as_ref().unwrap();
         assert_eq!(ledger.observed_bars, 2);
+    }
+
+    #[test]
+    fn test_v1c_strategy_wires_momentum_funnel_and_mom_sqz_heartbeat() {
+        use ferro_trade::backtest::manager::IndicatorManager;
+        use ferro_trade::broker::position::Position;
+        use ferro_trade::data::{DataView, RawDataCache};
+        use smallvec::SmallVec;
+
+        let len = 1500;
+        let start_ns: i64 = 1_767_225_600_000_000_000;
+        let mut dt = Vec::with_capacity(len);
+        let mut o = Vec::with_capacity(len);
+        let mut h = Vec::with_capacity(len);
+        let mut l = Vec::with_capacity(len);
+        let mut c = Vec::with_capacity(len);
+        let mut v = Vec::with_capacity(len);
+        let mut price = 100.0;
+        for idx in 0..len {
+            dt.push(start_ns + (idx as i64) * 60_000_000_000);
+            let open = price;
+            let close = price + 0.05 * ((idx as f64) * 0.1).sin();
+            o.push(open);
+            h.push(open.max(close) + 0.1);
+            l.push((open.min(close) - 0.1).max(1.0));
+            c.push(close);
+            v.push(1000.0 + (idx % 10) as f64 * 10.0);
+            price = close;
+        }
+        let raw_cache = RawDataCache::from_vectors(dt, o, h, l, c, v);
+        let data_view = DataView::new(raw_cache.clone());
+        let mut indicator_manager = IndicatorManager::new();
+        let cache = ferro_trade::data::global_cache::GlobalCache::new(Default::default());
+        let mut init_ctx = InitContext {
+            raw_data: &raw_cache,
+            data_view: &data_view,
+            cache: &cache,
+            indicator_manager: &mut indicator_manager,
+        };
+
+        let mut strat = HeliosStrategyV3::default();
+        strat.set_telemetry_enabled(true);
+        strat.init(&mut init_ctx);
+
+        let trades = Vec::new();
+        let mut actions = SmallVec::new();
+        let mut tick_t0 = TickContext {
+            i: len - 100,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+        strat.next(&mut tick_t0);
+
+        let mut tick_t60 = TickContext {
+            i: len - 1,
+            equity: 1000.0,
+            data_view: &data_view,
+            indicator_manager: &indicator_manager,
+            trades: &trades,
+            last_closed_trade: None,
+            actions: &mut actions,
+            position: Position::default(),
+        };
+        strat.next(&mut tick_t60);
+
+        let hb = strat.take_decision_telemetry().expect("Sau >60 phút ổn định phải phát Heartbeat!");
+        assert!(hb.contains("[MARKET HEARTBEAT"), "Actual: {}", hb);
+        assert!(hb.contains("| MomSqz:"), "Heartbeat phải kèm MomSqz khi MomentumIgnition bật! Actual: {}", hb);
+        let ledger = strat.defense_ledger.as_ref().unwrap();
+        assert_eq!(ledger.momentum_funnel.total(), 2);
+        let summary = ledger.format_summary_table();
+        assert!(summary.contains("MOMENTUM_IGN INTERNAL GATE FUNNEL"), "Actual:\n{}", summary);
+
+        // Khi tắt telemetry (chế độ GA): defense_ledger == None
+        strat.set_telemetry_enabled(false);
+        assert!(strat.defense_ledger.is_none());
+        strat.next(&mut tick_t60);
+        assert!(strat.take_decision_telemetry().is_none());
     }
 }

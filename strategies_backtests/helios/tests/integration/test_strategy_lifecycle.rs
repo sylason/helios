@@ -81,7 +81,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 25, "V1-B + Sprint 1 Risk: DNA_WIDTH phải là 25!");
+    assert_eq!(width, 24, "V1-C: DNA_WIDTH phải là 24!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
@@ -187,6 +187,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_phantom_comp = defs.iter().any(|(name, _)| name.contains("min_confidence_compression"));
     let has_phantom_veto = defs.iter().any(|(name, _)| name.contains("min_multiplier_veto"));
     let has_mom_adverse = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.max_adverse_force"));
+    let has_mom_clv = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.min_clv"));
+    let has_mom_flow = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.min_flow_dir"));
     let has_mom_w_break = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_breakout"));
     let has_mom_w_vol = defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.w_volume"));
     let has_rsi_mom = defs.iter().any(|(name, _)| name.contains("indicators.rsi_momentum"));
@@ -206,7 +208,9 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_rsi_mom, "defs KHÔNG được chứa indicators.rsi_momentum sau Chặng 2A!");
     assert!(!has_rsi_rev, "defs KHÔNG được chứa gen ma indicators.rsi_reversal sau Chặng 2D!");
     assert!(!has_ind_mfi, "defs KHÔNG được chứa gen ma indicators.mfi sau Chặng 2D!");
-    assert!(has_mom_adverse, "defs phải chứa tactical_sniper.momentum.max_adverse_force!");
+    assert!(!has_mom_adverse, "defs KHÔNG được chứa tactical_sniper.momentum.max_adverse_force sau V1-C!");
+    assert!(!has_mom_clv, "defs KHÔNG được chứa tactical_sniper.momentum.min_clv sau V1-C!");
+    assert!(has_mom_flow, "defs phải chứa tactical_sniper.momentum.min_flow_dir!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_vol_lb, "defs KHÔNG được chứa matrix.volume_lookback (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_mom_lb, "defs KHÔNG được chứa matrix.momentum_lookback (đã loại bỏ theo TASK-MAT-07)!");
@@ -234,7 +238,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    assert_eq!(width, 25, "DNA_WIDTH phải là 25 chiều sau V1-B + Sprint 1 Risk (M1-M5)!");
+    assert_eq!(width, 24, "DNA_WIDTH phải là 24 chiều sau V1-C!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -301,7 +305,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
             assert!((min - 0.10).abs() < 1e-12, "squeeze_threshold min phải là 0.10");
             assert!((max - 0.90).abs() < 1e-12, "squeeze_threshold max phải là 0.90");
-            assert_eq!(*step, Some(0.05), "squeeze_threshold step phải là Some(0.05)");
+            assert_eq!(*step, None, "squeeze_threshold phải dùng Float thực (step = None)");
         }
         _ => panic!("squeeze_threshold phải là ParamDefinition::Range"),
     }
@@ -313,7 +317,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
             assert!((min - 1.80).abs() < 1e-12, "max_breakout_extension_atr min phải là 1.80");
             assert!((max - 5.40).abs() < 1e-12, "max_breakout_extension_atr max phải là 5.40");
-            assert_eq!(*step, Some(0.20), "max_breakout_extension_atr step phải là Some(0.20)");
+            assert_eq!(*step, None, "max_breakout_extension_atr phải dùng Float thực (step = None)");
         }
         _ => panic!("max_breakout_extension_atr phải là ParamDefinition::Range"),
     }
@@ -359,9 +363,10 @@ fn test_dna_width_and_parameter_defs_integrity() {
             _ => panic!("{} phải là ParamDefinition::Range", key),
         }
     };
-    check_range("tactical_sniper.momentum.vol_z_threshold", 0.50, 3.50, Some(0.15));
-    check_range("tactical_sniper.momentum.min_clv", 0.10, 0.90, Some(0.05));
-    check_range("tactical_sniper.momentum.max_adverse_force", 0.00, 0.50, Some(0.025));
+    check_range("tactical_sniper.momentum.vol_z_threshold", -0.50, 3.50, None);
+    check_range("tactical_sniper.momentum.squeeze_threshold", 0.10, 0.90, None);
+    check_range("tactical_sniper.momentum.max_breakout_extension_atr", 1.80, 5.40, None);
+    check_range("tactical_sniper.momentum.min_flow_dir", -0.80, 0.50, None);
     check_range("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00, None);
     check_range("risk_management.stop_management.start_buffer_r", 1.00, 2.50, None);
     check_range("risk_management.stop_management.buffer_floor_r", 0.30, 1.00, None);
@@ -589,7 +594,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 25, "Tổng DNA_WIDTH sau V1-B + Sprint 1 Risk phải là 25 gen!");
+    assert_eq!(width, 24, "Tổng DNA_WIDTH sau V1-C phải là 24 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 

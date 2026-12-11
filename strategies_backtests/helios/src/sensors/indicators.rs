@@ -110,6 +110,7 @@ pub struct HeliosSensors {
     /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_upper/bb_lower` (gắn liền 1:1 tránh lệch khi hot-swap DNA)
     pub bb_nbdev: f64,
     pub bb_mom_upper: Arc<Vec<f64>>,
+    pub bb_mom_middle: Arc<Vec<f64>>,
     pub bb_mom_lower: Arc<Vec<f64>>,
     /// ATR đồng khung & chu kỳ với `bbands_momentum` để tính `prior_mom_squeeze` trực giao tại O(1)
     pub bb_mom_atr: Arc<Vec<f64>>,
@@ -161,6 +162,7 @@ impl Default for HeliosSensors {
             bb_atr: Arc::default(),
             bb_nbdev: 2.0,
             bb_mom_upper: Arc::default(),
+            bb_mom_middle: Arc::default(),
             bb_mom_lower: Arc::default(),
             bb_mom_atr: Arc::default(),
             bb_mom_nbdev: 2.0,

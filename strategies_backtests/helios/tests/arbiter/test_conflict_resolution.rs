@@ -7,30 +7,30 @@ use helios::arbiter::{HeliosArbiter, Proposal, SignalType, ScannerId};
 #[test]
 fn test_zero_guard_prevents_false_signals() {
     // Scanner không có tín hiệu (raw_score <= 0.0) -> confidence = 0.0
-    assert_eq!(HeliosArbiter::compute_confidence(0.0, 0.2, 0.50), 0.0);
-    assert_eq!(HeliosArbiter::compute_confidence(-0.5, 0.2, 0.50), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(0.0, 0.05), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(-0.5, 0.05), 0.0);
 }
 
 #[test]
 fn test_nan_safety_in_confidence() {
-    assert_eq!(HeliosArbiter::compute_confidence(f64::NAN, 0.2, 0.50), 0.0);
-    assert_eq!(HeliosArbiter::compute_confidence(f64::NAN, f64::NAN, f64::NAN), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(f64::NAN, 0.05), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(f64::NAN, f64::NAN), 0.0);
 }
 
 #[test]
 fn test_pure_confidence_score() {
-    // Dưới mô hình Pure Confidence (FLAW-RISK.11), điểm tự tin phản ánh 100% Pattern Quality
-    let conf_calm = HeliosArbiter::compute_confidence(0.80, 0.0, 0.50);
-    assert_eq!(conf_calm, 0.80);
+    // Dưới mô hình Pure Confidence (FLAW-RISK.11), điểm tự tin phản ánh 100% Pattern Quality khi đạt >= min_activation
+    let conf_zero_floor = HeliosArbiter::compute_calibrated_confidence(0.80, 0.0);
+    assert_eq!(conf_zero_floor, 0.80);
 
-    let conf_choppy = HeliosArbiter::compute_confidence(0.80, 0.50, 0.50);
-    assert_eq!(conf_choppy, 0.80);
+    let conf_low_floor = HeliosArbiter::compute_calibrated_confidence(0.80, 0.05);
+    assert_eq!(conf_low_floor, 0.80);
 
-    let conf_storm = HeliosArbiter::compute_confidence(0.80, 1.0, 0.50);
-    assert_eq!(conf_storm, 0.80);
+    let conf_exact_floor = HeliosArbiter::compute_calibrated_confidence(0.80, 0.80);
+    assert_eq!(conf_exact_floor, 0.80);
 
     // Kẹp trần 1.0
-    let conf_over = HeliosArbiter::compute_confidence(1.20, 0.20, 0.50);
+    let conf_over = HeliosArbiter::compute_calibrated_confidence(1.20, 0.05);
     assert_eq!(conf_over, 1.0);
 }
 
@@ -257,9 +257,8 @@ fn test_two_stage_auction_commutativity() {
 #[test]
 fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_commutativity() {
     // 1. +Inf / -Inf ở confidence.rs PHẢI trả 0.0 (không được clamp thành 1.0!)
-    assert_eq!(HeliosArbiter::compute_confidence(f64::INFINITY, 0.2, 0.5), 0.0);
-    assert_eq!(HeliosArbiter::compute_confidence(f64::NEG_INFINITY, 0.2, 0.5), 0.0);
     assert_eq!(HeliosArbiter::compute_calibrated_confidence(f64::INFINITY, 0.2), 0.0);
+    assert_eq!(HeliosArbiter::compute_calibrated_confidence(f64::NEG_INFINITY, 0.2), 0.0);
     assert_eq!(HeliosArbiter::compute_calibrated_confidence(0.8, f64::INFINITY), 0.0);
 
     // 2. Proposal NaN ở đầu danh sách KHÔNG được hất cẳng proposal hợp lệ phía sau

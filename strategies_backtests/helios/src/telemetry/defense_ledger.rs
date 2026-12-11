@@ -11,6 +11,7 @@
 
 use crate::gatekeeper::{GateEvaluation, GateVetoReason, MarketRegime};
 use crate::arbiter::{ActiveScanners, ArbiterDecision, AuctionStatus};
+use crate::scanners::momentum_ignition::MomentumGateDrop;
 use crate::types::ScannerId;
 use crate::telemetry::{format_adaptive_price, format_eligible_scanners_masked};
 
@@ -41,6 +42,33 @@ pub struct ScannerFunnelStats {
     pub triggered: usize,
     pub won: usize,
     pub vetoed: usize,
+}
+
+/// Bộ đếm phễu rớt chi tiết từng cổng cho `MomentumIgnitionScanner` (V1-C / M2-A).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MomentumFunnelBreakdown {
+    pub invalid_or_warmup: usize,
+    pub no_direction_or_neutral: usize,
+    pub no_squeeze: usize,
+    pub no_rising_edge: usize,
+    pub overextended: usize,
+    pub low_or_zero_volume: usize,
+    pub adverse_orderflow: usize,
+    pub passed: usize,
+}
+
+impl MomentumFunnelBreakdown {
+    #[inline]
+    pub fn total(&self) -> usize {
+        self.invalid_or_warmup
+            + self.no_direction_or_neutral
+            + self.no_squeeze
+            + self.no_rising_edge
+            + self.overextended
+            + self.low_or_zero_volume
+            + self.adverse_orderflow
+            + self.passed
+    }
 }
 
 #[inline]
@@ -150,6 +178,8 @@ pub struct DefenseLedger {
     // -------------------------------------------------------------------------
     /// Bộ đếm phễu hoạt động của 5 Scanners (chỉ cập nhật khi `defense_ledger.is_some()`).
     pub scanner_funnel: [ScannerFunnelStats; 5],
+    /// Bộ đếm phễu rớt từng cổng của `MomentumIgnitionScanner` (chỉ cập nhật khi `defense_ledger.is_some()`).
+    pub momentum_funnel: MomentumFunnelBreakdown,
 }
 
 impl DefenseLedger {
@@ -368,17 +398,41 @@ impl DefenseLedger {
         dir_force: f64,
         squeeze: f64,
     ) -> Option<String> {
+        self.on_open_position_gate_tick_with_mom(
+            current_bar,
+            current_ts,
+            current_price,
+            gate_eval,
+            dir_force,
+            squeeze,
+            None,
+        )
+    }
+
+    /// Phiên bản mở rộng của `on_open_position_gate_tick` kèm `mom_squeeze` cho `Hourly Heartbeat`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn on_open_position_gate_tick_with_mom(
+        &mut self,
+        current_bar: usize,
+        current_ts: i64,
+        current_price: f64,
+        gate_eval: &GateEvaluation,
+        dir_force: f64,
+        squeeze: f64,
+        mom_squeeze: Option<f64>,
+    ) -> Option<String> {
         self.close_all_scanner_ribbons();
         if let Some(msg) = self.on_gatekeeper_tick(current_bar, current_ts, gate_eval) {
             Some(msg)
         } else {
-            self.check_hourly_heartbeat(
+            self.check_hourly_heartbeat_with_mom(
                 current_bar,
                 current_ts,
                 current_price,
                 gate_eval,
                 dir_force,
                 squeeze,
+                mom_squeeze,
             )
         }
     }
@@ -498,6 +552,29 @@ impl DefenseLedger {
         dir_force: f64,
         squeeze: f64,
     ) -> Option<String> {
+        self.check_hourly_heartbeat_with_mom(
+            current_bar,
+            current_ts,
+            current_price,
+            gate_eval,
+            dir_force,
+            squeeze,
+            None,
+        )
+    }
+
+    /// Kiểm tra và phát `Hourly Heartbeat` kèm `| MomSqz: {:.2}` khi `MomentumIgnition` đang bật.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_hourly_heartbeat_with_mom(
+        &mut self,
+        current_bar: usize,
+        current_ts: i64,
+        current_price: f64,
+        gate_eval: &GateEvaluation,
+        dir_force: f64,
+        squeeze: f64,
+        mom_squeeze: Option<f64>,
+    ) -> Option<String> {
         if !self.heartbeat_initialized {
             self.heartbeat_initialized = true;
             self.last_heartbeat_bar = current_bar;
@@ -531,14 +608,25 @@ impl DefenseLedger {
             let eligible_str =
                 format_eligible_scanners_masked(gate_eval.regime, self.active_scanners);
 
+            let mom_sqz_str = if self.active_scanners.allows(ScannerId::MomentumIgnition) {
+                match mom_squeeze {
+                    Some(v) if v.is_finite() => format!(" | MomSqz: {:.2}", v),
+                    Some(_) => " | MomSqz: N/A".to_string(),
+                    None => String::new(),
+                }
+            } else {
+                String::new()
+            };
+
             Some(format!(
-                "💓 [MARKET HEARTBEAT {}] Bar: {} | Price: {} | Regime: {} | Dir_Force: {:+.2} | Squeeze: {:.2} | Chaos: {:.3} (Max: {:.2}) | NATR: {:.2}% (Req: {:.2}%) | Gate: {} | Eligible: {}",
+                "💓 [MARKET HEARTBEAT {}] Bar: {} | Price: {} | Regime: {} | Dir_Force: {:+.2} | Squeeze: {:.2}{} | Chaos: {:.3} (Max: {:.2}) | NATR: {:.2}% (Req: {:.2}%) | Gate: {} | Eligible: {}",
                 time_str,
                 current_bar,
                 format_adaptive_price(current_price),
                 regime_str,
                 dir_force,
                 squeeze,
+                mom_sqz_str,
                 gate_eval.current_chaos,
                 gate_eval.chaos_threshold,
                 gate_eval.market_natr_pct,
@@ -676,6 +764,20 @@ impl DefenseLedger {
         self.below_min_notional_vetos += 1;
     }
 
+    /// Ghi nhận kết quả chẩn đoán 1:1 của `MomentumIgnitionScanner` trên từng tick khi bật `DefenseLedger`.
+    pub fn on_momentum_tick(&mut self, drop: MomentumGateDrop) {
+        match drop {
+            MomentumGateDrop::InvalidOrWarmup => self.momentum_funnel.invalid_or_warmup += 1,
+            MomentumGateDrop::NoDirectionOrNeutral => self.momentum_funnel.no_direction_or_neutral += 1,
+            MomentumGateDrop::NoSqueeze => self.momentum_funnel.no_squeeze += 1,
+            MomentumGateDrop::NoRisingEdge => self.momentum_funnel.no_rising_edge += 1,
+            MomentumGateDrop::Overextended => self.momentum_funnel.overextended += 1,
+            MomentumGateDrop::LowOrZeroVolume => self.momentum_funnel.low_or_zero_volume += 1,
+            MomentumGateDrop::AdverseOrderflow => self.momentum_funnel.adverse_orderflow += 1,
+            MomentumGateDrop::Passed => self.momentum_funnel.passed += 1,
+        }
+    }
+
     /// Định dạng bảng phân bố `%` các trạng thái Regime / Veto trên tổng số nến đã quan sát.
     pub fn format_regime_distribution(&self) -> String {
         let total = self.observed_bars.max(1) as f64;
@@ -792,6 +894,32 @@ impl DefenseLedger {
                 s.won,
                 s.vetoed
             ));
+        }
+        if self.momentum_funnel.total() > 0 || self.active_scanners.allows(ScannerId::MomentumIgnition) {
+            let mf = &self.momentum_funnel;
+            let total_f = mf.total().max(1) as f64;
+            lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
+            lines.push(format!(
+                "║    MOMENTUM_IGN INTERNAL GATE FUNNEL ({:>8} ticks evaluated)                                         ║",
+                mf.total()
+            ));
+            let rows: [(&str, usize); 8] = [
+                ("InvalidOrWarmup", mf.invalid_or_warmup),
+                ("NoDirectionOrNeutral", mf.no_direction_or_neutral),
+                ("NoSqueeze", mf.no_squeeze),
+                ("NoRisingEdge", mf.no_rising_edge),
+                ("Overextended", mf.overextended),
+                ("LowOrZeroVolume", mf.low_or_zero_volume),
+                ("AdverseOrderflow", mf.adverse_orderflow),
+                ("Passed", mf.passed),
+            ];
+            for (label, count) in rows {
+                let pct = (count as f64) * 100.0 / total_f;
+                lines.push(format!(
+                    "║      - {:<22}: {:>8} ticks ({:>5.1}%)                                                        ║",
+                    label, count, pct
+                ));
+            }
         }
         lines.push("╚═══════════════════════════════════════════════════════════════════════════════════════════════════════╝".to_string());
 
@@ -960,7 +1088,6 @@ mod tests {
             final_sl: None,
             final_tp: None,
             chaos_val: 0.15,
-            chaos_penalty: 0.0,
             gate_veto: None,
             gate_eval: GateEvaluation::default(),
             active_scanners: ActiveScanners::all(),
@@ -1394,5 +1521,83 @@ mod tests {
         assert!(dist.contains("NEUTRAL      :      2 bars ( 66.7%)"), "Actual:\n{}", dist);
         let summary = ledger.format_summary_table();
         assert!(summary.contains("Neutral Transition Regime     :        2 bars"), "Actual:\n{}", summary);
+    }
+
+    #[test]
+    fn test_v1c_momentum_funnel_breakdown_and_summary_table() {
+        let mut ledger = DefenseLedger::new();
+        ledger.on_momentum_tick(MomentumGateDrop::InvalidOrWarmup);
+        ledger.on_momentum_tick(MomentumGateDrop::NoDirectionOrNeutral);
+        ledger.on_momentum_tick(MomentumGateDrop::NoDirectionOrNeutral);
+        ledger.on_momentum_tick(MomentumGateDrop::NoSqueeze);
+        ledger.on_momentum_tick(MomentumGateDrop::NoRisingEdge);
+        ledger.on_momentum_tick(MomentumGateDrop::Overextended);
+        ledger.on_momentum_tick(MomentumGateDrop::LowOrZeroVolume);
+        ledger.on_momentum_tick(MomentumGateDrop::AdverseOrderflow);
+        ledger.on_momentum_tick(MomentumGateDrop::Passed);
+        ledger.on_momentum_tick(MomentumGateDrop::Passed);
+
+        assert_eq!(ledger.momentum_funnel.total(), 10);
+        assert_eq!(ledger.momentum_funnel.invalid_or_warmup, 1);
+        assert_eq!(ledger.momentum_funnel.no_direction_or_neutral, 2);
+        assert_eq!(ledger.momentum_funnel.no_squeeze, 1);
+        assert_eq!(ledger.momentum_funnel.no_rising_edge, 1);
+        assert_eq!(ledger.momentum_funnel.overextended, 1);
+        assert_eq!(ledger.momentum_funnel.low_or_zero_volume, 1);
+        assert_eq!(ledger.momentum_funnel.adverse_orderflow, 1);
+        assert_eq!(ledger.momentum_funnel.passed, 2);
+
+        let summary = ledger.format_summary_table();
+        assert!(summary.contains("MOMENTUM_IGN INTERNAL GATE FUNNEL (      10 ticks evaluated)"), "Actual:\n{}", summary);
+        assert!(summary.contains("NoDirectionOrNeutral  :        2 ticks ( 20.0%)"), "Actual:\n{}", summary);
+        assert!(summary.contains("Passed                :        2 ticks ( 20.0%)"), "Actual:\n{}", summary);
+    }
+
+    #[test]
+    fn test_v1c_hourly_heartbeat_with_mom_squeeze() {
+        let eval_trending = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Trending,
+            veto_reason: None,
+            current_chaos: 0.12,
+            market_natr_pct: 1.50,
+            required_min_natr_pct: 0.25,
+            chaos_threshold: 0.65,
+            ..Default::default()
+        };
+
+        // 1. Khi MomentumIgnition bật + mom_squeeze = Some(0.62) -> in "| MomSqz: 0.62"
+        let mut ledger_mom = DefenseLedger::new();
+        ledger_mom.set_active_scanners(ActiveScanners::only(ScannerId::MomentumIgnition));
+        let start_ts = 1_700_000_000_000i64;
+        assert!(ledger_mom
+            .check_hourly_heartbeat_with_mom(0, start_ts, 2500.0, &eval_trending, 0.20, 0.40, Some(0.62))
+            .is_none());
+        let hb_with_mom = ledger_mom
+            .check_hourly_heartbeat_with_mom(60, start_ts + 3_600_000, 2510.0, &eval_trending, 0.22, 0.41, Some(0.62))
+            .expect("Heartbeat phải phát sau 60 phút!");
+        assert!(hb_with_mom.contains("| MomSqz: 0.62"), "Actual: {}", hb_with_mom);
+
+        // 2. Khi MomentumIgnition tắt -> KHÔNG in MomSqz dù truyền Some(0.62)
+        let mut ledger_other = DefenseLedger::new();
+        ledger_other.set_active_scanners(ActiveScanners::only(ScannerId::TrendPullback));
+        assert!(ledger_other
+            .check_hourly_heartbeat_with_mom(0, start_ts, 2500.0, &eval_trending, 0.20, 0.40, Some(0.62))
+            .is_none());
+        let hb_no_mom = ledger_other
+            .check_hourly_heartbeat_with_mom(60, start_ts + 3_600_000, 2510.0, &eval_trending, 0.22, 0.41, Some(0.62))
+            .expect("Heartbeat phải phát sau 60 phút!");
+        assert!(!hb_no_mom.contains("MomSqz:"), "Actual: {}", hb_no_mom);
+
+        // 3. Khi mom_squeeze = None -> KHÔNG in MomSqz
+        let mut ledger_none = DefenseLedger::new();
+        ledger_none.set_active_scanners(ActiveScanners::all());
+        assert!(ledger_none
+            .check_hourly_heartbeat_with_mom(0, start_ts, 2500.0, &eval_trending, 0.20, 0.40, None)
+            .is_none());
+        let hb_none = ledger_none
+            .check_hourly_heartbeat_with_mom(60, start_ts + 3_600_000, 2510.0, &eval_trending, 0.22, 0.41, None)
+            .expect("Heartbeat phải phát sau 60 phút!");
+        assert!(!hb_none.contains("MomSqz:"), "Actual: {}", hb_none);
     }
 }
