@@ -220,12 +220,12 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         let mut vol_z = vec![0.0; len];
         vol_z[5] = 4.5;
         sensors.vol_z_score = Arc::new(vol_z);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
 
         // Kiểm tra tại nến i = 15 (10 bars sau cú sốc): vẫn đang trong thời gian đóng băng 20 nến
         let tick_frozen = TickContext {
@@ -322,12 +322,12 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         let mut vol_z = vec![0.0; len];
         vol_z[5] = 3.0; // Z_vol = 3.0 (< 4.0)
         sensors.vol_z_score = Arc::new(vol_z);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
 
         let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
         assert!(eval.passed, "Nến bứt phá lành mạnh 2.2 ATR không được kích hoạt Cầu dao Flash Crash!");
@@ -373,12 +373,12 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         let mut vol_z = vec![0.0; len];
         vol_z[5] = 2.5;
         sensors.vol_z_score = Arc::new(vol_z);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
 
         // 1. Tại nến i = 5 (ngay khi nến rút chân xảy ra): Gatekeeper PHẢI mở cửa cho Scanner đánh giá!
         let tick_pinbar = TickContext {
@@ -453,13 +453,13 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.atr_sl = Arc::new(vec![10.0 * 5.0_f64.sqrt(); len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         let mut vol_z = vec![0.0; len];
         vol_z[5] = 3.0;
         vol_z[10] = 4.5;
         sensors.vol_z_score = Arc::new(vol_z);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
 
         let tick_normal = TickContext {
             i: 5,
@@ -598,9 +598,9 @@ impl MockTickEnv {
         atr_sl[10] = 17.2; // atr[j] bị nhiễm cả bar 9 & 10
         sensors.atr_sl = Arc::new(atr_sl);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
 
         let tick_cascade = TickContext {
             i: 10,
@@ -793,9 +793,9 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.atr_sl = Arc::new(vec![10.0; len]); // ATR_5m = 10.0
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
 
         let tick = TickContext {
             i: 20,
@@ -872,8 +872,8 @@ impl MockTickEnv {
         config.circuit_breaker.shock_atr_threshold = 0.0;
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
+        matrix.directional_force = Arc::new(vec![0.30; len]);
         let tick_calm = TickContext {
             i: 5,
             equity: 1000.0,
@@ -939,7 +939,6 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-        sensors.adx = Arc::new(vec![30.0; len]);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.25; len]);
 

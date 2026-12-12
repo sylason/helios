@@ -1633,6 +1633,7 @@ mod tests {
         assert_eq!(p.signal_type, SignalType::Long);
         let sl_anchor = p.sl_anchor.expect("Phải trả về sl_anchor hợp lệ cho token giá siêu nhỏ!");
         assert_eq!(sl_anchor, 0.00000990);
+        assert_eq!(p.atr_ref, Some(1e-7));
         assert!(sl_anchor > 0.0 && sl_anchor < 0.00000999, "sl_anchor ({}) phải dương và nằm dưới close ($0.00000999)", sl_anchor);
     }
 
@@ -1836,7 +1837,7 @@ mod tests {
         sensors.bb_lower = Arc::new(vec![1980.0; len]);
         sensors.bb_middle = Arc::new(vec![2000.0; len]);
         sensors.bb_upper = Arc::new(vec![2020.0; len]);
-        sensors.atr_sl = Arc::new(vec![10.0; len]); // base_equiv_atr = 10 / sqrt(5) ≈ 4.472
+        sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
         sensors.vol_z_score = Arc::new(vec![2.0; len]);
@@ -1845,7 +1846,7 @@ mod tests {
         matrix.squeeze_intensity = Arc::new(vec![0.80; len]);
         matrix.directional_force = Arc::new(vec![0.0; len]);
 
-        // A. Nến nhiễu 1-tick (range = 0.05, raw CLV = +1.00 nhưng RegCLV = 0.05 / 4.472 ≈ 0.011 < 0.20) -> BỊ DIỆT!
+        // A. Nến nhiễu 1-tick (range = 0.05, raw CLV = +1.00 nhưng RegCLV = 0.05 / 10.0 = 0.005 < 0.20) -> BỊ DIỆT!
         let mut lows_1t = vec![1990.0; len];
         let mut highs_1t = vec![1995.0; len];
         let mut closes_1t = vec![1992.0; len];
@@ -1881,7 +1882,7 @@ mod tests {
             "RegCLV PHẢI chặn nến nhiễu 1-tick dù raw CLV = +1.0!"
         );
 
-        // B. Nến Spring thật trong pha nén (range = 6.0 >= base_equiv_atr 4.472, RegCLV = +0.667 >= 0.20) -> BẢO TOÀN!
+        // B. Nến Spring thật trong pha nén (range = 6.0, atr_signal = 10.0 => RegCLV = +0.40 >= 0.20) -> BẢO TOÀN!
         let mut lows_ok = vec![1990.0; len];
         let mut highs_ok = vec![1995.0; len];
         let mut closes_ok = vec![1992.0; len];

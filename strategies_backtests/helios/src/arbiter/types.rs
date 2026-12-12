@@ -15,6 +15,9 @@ pub struct Proposal {
     pub scanner_id: ScannerId,
     /// Mức giá neo cấu trúc thuần do Scanner đề xuất (chưa cộng đệm `sl_buffer_atr` và chưa áp `SL_Floor`/`SL_Ceiling` của Risk).
     pub sl_anchor: Option<f64>,
+    /// Thước ATR tham chiếu đúng khung thời gian của `sl_anchor` (VD: `bb_mom_atr` cho Momentum, `atr_signal` cho nến cơ sở).
+    /// Nếu `None`, `Arbiter` dùng `sensors.atr_sl` trên `base_tf`.
+    pub atr_ref: Option<f64>,
     pub suggested_tp: Option<f64>,
     /// Tỷ lệ Risk:Reward tối thiểu mà Scanner (vd `RangeOscillator`, `ClimaxReversal`) yêu cầu Arbiter kiểm định sau khi `InitialSlResolver` giải quyết `Initial SL`.
     pub min_rr_ratio: Option<f64>,

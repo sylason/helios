@@ -79,11 +79,11 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > 2.0 * 0.10% = 0.20%
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.30; len]); // |dir_force| 0.30 >= 0.20 & ER 0.45 >= 0.35 -> Trending regime
 
     // Mock proposal với sl_anchor = 1975.0 + buffer (0.50 * atr_sl 10 = 5.0) => resolved SL = 1970.0
     // (cách 30 giá = 1.5% giá ở 20x = 30% ROE > 15% ROE, nhưng vẫn <= SL_Ceiling 50.0 = 2.5% và < safe_liq 3.315%)
@@ -92,6 +92,7 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
         raw_score: 0.90, // Tự tin rất cao nhưng SL sâu
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1975.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -153,11 +154,11 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
     // Mock proposal với sl_anchor = 1850.0 (cách 150 giá > 7.5% giá ở 20x, vượt xa khoảng cách thanh lý an toàn ~3.315%)
     let kamikaze_sl_prop = Proposal {
@@ -165,6 +166,7 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
         raw_score: 0.95,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1850.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -224,11 +226,11 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > 2.0 * 0.10% = 0.20%
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]); // ADX 30.0 >= 25.0 & ER 0.45 >= 0.35 -> Trending regime
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
     // Mock proposal với sl_anchor = 1995.0 + buffer 5.0 => resolved SL = 1990.0 (cách 10 giá = 0.5% giá = SL_Floor 1.0*ATR)
     let safe_sl_prop = Proposal {
@@ -236,6 +238,7 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
         raw_score: 0.85,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1995.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -305,7 +308,8 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
                 raw_score: 0.90,
                 scanner_id: self.id,
                 sl_anchor: Some(1995.0),
-                suggested_tp: None,
+                atr_ref: None,
+        suggested_tp: None,
                 min_rr_ratio: None,
             })
         }
@@ -345,11 +349,11 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
     let mut sensors = HeliosSensors::default();
     sensors.natr = Arc::new(vec![0.30; len]);
     sensors.atr_sl = Arc::new(vec![10.0; len]);
-    sensors.adx = Arc::new(vec![12.0; len]); // RangeBound
     sensors.efficiency_ratio = Arc::new(vec![0.15; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = Arc::new(vec![0.50; len]);
+    matrix.directional_force = Arc::new(vec![0.05; len]); // Neutral Deadband + ER thấp -> Neutral
 
     let trend_calls = Arc::new(AtomicUsize::new(0));
     let mom_calls = Arc::new(AtomicUsize::new(0));
@@ -377,7 +381,7 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
     assert!(decision.is_approved);
     assert_eq!(decision.winning_scanner, Some(ScannerId::MomentumIgnition));
 
-    // Trong Gatekeeper 1C-Final (ADX = 12, ER = 0.15 -> Neutral): cấm gọi scan() cho mọi scanner!
+    // Trong Gatekeeper 1C-Final (|dir_force| = 0.05 < 0.20, ER = 0.15 -> Neutral): cấm gọi scan() cho mọi scanner!
     let dec_neutral = arbiter.process_tick(&tick, &sensors, &matrix, &config, false);
     assert!(!dec_neutral.is_approved);
     assert_eq!(dec_neutral.gate_eval.regime, MarketRegime::Neutral);
@@ -422,15 +426,15 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.leverage = 20.0;
 
-    // Cấu hình thị trường RangeBound (ADX = 12.0 < 25.0, ER = 0.10 < 0.35, Squeeze = 0.50)
+    // Cấu hình thị trường không xu hướng (|dir_force| = 0.05 < 0.20, ER = 0.10 < 0.35, Squeeze = 0.50)
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![12.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.10; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.50; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.05; len]);
 
     // Đề xuất 1: TrendPullback (Long, raw 0.90) - Không hợp lệ trong RangeBound!
     let trend_prop = Proposal {
@@ -438,6 +442,7 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
         raw_score: 0.90,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1995.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -448,6 +453,7 @@ fn test_arbiter_process_tick_selective_routing_ledger() {
         raw_score: 0.75,
         scanner_id: ScannerId::RangeOscillator,
         sl_anchor: Some(1995.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -526,15 +532,15 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.leverage = 20.0;
 
-    // Cấu hình thị trường Trending mạnh mẽ (ADX = 32.0 >= 25.0, ER = 0.45 >= 0.35)
+    // Cấu hình thị trường Trending mạnh mẽ (|dir_force| = 0.30 >= 0.20, ER = 0.45 >= 0.35)
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![32.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
     // Đề xuất 1: TrendPullback (Long, raw 0.75, sl_anchor = 1995.0 -> resolved SL 1990.0) - Hợp lệ trong Trending!
     let trend_prop = Proposal {
@@ -542,6 +548,7 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
         raw_score: 0.75,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1995.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -552,6 +559,7 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
         raw_score: 0.88,
         scanner_id: ScannerId::MomentumIgnition,
         sl_anchor: Some(1993.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -629,11 +637,11 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![32.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
     // Đề xuất 1: Long nhưng SL = 2005.0 (> Entry 2000.0) -> Dị tật Inverted sl_anchor
     let inverted_long_prop = Proposal {
@@ -641,6 +649,7 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
         raw_score: 0.90, // Điểm rất cao nhưng SL dị tật
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(2005.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -651,6 +660,7 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
         raw_score: 0.85,
         scanner_id: ScannerId::MomentumIgnition,
         sl_anchor: Some(1995.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -719,11 +729,11 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
     let mut sensors = HeliosSensors::default();
     sensors.natr = std::sync::Arc::new(vec![0.35; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-    sensors.adx = std::sync::Arc::new(vec![32.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+    matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
     // 1. Parity 1:1 giữa fast path GA (record_ledger = false) và full path (record_ledger = true)
     let mut arbiter = HeliosArbiter::new();
@@ -734,7 +744,8 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
             raw_score: 0.72,
             scanner_id: ScannerId::TrendPullback,
             sl_anchor: Some(1995.0),
-            suggested_tp: None,
+            atr_ref: None,
+        suggested_tp: None,
             min_rr_ratio: None,
         }),
     }));
@@ -745,7 +756,8 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
             raw_score: 0.85,
             scanner_id: ScannerId::MomentumIgnition,
             sl_anchor: Some(1997.0),
-            suggested_tp: None,
+            atr_ref: None,
+        suggested_tp: None,
             min_rr_ratio: None,
         }),
     }));
@@ -770,7 +782,8 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
             raw_score: 0.25, // < min_activation = 0.40 -> confidence = 0.0
             scanner_id: ScannerId::TrendPullback,
             sl_anchor: Some(1995.0),
-            suggested_tp: None,
+            atr_ref: None,
+        suggested_tp: None,
             min_rr_ratio: None,
         }),
     }));
@@ -781,7 +794,8 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
             raw_score: f64::INFINITY, // +Inf -> confidence = 0.0 (KHÔNG được biến thành 1.0!)
             scanner_id: ScannerId::MomentumIgnition,
             sl_anchor: Some(1995.0),
-            suggested_tp: None,
+            atr_ref: None,
+        suggested_tp: None,
             min_rr_ratio: None,
         }),
     }));
@@ -837,7 +851,8 @@ fn test_arbiter_m2_initial_sl_chasing_ceiling_and_rr_after_floor_widening() {
             raw_score: 0.90,
             scanner_id: ScannerId::TrendPullback,
             sl_anchor: Some(1940.0), // raw_sl = 1935.0 => dist 65.0 > SL_Ceiling 50.0
-            suggested_tp: None,
+            atr_ref: None,
+        suggested_tp: None,
             min_rr_ratio: None,
         }),
     }));
@@ -864,7 +879,8 @@ fn test_arbiter_m2_initial_sl_chasing_ceiling_and_rr_after_floor_widening() {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(1999.0),
-            suggested_tp: Some(2012.0),
+            atr_ref: None,
+        suggested_tp: Some(2012.0),
             min_rr_ratio: Some(1.50),
         }),
     }));
@@ -888,7 +904,8 @@ fn test_arbiter_m2_initial_sl_chasing_ceiling_and_rr_after_floor_widening() {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(1999.0),
-            suggested_tp: Some(2016.0),
+            atr_ref: None,
+        suggested_tp: Some(2016.0),
             min_rr_ratio: Some(1.50),
         }),
     }));
@@ -896,4 +913,95 @@ fn test_arbiter_m2_initial_sl_chasing_ceiling_and_rr_after_floor_widening() {
     assert!(dec_rr_ok.is_approved);
     assert_eq!(dec_rr_ok.final_sl, Some(1990.0));
     assert_eq!(dec_rr_ok.final_tp, Some(2016.0));
+}
+
+#[test]
+fn test_arbiter_atr_ref_priority_and_fallback() {
+    let len = 50;
+    let i = len - 1;
+    let raw_cache = RawDataCache {
+        datetime: Arc::new(vec![0i64; len]),
+        open: Arc::new(vec![2000.0; len]),
+        high: Arc::new(vec![2001.0; len]),
+        low: Arc::new(vec![1999.0; len]),
+        close: Arc::new(vec![2000.0; len]),
+        volume: Arc::new(vec![1000.0; len]),
+        custom_columns: HashMap::new(),
+        base_bar_ns: 60_000_000_000,
+    };
+    let data_view = DataView::new(raw_cache);
+    let indicator_manager = IndicatorManager::new();
+    let mut actions = SmallVec::new();
+    let trades = Vec::new();
+    let tick = TickContext {
+        i,
+        equity: 1000.0,
+        data_view: &data_view,
+        indicator_manager: &indicator_manager,
+        trades: &trades,
+        last_closed_trade: None,
+        actions: &mut actions,
+        position: Position::default(),
+    };
+
+    let mut config = HeliosConfigV3::default();
+    config.risk_management.risk_base.leverage = 20.0;
+
+    let mut sensors = HeliosSensors::default();
+    sensors.natr = Arc::new(vec![0.30; len]);
+    sensors.atr_sl = Arc::new(vec![10.0; len]);
+    let matrix = MarketMatrixV3::default();
+
+    let gate_trending = GateEvaluation {
+        regime: MarketRegime::Trending,
+        passed: true,
+        current_chaos: 0.20,
+        market_natr_pct: 0.30,
+        ..Default::default()
+    };
+
+    // 1. proposal.atr_ref = Some(20.0) ưu tiên hơn sensors.atr_sl = 10.0:
+    //    anchor = 1990.0, buffer = 0.50 * 20.0 = 10.0 => resolved SL = 1980.0 (dist = 20.0 >= SL_Floor 20.0).
+    let mut arbiter_ref = HeliosArbiter::new();
+    arbiter_ref.add_scanner(Box::new(MockScanner {
+        id: ScannerId::MomentumIgnition,
+        proposal: Some(Proposal {
+            signal_type: SignalType::Long,
+            raw_score: 0.90,
+            scanner_id: ScannerId::MomentumIgnition,
+            sl_anchor: Some(1990.0),
+            atr_ref: Some(20.0),
+            suggested_tp: None,
+            min_rr_ratio: None,
+        }),
+    }));
+    let dec_ref = arbiter_ref.process_tick_with_gate(&tick, &sensors, &matrix, &config, gate_trending.clone(), false, true);
+    assert!(dec_ref.is_approved);
+    assert_eq!(dec_ref.final_sl, Some(1980.0), "Arbiter phải ưu tiên proposal.atr_ref = 20.0 thay vì sensors.atr_sl = 10.0!");
+
+    // 2. proposal.atr_ref = None / NaN / <= 0.0 -> fallback về sensors.atr_sl = 10.0:
+    //    anchor = 1990.0, buffer = 0.50 * 10.0 = 5.0 => resolved SL = 1985.0.
+    for invalid_ref in [None, Some(f64::NAN), Some(0.0), Some(-5.0)] {
+        let mut arbiter_fb = HeliosArbiter::new();
+        arbiter_fb.add_scanner(Box::new(MockScanner {
+            id: ScannerId::TrendPullback,
+            proposal: Some(Proposal {
+                signal_type: SignalType::Long,
+                raw_score: 0.90,
+                scanner_id: ScannerId::TrendPullback,
+                sl_anchor: Some(1990.0),
+                atr_ref: invalid_ref,
+                suggested_tp: None,
+                min_rr_ratio: None,
+            }),
+        }));
+        let dec_fb = arbiter_fb.process_tick_with_gate(&tick, &sensors, &matrix, &config, gate_trending.clone(), false, true);
+        assert!(dec_fb.is_approved);
+        assert_eq!(
+            dec_fb.final_sl,
+            Some(1985.0),
+            "Khi atr_ref = {:?} không hợp lệ phải fallback về sensors.atr_sl = 10.0!",
+            invalid_ref
+        );
+    }
 }

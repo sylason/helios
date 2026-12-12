@@ -95,30 +95,30 @@ impl HeliosConfigV3 {
         self.enforce_invariants_for_base(None);
     }
 
-    /// 🛡️ PA A1.5 & V1-B — Khóa bất biến đầy đủ kèm khung dữ liệu cơ sở `base_tf`:
-    /// 1. Khóa `macro_timeframe` trong `[T15m .. T2h]` và luôn lớn hơn nghiêm ngặt `base_tf` (nếu biết `base_tf`).
-    /// 2. Chốt cố định `atr_sl.timeframe = Timeframe::T15m` (đồng bộ Risk M2) & `atr_signal.timeframe = base_tf`.
+    /// 🛡️ PA A1.5, Bước 1 A+ & Bước 2 G-Clean 3 — Khóa bất biến đầy đủ kèm khung dữ liệu cơ sở `base_tf`:
+    /// 1. Khóa `macro_timeframe` trong `[T15m .. T4h]` và luôn lớn hơn nghiêm ngặt `base_tf` (nếu biết `base_tf`).
+    /// 2. Đồng bộ cả `atr_sl.timeframe = base_tf` & `atr_signal.timeframe = base_tf` (khi biết `base_tf`).
     /// 3. Ép `bbands_momentum.timeframe` (và `bbands.timeframe`) thỏa mãn `Base <= tf < macro_timeframe`.
     /// 4. Khóa bất biến KAMA: `short_period < long_period` cho cả `kama_trend` và `kama_reversal`.
     pub fn enforce_invariants_for_base(&mut self, base_tf: Option<Timeframe>) {
-        // 1. Bảo đảm Vĩ mô nằm trong [T15m .. T2h] và luôn lớn hơn nghiêm ngặt Base (nếu biết Base)
+        // 1. Bảo đảm Vĩ mô nằm trong [T15m .. T4h] và luôn lớn hơn nghiêm ngặt Base (nếu biết Base)
         self.indicators.macro_timeframe = self
             .indicators
             .macro_timeframe
-            .clamp(Timeframe::T15m, Timeframe::T2h);
+            .clamp(Timeframe::T15m, Timeframe::T4h);
         if let Some(base) = base_tf {
             if self.indicators.macro_timeframe <= base {
                 self.indicators.macro_timeframe =
-                    next_timeframe_strictly_above(base).clamp(Timeframe::T15m, Timeframe::T2h);
+                    next_timeframe_strictly_above(base).clamp(Timeframe::T15m, Timeframe::T4h);
             }
         }
 
         let macro_tf = self.indicators.macro_timeframe;
         let max_micro_tf = prev_timeframe_strictly_below(macro_tf);
 
-        // 2. Chốt cố định atr_sl = T15m Rolling & atr_signal = base_tf (nếu biết Base)
-        self.indicators.atr_sl.timeframe = Timeframe::T15m;
+        // 2. Đồng bộ cả atr_sl & atr_signal về base_tf (bỏ hardcode T15m — Bước 1 A+)
         if let Some(base) = base_tf {
+            self.indicators.atr_sl.timeframe = base;
             self.indicators.atr_signal.timeframe = base;
         }
 
@@ -166,7 +166,7 @@ mod tests {
         assert!(config.indicators.kama_reversal.short_period > 0);
         assert!(config.indicators.kama_reversal.long_period > 0);
         assert!(config.indicators.kama_reversal.short_period < config.indicators.kama_reversal.long_period);
-        assert!(config.indicators.adx.period > 0);
+        assert!(config.indicators.trend.period > 0);
         assert!(config.indicators.bbands.period > 0);
         assert!(config.indicators.bbands.nbdev > 0.0);
         assert!(config.indicators.atr_sl.period > 0);
@@ -204,21 +204,21 @@ mod tests {
 
     #[test]
     fn test_enforce_invariants_micro_below_macro_for_1m_5m_15m() {
-        // 1. Base 1m: macro = 15m, bbands_momentum = 1h -> ép < 15m; atr_sl = 15m, atr_signal = 1m
+        // 1. Base 1m: macro = 15m, bbands_momentum = 1h -> ép < 15m; atr_sl = 1m, atr_signal = 1m
         let mut cfg_1m = HeliosConfigV3::default();
         cfg_1m.indicators.macro_timeframe = Timeframe::T15m;
         cfg_1m.indicators.bbands.timeframe = Timeframe::T1h;
         cfg_1m.indicators.bbands_momentum.timeframe = Timeframe::T1h;
         cfg_1m.enforce_invariants_for_base(Some(Timeframe::T1m));
         assert_eq!(cfg_1m.indicators.macro_timeframe, Timeframe::T15m);
-        assert_eq!(cfg_1m.indicators.atr_sl.timeframe, Timeframe::T15m);
+        assert_eq!(cfg_1m.indicators.atr_sl.timeframe, Timeframe::T1m);
         assert_eq!(cfg_1m.indicators.atr_signal.timeframe, Timeframe::T1m);
         assert!(cfg_1m.indicators.bbands.timeframe >= Timeframe::T1m);
         assert!(cfg_1m.indicators.bbands.timeframe < cfg_1m.indicators.macro_timeframe);
         assert!(cfg_1m.indicators.bbands_momentum.timeframe >= Timeframe::T1m);
         assert!(cfg_1m.indicators.bbands_momentum.timeframe < cfg_1m.indicators.macro_timeframe);
 
-        // 2. Base 5m: atr_sl -> 15m, atr_signal -> 5m, bbands_momentum = 1m (< Base) / 1h (>= Macro) -> ép về [5m, 15m)
+        // 2. Base 5m: atr_sl -> 5m, atr_signal -> 5m, bbands_momentum = 1m (< Base) / 1h (>= Macro) -> ép về [5m, 15m)
         let mut cfg_5m = HeliosConfigV3::default();
         cfg_5m.indicators.macro_timeframe = Timeframe::T15m;
         cfg_5m.indicators.atr_sl.timeframe = Timeframe::T1m;
@@ -227,7 +227,7 @@ mod tests {
         cfg_5m.indicators.bbands_momentum.timeframe = Timeframe::T1m;
         cfg_5m.enforce_invariants_for_base(Some(Timeframe::T5m));
         assert_eq!(cfg_5m.indicators.macro_timeframe, Timeframe::T15m);
-        assert_eq!(cfg_5m.indicators.atr_sl.timeframe, Timeframe::T15m);
+        assert_eq!(cfg_5m.indicators.atr_sl.timeframe, Timeframe::T5m);
         assert_eq!(cfg_5m.indicators.atr_signal.timeframe, Timeframe::T5m);
         assert!(cfg_5m.indicators.bbands.timeframe >= Timeframe::T5m);
         assert!(cfg_5m.indicators.bbands.timeframe < cfg_5m.indicators.macro_timeframe);
@@ -248,11 +248,15 @@ mod tests {
         assert_eq!(cfg_15m.indicators.bbands.timeframe, Timeframe::T15m);
         assert_eq!(cfg_15m.indicators.bbands_momentum.timeframe, Timeframe::T15m);
 
-        // 4. Giới hạn trần macro_timeframe trong [T15m .. T2h] (T4h -> T2h)
+        // 4. Giới hạn trần macro_timeframe trong [T15m .. T4h] (T4h giữ nguyên, T1d -> T4h)
         let mut cfg_cap = HeliosConfigV3::default();
         cfg_cap.indicators.macro_timeframe = Timeframe::T4h;
         cfg_cap.enforce_invariants_for_base(Some(Timeframe::T1m));
-        assert_eq!(cfg_cap.indicators.macro_timeframe, Timeframe::T2h);
+        assert_eq!(cfg_cap.indicators.macro_timeframe, Timeframe::T4h);
+
+        cfg_cap.indicators.macro_timeframe = Timeframe::T1d;
+        cfg_cap.enforce_invariants_for_base(Some(Timeframe::T1m));
+        assert_eq!(cfg_cap.indicators.macro_timeframe, Timeframe::T4h);
     }
 
     #[test]
@@ -263,7 +267,7 @@ mod tests {
         assert_eq!(AtrSignalParams::DNA_WIDTH, 1);
         assert_eq!(MicroChaosParams::DNA_WIDTH, 1);
         assert_eq!(KamaParams::DNA_WIDTH, 2);
-        assert_eq!(AdxParams::DNA_WIDTH, 1);
+        assert_eq!(TrendParams::DNA_WIDTH, 1);
         assert_eq!(NAtrParams::DNA_WIDTH, 1);
         assert_eq!(BbandsMomentumParams::DNA_WIDTH, 3);
         assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
@@ -277,7 +281,7 @@ mod tests {
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
         assert!(ind_defs.iter().any(|(k, _)| k == "macro_timeframe"));
-        assert!(ind_defs.iter().any(|(k, _)| k == "adx.period"));
+        assert!(ind_defs.iter().any(|(k, _)| k == "trend.period"));
         assert!(ind_defs.iter().any(|(k, _)| k == "bbands_momentum.period"));
         assert!(ind_defs.iter().any(|(k, _)| k == "bbands_momentum.nbdev"));
         assert!(ind_defs.iter().any(|(k, _)| k == "bbands_momentum.timeframe"));
@@ -295,13 +299,14 @@ mod tests {
         assert!(!ind_defs.iter().any(|(k, _)| k.starts_with("price_z_reversal.")));
         assert!(!ind_defs.iter().any(|(k, _)| k == "atr_sl.timeframe"));
         assert!(!ind_defs.iter().any(|(k, _)| k == "atr_signal.timeframe"));
-        assert!(!ind_defs.iter().any(|(k, _)| k == "adx.timeframe"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "trend.timeframe"));
         assert!(!ind_defs.iter().any(|(k, _)| k == "natr.timeframe"));
 
         // Kiểm tra PA T1 Soft-Lock & Vòng 1 Isolation-First
         let root_defs = HeliosConfigV3::parameter_defs();
         assert_eq!(root_defs.len(), HeliosConfigV3::DNA_WIDTH);
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("circuit_breaker.")));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_dir_force"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.trend_hysteresis_pct"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.chaos_veto_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_natr_friction_mult"));
@@ -352,34 +357,51 @@ mod tests {
     fn test_macro_and_micro_sensors_timeframe_subsets() {
         let ind_defs = IndicatorsConfig::parameter_defs();
 
-        // 1. macro_timeframe chung phải gồm 15m, 30m, 1h, 2h (bỏ 4h ở V1-B)
+        // 1. macro_timeframe chung phải gồm 15m, 30m, 1h, 2h, 4h
         let macro_tf_def = ind_defs.iter().find(|(k, _)| k == "macro_timeframe").unwrap();
         if let ferro_trade::optimizer::ParamDefinition::Options { values } = &macro_tf_def.1 {
             let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert_eq!(str_values, vec!["15m", "30m", "1h", "2h"]);
+            assert_eq!(str_values, vec!["15m", "30m", "1h", "2h", "4h"]);
         } else {
             panic!("macro_timeframe phải là ParamDefinition::Options");
         }
 
-        // 2. AdxParams: period [6..36, step 2]
-        let adx_defs = AdxParams::parameter_defs();
-        assert_eq!(adx_defs.len(), 1);
-        match &adx_defs[0].1 {
+        // 1b. bbands_momentum.timeframe & bbands.timeframe phải gồm 1m, 3m, 5m, 10m, 15m
+        let bbm_tf_def = ind_defs.iter().find(|(k, _)| k == "bbands_momentum.timeframe").unwrap();
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &bbm_tf_def.1 {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert_eq!(str_values, vec!["1m", "3m", "5m", "10m", "15m"]);
+        } else {
+            panic!("bbands_momentum.timeframe phải là ParamDefinition::Options");
+        }
+        let bb_defs = BbandsParams::parameter_defs();
+        let bb_tf_def = bb_defs.iter().find(|(k, _)| k == "timeframe").unwrap();
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &bb_tf_def.1 {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert_eq!(str_values, vec!["1m", "3m", "5m", "10m", "15m"]);
+        } else {
+            panic!("BbandsParams.timeframe phải là ParamDefinition::Options");
+        }
+
+        // 2. TrendParams: period [6..36, step 2]
+        let trend_defs = TrendParams::parameter_defs();
+        assert_eq!(trend_defs.len(), 1);
+        match &trend_defs[0].1 {
             ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
                 assert!((*min - 6.0).abs() < 1e-12);
                 assert!((*max - 36.0).abs() < 1e-12);
                 assert!((step.unwrap() - 2.0).abs() < 1e-12);
             }
-            _ => panic!("AdxParams.period phải là ParamDefinition::Range"),
+            _ => panic!("TrendParams.period phải là ParamDefinition::Range"),
         }
 
-        // 3. MicroChaosParams: 1 gen period [5..60, step 1]
+        // 3. MicroChaosParams: 1 gen period [5..20, step 1]
         let mc_defs = MicroChaosParams::parameter_defs();
         assert_eq!(mc_defs.len(), 1);
         match &mc_defs[0].1 {
             ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
                 assert!((*min - 5.0).abs() < 1e-12);
-                assert!((*max - 60.0).abs() < 1e-12);
+                assert!((*max - 20.0).abs() < 1e-12);
                 assert!((step.unwrap() - 1.0).abs() < 1e-12);
             }
             _ => panic!("MicroChaosParams.period phải là ParamDefinition::Range"),
@@ -402,10 +424,10 @@ mod tests {
         assert_eq!(mr_defs.len(), 5);
         let expected_mr = [
             ("min_trending_er", 0.15, 0.60),
-            ("min_trending_adx", 10.0, 45.0),
+            ("min_dir_force", 0.05, 0.60),
             ("trend_hysteresis_pct", 0.00, 0.35),
             ("chaos_veto_threshold", 0.25, 0.95),
-            ("min_natr_friction_mult", 0.50, 10.0),
+            ("min_natr_friction_mult", 1.00, 15.0),
         ];
         for (field, exp_min, exp_max) in expected_mr {
             let def = mr_defs.iter().find(|(k, _)| k == field).unwrap();

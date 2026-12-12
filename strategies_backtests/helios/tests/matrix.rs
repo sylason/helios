@@ -11,7 +11,7 @@ use helios::matrix::MarketMatrixV3;
 fn test_orthogonal_matrix_honest_nan_propagation() {
     let mut sensors = HeliosSensors::default();
     let len = 10;
-    // Giả lập dữ liệu có chứa NaN trong chaos_ratio, chaos_er, pdi/mdi, bb_atr
+    // Giả lập dữ liệu có chứa NaN trong chaos_ratio, chaos_er, trend_slope/trend_atr, bb_atr
     sensors.closes = Arc::new(vec![100.0; len]);
     sensors.highs = Arc::new(vec![105.0; len]);
     sensors.lows = Arc::new(vec![95.0; len]);
@@ -21,9 +21,8 @@ fn test_orthogonal_matrix_honest_nan_propagation() {
     sensors.bb_lower = Arc::new(vec![95.0; len]);
     sensors.bb_middle = Arc::new(vec![100.0; len]);
     sensors.bb_atr = Arc::new(vec![f64::NAN; len]);
-    sensors.adx = Arc::new(vec![f64::NAN; len]);
-    sensors.pdi = Arc::new(vec![f64::NAN; len]);
-    sensors.mdi = Arc::new(vec![f64::NAN; len]);
+    sensors.trend_slope = Arc::new(vec![f64::NAN; len]);
+    sensors.trend_atr = Arc::new(vec![f64::NAN; len]);
     sensors.micro_chaos_atr_short = Arc::new(vec![f64::NAN; len]);
     sensors.micro_chaos_atr_long = Arc::new(vec![f64::NAN; len]);
     sensors.micro_chaos_er = Arc::new(vec![f64::NAN; len]);
@@ -37,7 +36,7 @@ fn test_orthogonal_matrix_honest_nan_propagation() {
 
     // Chặng 4A Honest NaN Policy: cả 3 trục đều truyền NaN trung thực về cho Gatekeeper::DataAnomaly
     for i in 0..len {
-        assert!(matrix.directional_force[i].is_nan(), "NaN DI phải truyền NaN tại index {}", i);
+        assert!(matrix.directional_force[i].is_nan(), "NaN trend_slope/trend_atr phải truyền NaN tại index {}", i);
         assert!(matrix.squeeze_intensity[i].is_nan(), "NaN bb_atr phải truyền NaN tại index {}", i);
         assert!(matrix.chaos_index[i].is_nan(), "NaN chaos phải truyền NaN tại index {}", i);
         // Ticket #1: directional_force_or KHÔNG được nuốt NaN tường minh trong matrix
@@ -62,9 +61,8 @@ fn test_whipsaw_discrimination_chaos_index_no_ceiling_trap() {
     sensors.bb_lower = Arc::new(vec![95.0; len]);
     sensors.bb_middle = Arc::new(vec![100.0; len]);
     sensors.bb_atr = Arc::new(vec![3.0; len]);
-    sensors.adx = Arc::new(vec![12.0; len]);
-    sensors.pdi = Arc::new(vec![20.0; len]);
-    sensors.mdi = Arc::new(vec![20.0; len]);
+    sensors.trend_slope = Arc::new(vec![0.0; len]);
+    sensors.trend_atr = Arc::new(vec![1.0; len]);
 
     // Giả lập bão Whipsaw mạnh (atr_short = 3.5, atr_long = 1.0 -> raw_chaos = 3.5, micro_chaos_er = 0.25 => energy = 2.5 * 0.75 = 1.875 => tanh = 0.954 > 0.85!)
     let mut atr_short_vec = vec![0.8; len];
@@ -100,22 +98,23 @@ fn test_directional_force_asset_agnostic() {
     let len = 10;
 
     sensors_eth.closes = Arc::new(vec![2500.0; len]);
-    sensors_eth.pdi = Arc::new(vec![35.0; len]);
-    sensors_eth.mdi = Arc::new(vec![15.0; len]);
+    sensors_eth.trend_slope = Arc::new(vec![12.5; len]);
+    sensors_eth.trend_atr = Arc::new(vec![25.0; len]);
 
     sensors_doge.closes = Arc::new(vec![0.10; len]);
-    sensors_doge.pdi = Arc::new(vec![35.0; len]);
-    sensors_doge.mdi = Arc::new(vec![15.0; len]);
+    sensors_doge.trend_slope = Arc::new(vec![0.0005; len]);
+    sensors_doge.trend_atr = Arc::new(vec![0.001; len]);
 
     let config = HeliosConfigV3::default();
     let matrix_eth = MarketMatrixV3::from_sensors(&config, &sensors_eth);
     let matrix_doge = MarketMatrixV3::from_sensors(&config, &sensors_doge);
 
+    let expected_force = 0.50_f64.tanh();
     for i in 0..len {
         let force_eth = matrix_eth.directional_force[i];
         let force_doge = matrix_doge.directional_force[i];
-        assert_eq!(force_eth, force_doge, "directional_force phải giống nhau bất kể thị giá");
-        assert!((force_eth - 0.20).abs() < 1e-6);
+        assert!((force_eth - force_doge).abs() < 1e-12, "directional_force phải giống nhau bất kể thị giá");
+        assert!((force_eth - expected_force).abs() < 1e-12);
     }
 }
 
@@ -213,8 +212,8 @@ fn test_matrix_invalid_inputs_return_honest_nan() {
     sensors.bb_upper = Arc::new(vec![f64::NAN, f64::INFINITY, 95.0, 105.0]);
     sensors.bb_lower = Arc::new(vec![90.0, 90.0, 105.0, 95.0]);
     sensors.bb_atr = Arc::new(vec![2.0, 2.0, 2.0, -1.0]);
-    sensors.pdi = Arc::new(vec![f64::NAN, f64::INFINITY, 20.0, 30.0]);
-    sensors.mdi = Arc::new(vec![20.0, 10.0, f64::NEG_INFINITY, f64::NAN]);
+    sensors.trend_slope = Arc::new(vec![f64::NAN, f64::INFINITY, 1.0, 2.0]);
+    sensors.trend_atr = Arc::new(vec![1.0, 1.0, f64::NEG_INFINITY, -1.0]);
     sensors.micro_chaos_atr_short = Arc::new(vec![f64::NAN, f64::INFINITY, -0.5, 1.5]);
     sensors.micro_chaos_atr_long = Arc::new(vec![1.0, 1.0, 1.0, 1.0]);
     sensors.micro_chaos_er = Arc::new(vec![0.5, 0.5, 0.5, f64::INFINITY]);
@@ -314,25 +313,35 @@ fn test_chaos_index_zero_when_market_flat() {
 }
 
 #[test]
-fn test_directional_force_linear_bounds_and_fallback() {
+fn test_directional_force_linreg_slope_atr_bounds_and_fallback() {
+    use helios::matrix::regime::compute_directional_force_point;
+
     let mut sensors = HeliosSensors::default();
-    let len = 5;
+    let len = 6;
     sensors.closes = Arc::new(vec![100.0; len]);
-    sensors.pdi = Arc::new(vec![10.0, 38.0, 12.0, 100.0, f64::NAN]);
-    sensors.mdi = Arc::new(vec![4.0, 16.0, 52.0, 0.0, 20.0]);
+    sensors.trend_slope = Arc::new(vec![0.0, 0.5, -1.0, 100.0, 2.5, f64::NAN]);
+    sensors.trend_atr = Arc::new(vec![1.0, 1.0, 2.0, 1.0, 0.0, 1.0]);
 
     let matrix = MarketMatrixV3::from_sensors(&HeliosConfigV3::default(), &sensors);
 
-    assert!((matrix.directional_force[0] - 0.06).abs() < 1e-6);
-    assert!((matrix.directional_force[1] - 0.22).abs() < 1e-6);
-    assert!((matrix.directional_force[2] - (-0.40)).abs() < 1e-6);
-    assert!((matrix.directional_force[3] - 1.0).abs() < 1e-6);
-    assert!(matrix.directional_force[4].is_nan(), "Honest NaN: warmup NaN DI phải trả về NaN");
+    assert!((matrix.directional_force[0] - 0.0).abs() < 1e-12);
+    assert!((matrix.directional_force[1] - 0.5_f64.tanh()).abs() < 1e-12);
+    assert!((matrix.directional_force[2] - (-0.5_f64).tanh()).abs() < 1e-12);
+    assert!((matrix.directional_force[3] - 1.0).abs() < 1e-12);
+    assert_eq!(matrix.directional_force[4], 0.0, "atr == 0.0 với slope hữu hạn phải trả về 0.0 an toàn");
+    assert!(matrix.directional_force[5].is_nan(), "Honest NaN: warmup NaN slope phải trả về NaN");
+
+    // Kiểm tra trực tiếp compute_directional_force_point(slope, atr)
+    assert!((compute_directional_force_point(1.5, 3.0) - 0.5_f64.tanh()).abs() < 1e-12);
+    assert_eq!(compute_directional_force_point(1.5, 0.0), 0.0);
+    assert!(compute_directional_force_point(1.5, -0.1).is_nan());
+    assert!(compute_directional_force_point(f64::INFINITY, 1.0).is_nan());
 
     // Khi matrix rỗng -> directional_force_or fallback tính trực tiếp từ sensors
     let empty_matrix = MarketMatrixV3::default();
-    assert!((empty_matrix.directional_force_or(1, &sensors) - 0.22).abs() < 1e-6);
-    assert!(empty_matrix.directional_force_or(4, &sensors).is_nan());
+    assert!((empty_matrix.directional_force_or(1, &sensors) - 0.5_f64.tanh()).abs() < 1e-12);
+    assert_eq!(empty_matrix.directional_force_or(4, &sensors), 0.0);
+    assert!(empty_matrix.directional_force_or(5, &sensors).is_nan());
 }
 
 #[test]
@@ -522,7 +531,7 @@ fn test_macro_regime_5b2_15m_impulsive_drop_transitions_to_trending() {
 
     let mut strat = HeliosStrategyV3::default();
     strat.config.indicators.macro_timeframe = Timeframe::T15m;
-    strat.config.indicators.adx.period = 14;
+    strat.config.indicators.trend.period = 14;
     strat.config.indicators.bbands.timeframe = Timeframe::T5m;
 
     struct RegimeProbe {

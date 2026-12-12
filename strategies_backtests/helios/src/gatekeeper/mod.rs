@@ -19,7 +19,7 @@ pub use chaos::ChaosTracker;
 pub struct GateEvaluation {
     /// 🏛️ Chế độ thị trường vĩ mô được phân loại khách quan
     pub regime: MarketRegime,
-    /// 🧭 Hướng xu hướng vĩ mô (`Bullish` nếu `directional_force >= 0.0`, `Bearish` nếu `< 0.0`,
+    /// 🧭 Hướng xu hướng vĩ mô (`Bullish` nếu `directional_force > 0.0`, `Bearish` nếu `< 0.0`,
     /// và `TrendDirection::Neutral` bất cứ khi nào `regime != MarketRegime::Trending`).
     pub trend_direction: crate::types::market::TrendDirection,
     /// Cho phép Arbiter tiếp tục quét tín hiệu hay không (`false` với 4 safety veto)
@@ -28,7 +28,7 @@ pub struct GateEvaluation {
     pub veto_reason: Option<GateVetoReason>,
     /// Giá trị Chaos Index hiện tại (vi mô `MicroChaos`)
     pub current_chaos: f64,
-    /// Giá trị NATR đo đạc thực tế của thị trường (%) trên khung chuẩn `15m` Rolling
+    /// Giá trị NATR đo đạc thực tế của thị trường (%) trên `macro_timeframe` Rolling
     pub market_natr_pct: f64,
     /// Trạng thái khóa trễ Chaos Hysteresis có đang hoạt động hay không
     pub is_hysteresis_active: bool,
@@ -144,12 +144,12 @@ impl PreparedGateThresholds {
 /// Hàm đánh giá lõi dùng chung 100% giữa `PrecomputedGateSeries` (chuỗi `0..len` tại `init()`)
 /// và `RegimeGatekeeper` (unit test đơn lẻ):
 ///
-/// 4 cổng tuần tự (`1C-Final`):
-/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `er, adx, dir_force, natr, chaos`.
+/// 4 cổng tuần tự (`G-Clean 3`):
+/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `er, dir_force, natr, chaos`.
 ///    (KHÔNG kiểm tra `sensors.atr_sl` ở Gatekeeper — `atr_sl` thuộc độc quyền Tầng Risk theo Plan V1-D).
-/// 2. `MacroFlatline`: `NATR_15m < required_min` (kèm Hysteresis phục hồi `+10%`).
+/// 2. `MacroFlatline`: `NATR_macro < required_min` (kèm Hysteresis phục hồi `+10%`).
 /// 3. `ChaosWhipsaw`: `chaos_index >= t_enter` (Schmitt Trigger `t_exit = t_enter - delta`; `FlashCrashBreaker` giữ tắt).
-/// 4. `Trending` vs `MarketRegime::Neutral` (kèm `trend_hysteresis_pct` & `TrendDirection`).
+/// 4. `Trending` vs `MarketRegime::Neutral` (kèm `trend_hysteresis_pct` & `Neutral Deadband`).
 #[allow(clippy::too_many_arguments)]
 fn evaluate_bar(
     i: usize,
@@ -169,13 +169,11 @@ fn evaluate_bar(
     let current_price = closes.get(i).copied().unwrap_or(f64::NAN);
 
     let current_chaos = matrix.chaos_index.get(i).copied().unwrap_or(f64::NAN);
-    let raw_natr_pct = sensors.natr.get(i).copied().unwrap_or(f64::NAN);
-    let market_natr_pct = floor::normalize_natr_to_15m(raw_natr_pct, config.indicators.macro_timeframe);
+    let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(f64::NAN);
     let er = sensors.efficiency_ratio.get(i).copied().unwrap_or(f64::NAN);
-    let adx = sensors.adx.get(i).copied().unwrap_or(f64::NAN);
     let dir_force_opt = regime::resolve_directional_force(i, sensors, matrix);
 
-    // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn er, adx, dir_force, natr, chaos (KHÔNG kiểm tra atr_sl!)
+    // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn er, dir_force, natr, chaos (KHÔNG kiểm tra atr_sl!)
     let ohlc_valid = current_open.is_finite()
         && current_open > 0.0
         && current_price.is_finite()
@@ -195,8 +193,6 @@ fn evaluate_bar(
         && market_natr_pct >= 0.0
         && er.is_finite()
         && er >= 0.0
-        && adx.is_finite()
-        && adx >= 0.0
         && thresholds.required_min_natr_pct.is_finite()
         && thresholds.required_min_natr_pct >= 0.0;
 
@@ -265,10 +261,9 @@ fn evaluate_bar(
         );
     }
 
-    // 4. Cổng phân loại Trending vs Neutral (Vòng 1: không RangeBound, kèm trend_hysteresis_pct)
+    // 4. Cổng phân loại Trending vs Neutral (Vòng 1: không RangeBound, kèm trend_hysteresis_pct & Neutral Deadband)
     let (regime, trend_direction) = regime::classify_trending_or_neutral_with_state(
         er,
-        adx,
         dir_force,
         &config.macro_regime,
         &mut state.trending_active,
@@ -454,7 +449,7 @@ impl RegimeGatekeeper {
         eval
     }
 
-    /// Phân loại chế độ thị trường vĩ mô khách quan dựa trên KER và ADX/Impulse đồng trục (không trạng thái).
+    /// Phân loại chế độ thị trường vĩ mô khách quan dựa trên KER và `directional_force` đồng trục (không trạng thái).
     pub fn classify_regime(
         tick: &TickContext,
         sensors: &HeliosSensors,

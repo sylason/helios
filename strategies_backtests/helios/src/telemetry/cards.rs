@@ -114,13 +114,11 @@ impl DecisionCardFormatter {
         } else {
             None
         };
-        let trend_strength = sensors
-            .adx
-            .get(i)
-            .copied()
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .map(|v| (v / 100.0).clamp(0.0, 1.0))
-            .unwrap_or(0.0);
+        let trend_strength = if dir_force_atr.is_finite() {
+            dir_force_atr.abs().clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         let chaos_index = matrix.chaos_index.get(i).copied().unwrap_or(0.0);
 
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());

@@ -76,10 +76,9 @@ mod tests {
         sensors.micro_chaos_atr_short = std::sync::Arc::new(vec![0.5; len]);
         sensors.micro_chaos_atr_long = std::sync::Arc::new(vec![1.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
-        sensors.adx = std::sync::Arc::new(vec![25.0; len]);
         sensors.kama_reversal = std::sync::Arc::new(vec![2070.0; len]); // KAMA ở trên (2070, đảm bảo R:R >= 1.20)
-        sensors.pdi = std::sync::Arc::new(vec![17.5; len]);
-        sensors.mdi = std::sync::Arc::new(vec![22.5; len]); // Force = -0.05
+        sensors.trend_slope = std::sync::Arc::new(vec![-0.05; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]); // Force ≈ -0.05
         sensors.bb_upper = std::sync::Arc::new(vec![2050.0; len]);
         sensors.bb_middle = std::sync::Arc::new(vec![2040.0; len]);
         sensors.bb_lower = std::sync::Arc::new(vec![1980.0; len]);
@@ -158,8 +157,8 @@ mod tests {
         sensors.atr_signal = std::sync::Arc::new(vec![15.0; len]);
         sensors.kama_reversal_atr = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
 
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.reversal.z_score_threshold = 2.5;
@@ -245,8 +244,8 @@ mod tests {
         sensors.atr_signal = Arc::new(vec![15.0; len]);
         sensors.kama_reversal_atr = Arc::new(vec![15.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
-        sensors.pdi = Arc::new(vec![20.0; len]);
-        sensors.mdi = Arc::new(vec![20.0; len]);
+        sensors.trend_slope = Arc::new(vec![0.0; len]);
+        sensors.trend_atr = Arc::new(vec![1.0; len]);
 
         // 1A: Chỉ nhúng nhẹ (z_score = -0.80, chưa đạt ngưỡng 2.00) -> PHẢI VETO để không giẫm chân RangeOscillator!
         sensors.z_score_reversal = Arc::new(vec![-0.80; len]);
@@ -368,8 +367,8 @@ mod tests {
         sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.kama_reversal_atr = Arc::new(vec![10.0; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
-        sensors.pdi = Arc::new(vec![20.0; len]);
-        sensors.mdi = Arc::new(vec![20.0; len]);
+        sensors.trend_slope = Arc::new(vec![0.0; len]);
+        sensors.trend_atr = Arc::new(vec![1.0; len]);
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
         let im = IndicatorManager::new();
         let tr = Vec::new();
@@ -511,8 +510,8 @@ mod tests {
         sensors.atr_signal = std::sync::Arc::new(vec![15.0; len]);
         sensors.kama_reversal_atr = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
 
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
 
@@ -623,8 +622,8 @@ mod tests {
         sensors.atr_signal = std::sync::Arc::new(vec![15.0; len]);
         sensors.kama_reversal_atr = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
 
         let config = HeliosConfigV3::default();
 
@@ -934,8 +933,8 @@ mod tests {
         sensors.atr_signal = std::sync::Arc::new(vec![15.0; len]);
         sensors.kama_reversal_atr = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
 
         let config = HeliosConfigV3::default();
 
@@ -1014,8 +1013,8 @@ mod tests {
         sensors.atr_signal = std::sync::Arc::new(vec![15.0; len]);
         sensors.kama_reversal_atr = std::sync::Arc::new(vec![15.0; len]);
         sensors.vol_sma = std::sync::Arc::new(vec![1000.0; len]);
-        sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-        sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+        sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
 
         let config = HeliosConfigV3::default();
         let matrix = MarketMatrixV3::from_sensors(&config, &sensors);
@@ -1059,7 +1058,7 @@ mod tests {
         let im = IndicatorManager::new();
         let tr = Vec::new();
 
-        // ATR(5m) = 2.74 -> base_equiv_atr(1m) = 2.74 / sqrt(5) ≈ 1.2254; kama_equiv_atr(15m) = 2.74 * sqrt(3) ≈ 4.7458
+        // ATR(base_tf 1m) = 2.74 / sqrt(5) ≈ 1.2254 (dùng trực tiếp, không chia sqrt); kama_reversal_atr = 2.74
         let mut config = HeliosConfigV3::default();
         config.tactical_sniper.reversal.z_score_threshold = 2.00;
         config.tactical_sniper.reversal.min_reversal_displacement = 1.50;
@@ -1068,11 +1067,12 @@ mod tests {
         config.tactical_sniper.reversal.min_reversal_clv = 0.20;
         config.tactical_sniper.reversal.min_rr_ratio = 1.00;
 
+        let base_atr_1m = 2.74 / 5.0_f64.sqrt();
         let mut sensors = HeliosSensors::default();
         sensors.z_score_reversal = Arc::new(vec![-4.10; len]);
-        sensors.kama_reversal = Arc::new(vec![1672.0; len]); // disp = 12.0 / 4.7458 = 2.53 >= 1.50
-        sensors.atr_sl = Arc::new(vec![2.74; len]);
-        sensors.atr_signal = Arc::new(vec![2.74; len]);
+        sensors.kama_reversal = Arc::new(vec![1672.0; len]);
+        sensors.atr_sl = Arc::new(vec![base_atr_1m; len]);
+        sensors.atr_signal = Arc::new(vec![base_atr_1m; len]);
         sensors.kama_reversal_atr = Arc::new(vec![2.74; len]);
         sensors.vol_sma = Arc::new(vec![1000.0; len]);
         let mut matrix = MarketMatrixV3::default();
@@ -1207,14 +1207,11 @@ mod tests {
             "KAMA(4h) + ATR(1m) với disp = 1.03 kama_equiv_atr < 1.50 PHẢI bị VETO (hết phóng đại 15.5x)!"
         );
 
-        // 2B. Xác minh bất biến atr.timeframe (ATR(1m)=5.0 vs ATR(5m)=5.0*sqrt(5)) cho cùng raw_score 100%
+        // 2B. Xác minh dùng trực tiếp `atr_signal` trên `base_tf` (không `.sqrt()`) & truyền `atr_ref = Some(atr_signal)`
         let mut cfg_1m = HeliosConfigV3::default();
         cfg_1m.indicators.macro_timeframe = Timeframe::T15m;
         cfg_1m.indicators.atr_signal.timeframe = Timeframe::T1m;
         cfg_1m.tactical_sniper.reversal.min_rr_ratio = 0.50;
-
-        let mut cfg_5m = cfg_1m.clone();
-        cfg_5m.indicators.atr_signal.timeframe = Timeframe::T5m;
 
         let mut s_1m = s_4h.clone();
         s_1m.kama_reversal = Arc::new(vec![2060.0; len]);
@@ -1222,17 +1219,11 @@ mod tests {
         s_1m.atr_sl = Arc::new(vec![5.0; len]);
         s_1m.atr_signal = Arc::new(vec![5.0; len]);
 
-        let mut s_5m = s_1m.clone();
-        s_5m.atr_sl = Arc::new(vec![5.0 * 5.0_f64.sqrt(); len]);
-        s_5m.atr_signal = Arc::new(vec![5.0 * 5.0_f64.sqrt(); len]);
-
-        let p_1m = ReversalScanner.scan(&tick_high, &s_1m, &matrix, &cfg_1m).expect("ATR(1m) PASS!");
-        let p_5m = ReversalScanner.scan(&tick_high, &s_5m, &matrix, &cfg_5m).expect("ATR(5m) PASS!");
-        assert!(
-            (p_1m.raw_score - p_5m.raw_score).abs() < 1e-12,
-            "raw_score phải bất biến 100% giữa ATR(1m)={} và ATR(5m)={} khi scale theo sqrt(5)!",
-            p_1m.raw_score,
-            p_5m.raw_score
+        let p_1m = ReversalScanner.scan(&tick_high, &s_1m, &matrix, &cfg_1m).expect("ATR(base_tf) PASS!");
+        assert_eq!(
+            p_1m.atr_ref,
+            Some(5.0),
+            "ReversalScanner PHẢI truyền trực tiếp atr_ref = Some(atr_signal) trên base_tf!"
         );
 
         // 2C. Xác minh XÓA BUG CLV = 1.0 triệt tiêu Volume: tại CLV = +1.00, vol_z = 3.5 PHẢI cao điểm hơn vol_z = 1.7!

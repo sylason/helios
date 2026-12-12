@@ -55,10 +55,10 @@ pub fn infer_base_bar_secs(datetimes: &[i64]) -> f64 {
 
 /// [LEVEL 1: RAW SENSORS]
 /// Chứa các con trỏ dữ liệu thô (Raw Indicators) lấy trực tiếp từ Factory.
-/// Đây là "Đôi mắt" của Helios V3.4 (PA A1.5 & Trực Giao DNA):
-/// - Vĩ mô đồng khung `macro_timeframe` (`natr`, `adx/pdi/mdi/er`, `kama_trend` + `kama_trend_atr`, `kama_reversal` + `kama_reversal_atr`).
+/// Đây là "Đôi mắt" của Helios V3.4 (PA A1.5, Bước 1 A+ & Bước 2 G-Clean 3):
+/// - Vĩ mô đồng khung `macro_timeframe` (`natr`, `trend_slope`, `trend_atr`, `efficiency_ratio`, `kama_trend` + `kama_trend_atr`, `kama_reversal` + `kama_reversal_atr`).
 /// - Vi mô `MicroChaos` chạy trực tiếp trên khung `Base` (thuần 3 mảng OHLC: `micro_chaos_atr_short`, `micro_chaos_atr_long`, `micro_chaos_er`).
-/// - Tách đôi độc lập `atr_sl` (Tầng Risk) vs `atr_signal` (Tầng Tín Hiệu), và `z_score_trend` vs `z_score_reversal`.
+/// - Tách đôi độc lập `atr_sl` (Tầng Risk, khung `base_tf` làm fallback tối thiểu) vs `atr_signal` (Tầng Tín Hiệu, khung `base_tf`), và `z_score_trend` vs `z_score_reversal`.
 #[derive(Clone, Debug)]
 pub struct HeliosSensors {
     // --- Raw Price & Volume Data ---
@@ -88,12 +88,13 @@ pub struct HeliosSensors {
     pub z_score_reversal: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
 
-    // --- Macro Trend & Regime (đồng khung `macro_timeframe`) ---
-    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `adx` phục vụ duy nhất `MacroRegime::Trending`
+    // --- Macro Trend & Regime (đồng khung `macro_timeframe`, G-Clean 3) ---
+    /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `trend` phục vụ phân loại `MacroRegime::Trending`
     pub efficiency_ratio: Arc<Vec<f64>>,
-    pub adx: Arc<Vec<f64>>,
-    pub pdi: Arc<Vec<f64>>,
-    pub mdi: Arc<Vec<f64>>,
+    /// Độ dốc hồi quy tuyến tính (LinReg Slope) trên `macro_timeframe` với chu kỳ `trend.period`
+    pub trend_slope: Arc<Vec<f64>>,
+    /// ATR trên `macro_timeframe` đồng chu kỳ `trend.period` dùng chuẩn hóa `trend_slope / trend_atr`
+    pub trend_atr: Arc<Vec<f64>>,
 
     // --- Macro KAMA Midlines & Đồng Khung KAMA ATR (0 Gen DNA, tách riêng Trend vs Reversal) ---
     pub kama_trend: Arc<Vec<f64>>,
@@ -149,9 +150,8 @@ impl Default for HeliosSensors {
             z_score_reversal: Arc::default(),
             vol_z_score: Arc::default(),
             efficiency_ratio: Arc::default(),
-            adx: Arc::default(),
-            pdi: Arc::default(),
-            mdi: Arc::default(),
+            trend_slope: Arc::default(),
+            trend_atr: Arc::default(),
             kama_trend: Arc::default(),
             kama_trend_atr: Arc::default(),
             kama_reversal: Arc::default(),

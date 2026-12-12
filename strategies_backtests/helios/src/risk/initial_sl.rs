@@ -6,6 +6,7 @@ use crate::risk::types::{InitialSlVetoReason, ResolvedSl};
 
 /// 🛡️ Bộ giải Initial Stop Loss chuẩn hóa (Pipe & Filter + Structural Anchor Contract):
 /// - Nhận `sl_anchor` cấu trúc thuần từ Scanner (hoặc `None` -> fallback `base_sl_atr * atr_sl`).
+/// - Sử dụng `atr_sl` là thước ATR tham chiếu đúng khung của Scanner (`proposal.atr_ref`) hoặc fallback `sensors.atr_sl` trên `base_tf`.
 /// - Cộng đệm `stop_cfg.sl_buffer_atr * atr_sl`.
 /// - Áp sàn `SL_Floor = max(sl_floor_atr_mult * atr_pct, sl_floor_friction_mult * friction, min_sl_dist_pct)`
 ///   (nới lên `SL_Floor` nếu quá hẹp để thoát nhiễu micro).

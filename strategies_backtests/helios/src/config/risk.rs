@@ -67,7 +67,7 @@ pub struct RiskBaseParams {
     #[serde(default)]
     pub max_effective_leverage: f64,
 
-    /// 13. Hệ Số Sàn Initial SL Theo Bội Số ATR 15m (`SL_Floor` chống nhiễu micro, mặc định: 1.0)
+    /// 13. Hệ Số Sàn Initial SL Theo Bội Số ATR tham chiếu (`proposal.atr_ref` hoặc `atr_sl` trên `base_tf`, `SL_Floor` chống nhiễu micro, mặc định: 1.0)
     #[serde(default = "default_sl_floor_atr_mult")]
     pub sl_floor_atr_mult: f64,
 
@@ -75,7 +75,7 @@ pub struct RiskBaseParams {
     #[serde(default = "default_sl_floor_friction_mult")]
     pub sl_floor_friction_mult: f64,
 
-    /// 15. Hệ Số Trần Initial SL Theo Bội Số ATR 15m (`SL_Ceiling` chống đuổi giá, mặc định: 5.0)
+    /// 15. Hệ Số Trần Initial SL Theo Bội Số ATR tham chiếu (`proposal.atr_ref` hoặc `atr_sl` trên `base_tf`, `SL_Ceiling` chống đuổi giá, mặc định: 5.0)
     #[serde(default = "default_sl_ceiling_atr_mult")]
     pub sl_ceiling_atr_mult: f64,
 

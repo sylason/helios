@@ -1813,6 +1813,7 @@ mod tests {
             .scan(&tick_b, &sensors, &matrix, &config)
             .expect("Guard 7: Há»™p má»›i sáº¡ch >= 10 náº¿n sau cÃº sá»‘c PHáº¢I Äáº¬U!");
         assert_eq!(prop_b.signal_type, SignalType::Long);
+        assert_eq!(prop_b.atr_ref, Some(10.0));
         assert_eq!(
             prop_b.suggested_tp,
             Some(2100.0),

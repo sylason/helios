@@ -301,9 +301,8 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.micro_chaos_atr_short = std::sync::Arc::new(vec![1.5; len]);
     sensors.micro_chaos_atr_long = std::sync::Arc::new(vec![3.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
-    sensors.adx = std::sync::Arc::new(vec![30.0; len]);
-    sensors.pdi = std::sync::Arc::new(vec![30.0; len]);
-    sensors.mdi = std::sync::Arc::new(vec![15.0; len]); // Force = +0.15 -> Long
+    sensors.trend_slope = std::sync::Arc::new(vec![0.1511; len]);
+    sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]); // Force = tanh(0.1511) ≈ +0.15 -> Long
     sensors.kama_trend = std::sync::Arc::new(vec![1995.0; len]);
     sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.kama_reversal = std::sync::Arc::new(vec![1995.0; len]);
@@ -513,9 +512,8 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.z_score_reversal = std::sync::Arc::new(vec![0.0; len]);
     sensors.vol_z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
-    sensors.adx = std::sync::Arc::new(vec![25.0; len]);
-    sensors.pdi = std::sync::Arc::new(vec![20.0; len]);
-    sensors.mdi = std::sync::Arc::new(vec![20.0; len]);
+    sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+    sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
     sensors.kama_trend = std::sync::Arc::new(vec![2000.0; len]);
     sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.kama_reversal = std::sync::Arc::new(vec![2000.0; len]);
@@ -645,9 +643,8 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
     sensors.z_score_reversal = Arc::new(vec![0.0; len]);
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
-    sensors.adx = Arc::new(vec![32.0; len]);
-    sensors.pdi = Arc::new(vec![28.0; len]);
-    sensors.mdi = Arc::new(vec![18.0; len]);
+    sensors.trend_slope = Arc::new(vec![0.30; len]);
+    sensors.trend_atr = Arc::new(vec![1.0; len]);
     sensors.kama_trend = Arc::new(vec![2000.0; len]);
     sensors.kama_trend_atr = Arc::new(vec![10.0; len]);
     sensors.kama_reversal = Arc::new(vec![2000.0; len]);
@@ -716,6 +713,7 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
             raw_score: 0.80,
             scanner_id: ScannerId::TrendPullback,
             sl_anchor: Some(1995.0),
+            atr_ref: None,
             suggested_tp: None,
             min_rr_ratio: None,
         }),
@@ -727,6 +725,7 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
             raw_score: 0.78,
             scanner_id: ScannerId::MomentumIgnition,
             sl_anchor: Some(2005.0),
+            atr_ref: None,
             suggested_tp: None,
             min_rr_ratio: None,
         }),
@@ -884,8 +883,8 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
     sensors.natr = Arc::new(vec![1.5; len]);
     sensors.z_score_trend = Arc::new(vec![2.20; len]); // Vượt xa max_boundary_z = 1.50
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
-    sensors.pdi = Arc::new(vec![35.0; len]);
-    sensors.mdi = Arc::new(vec![15.0; len]); // dir_force = +0.20 > 0.05
+    sensors.trend_slope = Arc::new(vec![0.25; len]);
+    sensors.trend_atr = Arc::new(vec![1.0; len]); // dir_force = tanh(0.25) ≈ +0.2449 >= 0.20
     sensors.kama_trend = Arc::new(vec![2000.0; len]);
     sensors.kama_trend_atr = Arc::new(vec![10.0; len]);
     sensors.kama_reversal = Arc::new(vec![2000.0; len]);
@@ -901,8 +900,7 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
     sensors.atr_signal = Arc::new(vec![10.0; len]);
     sensors.vol_sma = Arc::new(vec![1000.0; len]);
 
-    // 2A. RangeBound (ADX = 12, ER = 0.10): KHÔNG được tăng trend_pb_boundary_long_vetos!
-    sensors.adx = Arc::new(vec![12.0; len]);
+    // 2A. Neutral / không xu hướng (ER = 0.10 < 0.35): KHÔNG được tăng trend_pb_boundary_long_vetos!
     sensors.efficiency_ratio = Arc::new(vec![0.10; len]);
     strategy.sensors = sensors.clone();
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
@@ -923,8 +921,7 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
         "RangeBound không được đếm vống trend_pb_boundary_long_vetos!"
     );
 
-    // 2B. Trending (ADX = 35, ER = 0.55): PHẢI tăng lên 1!
-    sensors.adx = Arc::new(vec![35.0; len]);
+    // 2B. Trending (|dir_force| ≈ 0.2449 >= 0.20, ER = 0.55 >= 0.35): PHẢI tăng lên 1!
     sensors.efficiency_ratio = Arc::new(vec![0.55; len]);
     strategy.sensors = sensors;
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
@@ -954,6 +951,7 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
                 raw_score: 0.90,
                 scanner_id: ScannerId::TrendPullback,
                 sl_anchor: Some(1995.0),
+                atr_ref: None,
                 suggested_tp: None,
                 min_rr_ratio: None,
             })
@@ -1022,10 +1020,9 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
     let mut sensors = HeliosSensors::default();
     sensors.closes = Arc::new(vec![2000.0; len]);
     sensors.natr = Arc::new(vec![1.5; len]);
-    sensors.adx = Arc::new(vec![35.0; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.55; len]);
-    sensors.pdi = Arc::new(vec![30.0; len]);
-    sensors.mdi = Arc::new(vec![15.0; len]);
+    sensors.trend_slope = Arc::new(vec![0.30; len]);
+    sensors.trend_atr = Arc::new(vec![1.0; len]);
     sensors.bb_upper = Arc::new(vec![2010.0; len]);
     sensors.bb_middle = Arc::new(vec![2000.0; len]);
     sensors.bb_lower = Arc::new(vec![1990.0; len]);

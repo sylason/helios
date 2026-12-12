@@ -13,10 +13,10 @@
 //!
 //! ## 2. Kiến trúc 4 bước tuần tự (Không đạo hàm trễ MTF, 1 bản Universal Crypto = Forex):
 //! 1. **Vệ sinh OHLC, DNA & Đúng bối cảnh nén:** Dùng `.get(i).copied()`, chặn `NaN/Inf` cho cả OHLC lẫn 7 gen DNA,
-//!    nến phẳng (`<= 1e-12` chuẩn cho cả token `$0.00001`), quy đổi `base_equiv_atr` ($\sqrt{\Delta t}$),
+//!    nến phẳng (`<= 1e-12` chuẩn cho cả token `$0.00001`), dùng trực tiếp `atr_signal` trên `base_tf`,
 //!    ép buộc `squeeze >= squeeze_threshold` và dải BB đủ rộng vượt phí sàn + 1 ATR.
 //! 2. **Hình thái rút râu giữ phòng (`RegCLV`):** Đóng cửa hồi vào lại bên trong nửa phòng tương ứng (`[0.0, mid]` / `[mid, 1.0]`)
-//!    và đạt lực rút chân chuẩn hóa `RegCLV` theo `candle_range.max(base_equiv_atr)` để diệt nhiễu 1-tick mà vẫn bảo toàn Spring.
+//!    và đạt lực rút chân chuẩn hóa `RegCLV` theo `candle_range.max(atr_signal)` để diệt nhiễu 1-tick mà vẫn bảo toàn Spring.
 //! 3. **Thanh khoản đồng bộ 5/5 & Không cản tàu:** Hợp đồng chung `has_volume = (vol_sma > 0) || raw_vol_z.is_finite()`,
 //!    chặn nến chết `0-vol` khi `has_volume`, miễn trừ sạch trên Forex `0-vol` & broker dummy `vol == 1.0`, đồng thời chặn
 //!    `matrix.directional_force[i]` tường minh `NaN` và bắt dao rơi ngược xu hướng lớn.
@@ -57,7 +57,7 @@ impl TacticalScanner for AbsorptionScanner {
         // =====================================================================
         // BƯỚC 1: VỆ SINH OHLC, DNA & KIỂM TRA BỐI CẢNH NÉN BIẾN ĐỘNG + PHÍ SÀN
         // Mục đích: Bảo vệ tuyệt đối khỏi NaN/Inf (kể cả mọi tham số DNA trước .clamp()),
-        // giữ nguyên độ chính xác cho token siêu nhỏ ($0.00001), quy đổi base_equiv_atr,
+        // giữ nguyên độ chính xác cho token siêu nhỏ ($0.00001), dùng `atr_signal` trực tiếp trên `base_tf`,
         // và đảm bảo chỉ bắn trong pha nén.
         // =====================================================================
         if !abs_cfg.squeeze_threshold.is_finite()
@@ -108,14 +108,6 @@ impl TacticalScanner for AbsorptionScanner {
             return None;
         }
 
-        // Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` (tách biệt hoàn toàn `atr_sl` Tầng Risk)
-        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
-        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
-        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
-        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
-            return None;
-        }
-
         // Chốt sàn kinh tế: Biên độ dải BB tối thiểu phải trang trải nổi 1 `atr_signal` + ma sát hiệu dụng (gồm live_spread_pct)
         let bb_width = bb_upper - bb_lower;
         let risk_base = &config.risk_management.risk_base;
@@ -134,7 +126,7 @@ impl TacticalScanner for AbsorptionScanner {
         let pct_b_close = (close - bb_lower) / bb_width;
         let pct_b_low = (low - bb_lower) / bb_width;
         let pct_b_high = (high - bb_lower) / bb_width;
-        let reg_clv = ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
+        let reg_clv = ((2.0 * close - high - low) / candle_range.max(atr_signal)).clamp(-1.0, 1.0);
 
         let max_bound = abs_cfg.max_boundary_pct_b.clamp(0.05, 0.45);
         let min_clv = abs_cfg.min_clv.clamp(0.10, 0.90);
@@ -265,6 +257,7 @@ impl TacticalScanner for AbsorptionScanner {
             raw_score,
             scanner_id: self.id(),
             sl_anchor: Some(sl_anchor),
+            atr_ref: Some(atr_signal),
             suggested_tp: None,
             min_rr_ratio: None,
         })

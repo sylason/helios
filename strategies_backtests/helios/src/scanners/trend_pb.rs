@@ -12,11 +12,11 @@
 //!   qua `.get(i)`, guard `<= 1e-12` (bỏ `.max(1e-5)` để bảo toàn token `$0.000010`), chặn tường minh
 //!   `matrix.directional_force[i] = NaN/Inf`, và chỉ chặn nến chết `0-vol` trên sàn có thanh khoản (`vol_sma > 0`).
 //! - **Bước 2 (Xu hướng vĩ mô & Vùng đón `KAMA`):** Kiểm tra `|dir_force| >= min_directional_force`,
-//!   khoảng cách chuẩn hóa đa khung theo `kama_equiv_atr = ATR * sqrt(T_kama / T_atr)` nằm trong
+//!   khoảng cách chuẩn hóa đồng khung `macro_timeframe` theo `kama_equiv_atr = kama_trend_atr` nằm trong
 //!   `[-inval_floor, +max_dist]`, và chặn đu đỉnh/đu đáy bằng `|z_score| <= max_boundary_z`.
 //! - **Bước 3 (Nến đỡ nhịp hồi `CLV_reg` & Giữ cấu trúc 2 nến):** Chính quy hóa mẫu số `CLV` bằng
-//!   `tr_span.max(base_equiv_atr)` (`5C2-RegCLV`, `0` số ma thuật, `0` vách đá cứng) để khử lỗi khuếch đại
-//!   nhiễu 1-tick khi `tr_span -> 0` nhưng giữ `CLV_reg ≡ CLV` khi `tr_span >= base_equiv_atr` và bảo toàn VCP,
+//!   `tr_span.max(atr_signal)` (`5C2-RegCLV`, `0` số ma thuật, `0` vách đá cứng) để khử lỗi khuếch đại
+//!   nhiễu 1-tick khi `tr_span -> 0` nhưng giữ `CLV_reg ≡ CLV` khi `tr_span >= atr_signal` và bảo toàn VCP,
 //!   kết hợp giữ vững đáy/đỉnh nến `i - 1`.
 //! - **Bước 4 (Chấm điểm 50/50 + Universal `Orderflow` Soft Penalty & SL 2 nến):**
 //!   - Trụ 1 (`50%`): `0.5 * (f_force + f_dist)` với `f_dist` đối xứng liên tục hai phía quanh `KAMA`.
@@ -98,14 +98,8 @@ impl TacticalScanner for TrendPBScanner {
 
         // [H-V3-17, H-V3-25]:
         // - Dùng trực tiếp `kama_trend_atr` đồng khung `macro_timeframe` (0 gen, không nội suy sai từ `atr_sl`).
-        // - Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` để chính quy hóa `RegCLV` (tách biệt hoàn toàn `atr_sl`).
+        // - Dùng trực tiếp `atr_signal` (đã chạy trên `base_tf`, không chia `sqrt`) để chính quy hóa `RegCLV` và truyền `atr_ref`.
         let kama_equiv_atr = kama_atr;
-        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
-        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
-        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
-        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
-            return None;
-        }
 
         // Chặn tường minh nếu matrix.directional_force[i] bị đánh dấu NaN/Inf (tránh fallback nuốt thành 0.0)
         if matches!(matrix.directional_force.get(i), Some(&v) if !v.is_finite()) {
@@ -158,13 +152,13 @@ impl TacticalScanner for TrendPBScanner {
         // =========================================================================
         // BƯỚC 3: NẾN ĐỠ NHỊP HỒI (CLV CHÍNH QUY HÓA CHỐNG 1-TICK) & CẤU TRÚC 2 NẾN
         // =========================================================================
-        // Chính quy hóa mẫu số bằng `tr_span.max(base_equiv_atr)` (`5C2-RegCLV`):
-        // - Khi tr_span >= base_equiv_atr: giữ nguyên 100% CLV chuẩn (0 thiệt điểm khi đấu thầu MomentumIgnition).
-        // - Khi tr_span < base_equiv_atr: dìm mượt theo tỷ lệ `tr_span / base_equiv_atr`, diệt nhiễu 1-tick mà vẫn giữ VCP.
+        // Chính quy hóa mẫu số bằng `tr_span.max(atr_signal)` (`5C2-RegCLV`):
+        // - Khi tr_span >= atr_signal: giữ nguyên 100% CLV chuẩn (0 thiệt điểm khi đấu thầu MomentumIgnition).
+        // - Khi tr_span < atr_signal: dìm mượt theo tỷ lệ `tr_span / atr_signal`, diệt nhiễu 1-tick mà vẫn giữ VCP.
         if !pb_cfg.min_clv.is_finite() {
             return None;
         }
-        let clv = ((2.0 * close - (high + low)) / tr_span.max(base_equiv_atr)).clamp(-1.0, 1.0);
+        let clv = ((2.0 * close - (high + low)) / tr_span.max(atr_signal)).clamp(-1.0, 1.0);
         let clv_dir = if is_long { clv } else { -clv };
         let min_clv = pb_cfg.min_clv.clamp(0.10, 0.90);
         if clv_dir < min_clv || (is_long && close < prev_low) || (!is_long && close > prev_high) {
@@ -216,6 +210,7 @@ impl TacticalScanner for TrendPBScanner {
             raw_score,
             scanner_id: self.id(),
             sl_anchor: Some(sl_anchor),
+            atr_ref: Some(atr_signal),
             suggested_tp: None,
             min_rr_ratio: None,
         })

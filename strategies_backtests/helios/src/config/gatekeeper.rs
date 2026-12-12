@@ -4,8 +4,8 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// ============================================================================
 /// PHẦN 2.5: CẤU HÌNH CỔNG GÁC CHẾ ĐỘ THỊ TRƯỜNG & PHÒNG THỦ (GATEKEEPER / MACRO REGIME CONFIG)
 /// ============================================================================
-/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23]):
-/// - 3 gen phân loại & giữ pha chế độ xu hướng (`Trending` vs `Neutral`): `min_trending_er`, `min_trending_adx`, `trend_hysteresis_pct`.
+/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23], G-Clean 3):
+/// - 3 gen phân loại & giữ pha chế độ xu hướng (`Trending` vs `Neutral`): `min_trending_er`, `min_dir_force`, `trend_hysteresis_pct`.
 /// - 2 gen DNA phòng thủ Gatekeeper: `chaos_veto_threshold`, `min_natr_friction_mult`.
 /// - Toàn bộ tham số `f64` dùng Float thực (`step = None`), dải rộng Universal.
 /// - 1 bất biến an toàn Hysteresis: `chaos_hysteresis_delta`.
@@ -16,10 +16,10 @@ pub struct MacroRegimeConfig {
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
-    /// Ngưỡng cường độ xu hướng / xung lực định hướng tối thiểu (10.0 -> 45.0, float thực `step = None`)
-    #[dna(min = 10.0, max = 45.0)]
-    #[serde(default = "default_min_trending_adx")]
-    pub min_trending_adx: f64,
+    /// Ngưỡng Deadband lực định hướng ròng tối thiểu `|directional_force|` để xác nhận xu hướng (0.05 -> 0.60, float thực `step = None`)
+    #[dna(min = 0.05, max = 0.60)]
+    #[serde(default = "default_min_dir_force")]
+    pub min_dir_force: f64,
 
     /// Đệm Hysteresis giữ pha `Trending` (0.00 -> 0.35, float thực `step = None`; `0.00` = tắt hysteresis)
     #[dna(min = 0.00, max = 0.35)]
@@ -32,10 +32,10 @@ pub struct MacroRegimeConfig {
     #[serde(default = "default_chaos_veto_threshold")]
     pub chaos_veto_threshold: f64,
 
-    /// 📉 BỘI SỐ SÀN KINH TẾ VĨ MÔ TRÊN CHI PHÍ MA SÁT HIỆU DỤNG (0.50 -> 10.0, float thực `step = None`)
-    /// Required_Min_NATR = effective_friction * min_natr_friction_mult * 100.0 (so với NATR chuẩn hóa 15m).
+    /// 📉 BỘI SỐ SÀN KINH TẾ VĨ MÔ TRÊN CHI PHÍ MA SÁT HIỆU DỤNG (1.00 -> 15.0, float thực `step = None`)
+    /// Required_Min_NATR = effective_friction * min_natr_friction_mult * 100.0 (so với NATR trên `macro_timeframe`).
     /// [H-V3-23]: Dời ownership từ `ArbiterConfig` về đúng Gatekeeper.
-    #[dna(min = 0.50, max = 10.0)]
+    #[dna(min = 1.00, max = 15.0)]
     #[serde(default = "default_min_natr_friction_mult")]
     pub min_natr_friction_mult: f64,
 
@@ -51,7 +51,7 @@ impl Default for MacroRegimeConfig {
     fn default() -> Self {
         Self {
             min_trending_er: default_min_trending_er(),
-            min_trending_adx: default_min_trending_adx(),
+            min_dir_force: default_min_dir_force(),
             trend_hysteresis_pct: default_trend_hysteresis_pct(),
             chaos_veto_threshold: default_chaos_veto_threshold(),
             min_natr_friction_mult: default_min_natr_friction_mult(),
@@ -61,7 +61,7 @@ impl Default for MacroRegimeConfig {
 }
 
 fn default_min_trending_er() -> f64 { 0.35 }
-fn default_min_trending_adx() -> f64 { 25.0 }
+fn default_min_dir_force() -> f64 { 0.20 }
 fn default_trend_hysteresis_pct() -> f64 { 0.15 }
 fn default_chaos_veto_threshold() -> f64 { 0.65 }
 fn default_min_natr_friction_mult() -> f64 { 2.25 }

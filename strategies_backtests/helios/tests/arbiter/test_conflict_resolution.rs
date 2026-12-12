@@ -69,6 +69,7 @@ fn test_breakout_vs_fakeout_duel_in_range_bound() {
         raw_score: 0.72,
         scanner_id: ScannerId::MomentumIgnition,
         sl_anchor: Some(98.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -77,6 +78,7 @@ fn test_breakout_vs_fakeout_duel_in_range_bound() {
         raw_score: 0.68,
         scanner_id: ScannerId::AbsorptionScout,
         sl_anchor: Some(102.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -91,6 +93,7 @@ fn test_breakout_vs_fakeout_duel_in_range_bound() {
         raw_score: 0.85,
         scanner_id: ScannerId::MomentumIgnition,
         sl_anchor: Some(98.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -99,6 +102,7 @@ fn test_breakout_vs_fakeout_duel_in_range_bound() {
         raw_score: 0.60,
         scanner_id: ScannerId::AbsorptionScout,
         sl_anchor: Some(102.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -122,6 +126,7 @@ fn test_conflict_resolution_higher_confidence_wins() {
         raw_score: 0.85,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(2450.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -131,6 +136,7 @@ fn test_conflict_resolution_higher_confidence_wins() {
         raw_score: 0.50,
         scanner_id: ScannerId::AbsorptionScout,
         sl_anchor: Some(2480.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -151,6 +157,7 @@ fn test_conflict_resolution_tie_breaker_uses_raw_score() {
         raw_score: 0.82,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(2450.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -159,6 +166,7 @@ fn test_conflict_resolution_tie_breaker_uses_raw_score() {
         raw_score: 0.88,
         scanner_id: ScannerId::AbsorptionScout,
         sl_anchor: Some(2480.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -178,6 +186,7 @@ fn test_conflict_resolution_opposite_signals_flat() {
         raw_score: 0.70,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(2450.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -186,6 +195,7 @@ fn test_conflict_resolution_opposite_signals_flat() {
         raw_score: 0.72,
         scanner_id: ScannerId::ClimaxReversal,
         sl_anchor: Some(2550.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -203,6 +213,7 @@ fn test_conflict_resolution_opposite_signals_decisive_win() {
         raw_score: 0.85,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(2450.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -211,6 +222,7 @@ fn test_conflict_resolution_opposite_signals_decisive_win() {
         raw_score: 0.60,
         scanner_id: ScannerId::ClimaxReversal,
         sl_anchor: Some(2550.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -231,6 +243,7 @@ fn test_two_stage_auction_commutativity() {
         raw_score: 0.90,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(2450.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -239,6 +252,7 @@ fn test_two_stage_auction_commutativity() {
         raw_score: 0.60,
         scanner_id: ScannerId::ClimaxReversal,
         sl_anchor: Some(2550.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -267,6 +281,7 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         raw_score: f64::NAN,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1990.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -275,6 +290,7 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         raw_score: 0.80,
         scanner_id: ScannerId::MomentumIgnition,
         sl_anchor: Some(1990.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -287,6 +303,7 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         raw_score: 0.80,
         scanner_id: ScannerId::RangeOscillator,
         sl_anchor: Some(2010.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -305,6 +322,7 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         raw_score: 0.80,
         scanner_id: ScannerId::TrendPullback,
         sl_anchor: Some(1990.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };
@@ -313,6 +331,7 @@ fn test_conflict_4c1_inf_confidence_nan_proposal_margin_sanitize_and_exact_tie_c
         raw_score: 0.80,
         scanner_id: ScannerId::MomentumIgnition,
         sl_anchor: Some(1990.0),
+        atr_ref: None,
         suggested_tp: None,
         min_rr_ratio: None,
     };

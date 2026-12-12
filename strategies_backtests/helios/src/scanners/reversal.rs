@@ -5,13 +5,13 @@
 //! Capitulation Run) kèm năng lượng cao trào thật sự trên cụm 2 nến `(i-1, i)` và lực hãm phanh quay đầu rõ rệt.
 //!
 //! ## 2. Luồng xử lý 4 bước (0 số ma thuật, 0 lệch khung, Universal cho Crypto / Forex / Chứng khoán):
-//! - **Bước 1 (An toàn số học & Quy đổi đa khung $\sqrt{\Delta t}$):** Guard `NaN/Inf`, nến phẳng (`<= 1e-12`
-//!   an toàn cho token `$0.000010`), chặn nến chết `0-vol` trên sàn có thanh khoản (`vol_sma > 0`), và quy đổi
-//!   đồng nhất `kama_equiv_atr` (DRY với `TrendPB`) + `base_equiv_atr` (bất biến `atr.timeframe` & `base_tf`).
+//! - **Bước 1 (An toàn số học & Đồng bộ khung `base_tf`):** Guard `NaN/Inf`, nến phẳng (`<= 1e-12`
+//!   an toàn cho token `$0.000010`), chặn nến chết `0-vol` trên sàn có thanh khoản (`vol_sma > 0`), dùng
+//!   trực tiếp `kama_reversal_atr` (`macro_timeframe`) + `atr_signal` (`base_tf`, không chia `sqrt`).
 //! - **Bước 2 (Kéo căng cực hạn & Cao trào 2 trục trực giao):**
 //!   - Kéo căng: `|z_score| >= z_score_threshold` (`1.80..4.50` realtime `base_tf`, tách hẳn `RangeOscillator`)
 //!     VÀ còn đủ dư địa hồi về `KAMA` (`disp_atr = |close - kama_mid| / kama_equiv_atr >= min_reversal_displacement`).
-//!   - Cao trào Biên độ (Universal Crypto + Forex + Stocks): `max(R_i, R_{i-1}) / base_equiv_atr >= min_climax_range_atr`
+//!   - Cao trào Biên độ (Universal Crypto + Forex + Stocks): `max(R_i, R_{i-1}) / atr_signal >= min_climax_range_atr`
 //!     (chặn `Slow Bleed` nến còi, bảo toàn cú đảo chiều 2 nến & không chết `= 0` trên coin mỏng).
 //!   - Cao trào Khối lượng (100% thuần Volume): khi `vol_sma > 0`, bắt buộc `max(V_i, V_{i-1}) / vol_sma >= climax_vol_threshold`
 //!     (miễn trừ sạch sẽ trên Forex `vol_sma <= 0/NaN`).
@@ -100,14 +100,8 @@ impl TacticalScanner for ReversalScanner {
 
         // [H-V3-20, H-V3-25]:
         // - Dùng trực tiếp `kama_reversal_atr` đồng khung `macro_timeframe` (0 gen, không nội suy sai từ `atr_sl`).
-        // - Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` cho `peak_range_atr` & `RegCLV`.
+        // - Dùng trực tiếp `atr_signal` (đã chạy trên `base_tf`, không chia `sqrt`) cho `peak_range_atr`, `RegCLV` & `atr_ref`.
         let kama_equiv_atr = kama_atr;
-        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
-        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
-        let base_equiv_atr = atr_signal / (atr_sig_secs / base_secs).max(1.0).sqrt();
-        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
-            return None;
-        }
 
         // Thanh khoản đa thị trường đồng bộ 5/5 scanner: chạy mượt trên Forex (0-vol) & broker dummy const-vol;
         // chỉ chặn nến chết 0-vol trên sàn đang có thanh khoản hoạt động.
@@ -142,10 +136,10 @@ impl TacticalScanner for ReversalScanner {
             return None;
         };
 
-        // Trục Cao trào 1 — Biên độ cụm 2 nến (i-1, i) theo base_equiv_atr (Universal 100% Crypto + Forex + Stocks):
+        // Trục Cao trào 1 — Biên độ cụm 2 nến (i-1, i) theo atr_signal trên base_tf (Universal 100% Crypto + Forex + Stocks):
         // Đo max(R_i, R_{i-1}) để diệt Slow Bleed nến còi mà KHÔNG siết oan cú đảo chiều 2 pha (i-1 xả lớn, i cạn cung).
         let prev_range = (prev_high - prev_low).max(0.0);
-        let peak_range_atr = candle_range.max(prev_range) / base_equiv_atr;
+        let peak_range_atr = candle_range.max(prev_range) / atr_signal;
         let min_climax_range = rev_cfg.min_climax_range_atr.clamp(1.00, 3.40);
         if !peak_range_atr.is_finite() || peak_range_atr < min_climax_range {
             return None;
@@ -177,8 +171,8 @@ impl TacticalScanner for ReversalScanner {
         // =========================================================================
         // BƯỚC 3: HÃM PHANH SẮC NÉT (`RegCLV` — [H-V3-21]) & CHỐNG CẢN TÀU (DIRECTIONAL FORCE)
         // =========================================================================
-        // [H-V3-21]: Nâng từ raw CLV lên `RegCLV` có sàn `base_equiv_atr` (từ `atr_signal`, đồng bộ 5/5 scanners, diệt nhiễu 1-tick)
-        let clv = ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
+        // [H-V3-21]: Nâng từ raw CLV lên `RegCLV` có sàn `atr_signal` trên `base_tf` (đồng bộ 5/5 scanners, diệt nhiễu 1-tick)
+        let clv = ((2.0 * close - high - low) / candle_range.max(atr_signal)).clamp(-1.0, 1.0);
         let clv_dir = if is_long { clv } else { -clv };
         let min_clv = rev_cfg.min_reversal_clv.clamp(0.10, 0.90);
         if clv_dir < min_clv {
@@ -252,6 +246,7 @@ impl TacticalScanner for ReversalScanner {
             raw_score,
             scanner_id: self.id(),
             sl_anchor: Some(sl_anchor),
+            atr_ref: Some(atr_signal),
             suggested_tp: Some(kama_mid),
             min_rr_ratio: Some(rev_cfg.min_rr_ratio),
         })

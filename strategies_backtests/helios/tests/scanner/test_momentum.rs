@@ -251,6 +251,7 @@ mod tests {
             .expect("Nến rút râu khi bỏ RegCLV và đạt đủ 5 cổng PHẢI được duyệt!");
         assert_eq!(prop.signal_type, SignalType::Long);
         assert!((prop.raw_score - 1.0).abs() < 1e-12);
+        assert_eq!(prop.atr_ref, Some(20.0));
 
         // 2. Nhiễu nhẹ TakerBuy 40% (flow_imb = -0.20 >= min_flow_dir -0.30) -> vẫn PASSED
         let (dv_mild, im_mild) = make_data(

@@ -312,6 +312,7 @@ mod tests {
         let sl_anchor = prop.sl_anchor.unwrap();
         // low.min(prev_low) = 1990.0
         assert!((sl_anchor - 1990.0).abs() < 1e-4, "sl_anchor phải neo tại đáy 2 nến 1990.0, nhận {}", sl_anchor);
+        assert_eq!(prop.atr_ref, Some(4.0));
         assert_eq!(prop.min_rr_ratio, None);
     }
 
@@ -586,19 +587,18 @@ mod tests {
     }
 
     /// 🛡️ Tiểu chặng 5C-2 (5C2-RegCLV) — Test 1: Chặn nến rác 1-tick (#31), giữ mượt VCP (#30),
-    /// giữ nguyên 100% điểm nến lớn khi đấu thầu MomentumIgnition & bất biến atr.timeframe.
+    /// dùng trực tiếp `atr_signal` trên `base_tf` (không chia `sqrt`) & truyền `atr_ref = Some(atr_signal)`.
     #[test]
     fn test_trend_pb_5c2_regularized_clv_blocks_micro_tick_preserves_vcp() {
         let len = 10;
         let i = len - 1;
-        // ATR(5m) = 2.13912 -> base_equiv_atr(1m) = 2.13912 / sqrt(5) ≈ 0.9566
-        let atr_5m = 2.13912;
-        let base_equiv = atr_5m / 5.0_f64.sqrt();
+        // ATR(base_tf 1m) = 0.95664... (không còn chia sqrt(5) từ 5m)
+        let base_atr = 2.13912 / 5.0_f64.sqrt();
 
-        let run_bar = |span: f64, min_clv: f64, atr_val: f64, atr_tf: Timeframe| -> Option<f64> {
+        let run_bar = |span: f64, min_clv: f64, atr_val: f64| -> Option<helios::arbiter::Proposal> {
             let mut config = HeliosConfigV3::default();
             config.indicators.macro_timeframe = Timeframe::T15m;
-            config.indicators.atr_signal.timeframe = atr_tf;
+            config.indicators.atr_signal.timeframe = Timeframe::T1m;
             config.tactical_sniper.pullback.min_clv = min_clv;
 
             let open = 1719.80;
@@ -619,21 +619,21 @@ mod tests {
                 position: Position::default(),
             };
             let mut sensors = base_sensors(len, close - 0.2, atr_val, 0.5, 1000.0);
-            // Giữ cố định kama_trend_atr (khung vĩ mô 15m) khi thay đổi atr_signal.timeframe (1m vs 5m)
-            sensors.kama_trend_atr = Arc::new(vec![atr_5m * 3.0_f64.sqrt(); len]);
+            // Giữ cố định kama_trend_atr (khung vĩ mô 15m)
+            sensors.kama_trend_atr = Arc::new(vec![2.13912 * 3.0_f64.sqrt(); len]);
             let matrix = base_matrix(len, 0.20);
-            TrendPBScanner.scan(&tick, &sensors, &matrix, &config).map(|p| p.raw_score)
+            TrendPBScanner.scan(&tick, &sensors, &matrix, &config)
         };
 
-        // 1. Ca nến rác 1-tick (#31: span = 0.15 USD = 0.157x base_equiv_atr) -> CLV_reg = +0.157 < 0.20 -> PHẢI VETO!
+        // 1. Ca nến rác 1-tick (#31: span = 0.15 USD = 0.157x base_atr) -> CLV_reg = +0.157 < 0.20 -> PHẢI VETO!
         assert!(
-            run_bar(0.15, 0.20, atr_5m, Timeframe::T5m).is_none(),
-            "5C2-RegCLV PHẢI chặn nến rác 1-tick #31 (0.16x base_equiv_atr)!"
+            run_bar(0.15, 0.20, base_atr).is_none(),
+            "5C2-RegCLV PHẢI chặn nến rác 1-tick #31 (0.16x atr_signal)!"
         );
 
         // Ngay cả khi GA hạ min_clv xuống 0.10, điểm CLV_reg của nến 1-tick vẫn bị dìm thấp hơn hẳn nến chuẩn (hết bơm ảo 0.98)
-        let score_micro = run_bar(0.15, 0.10, atr_5m, Timeframe::T5m).expect("min_clv=0.10 cho phép kiểm tra dìm điểm");
-        let score_normal = run_bar(1.50, 0.10, atr_5m, Timeframe::T5m).expect("nến chuẩn 1.57x pass");
+        let score_micro = run_bar(0.15, 0.10, base_atr).expect("min_clv=0.10 cho phép kiểm tra dìm điểm").raw_score;
+        let score_normal = run_bar(1.50, 0.10, base_atr).expect("nến chuẩn 1.57x pass").raw_score;
         assert!(
             score_micro < 0.60 && score_normal - score_micro > 0.35,
             "Nến 1-tick phải bị dìm sâu ({:.3}) so với nến chuẩn ({:.3})!",
@@ -641,21 +641,15 @@ mod tests {
             score_normal
         );
 
-        // 2. Ca VCP nghỉ chặt (#30: span = 0.64x base_equiv_atr, đóng sát đỉnh CLV_raw=1.0 -> CLV_reg=0.64) -> PHẢI DUYỆT!
-        let vcp_span = 0.64 * base_equiv;
-        assert!(
-            run_bar(vcp_span, 0.20, atr_5m, Timeframe::T5m).is_some(),
-            "5C2-RegCLV PHẢI bảo toàn nhịp nghỉ chặt VCP #30 (0.64x base_equiv_atr)!"
-        );
+        // 2. Ca VCP nghỉ chặt (#30: span = 0.64x base_atr, đóng sát đỉnh CLV_raw=1.0 -> CLV_reg=0.64) -> PHẢI DUYỆT!
+        let vcp_span = 0.64 * base_atr;
+        let p_vcp = run_bar(vcp_span, 0.20, base_atr).expect("5C2-RegCLV PHẢI bảo toàn nhịp nghỉ chặt VCP #30!");
 
-        // 3. Bất biến atr.timeframe: ATR(1m) = base_equiv vs ATR(5m) = base_equiv*sqrt(5) cho raw_score khớp 100%
-        let s_1m = run_bar(vcp_span, 0.20, base_equiv, Timeframe::T1m).expect("ATR(1m) PASS!");
-        let s_5m = run_bar(vcp_span, 0.20, atr_5m, Timeframe::T5m).expect("ATR(5m) PASS!");
-        assert!(
-            (s_1m - s_5m).abs() < 1e-12,
-            "CLV_reg & raw_score phải bất biến 100% giữa ATR(1m)={} và ATR(5m)={}!",
-            s_1m,
-            s_5m
+        // 3. Truyền trực tiếp atr_signal (không qua .sqrt()) sang Proposal.atr_ref
+        assert_eq!(
+            p_vcp.atr_ref,
+            Some(base_atr),
+            "TrendPB PHẢI truyền trực tiếp atr_ref = Some(atr_signal) trên base_tf!"
         );
     }
 

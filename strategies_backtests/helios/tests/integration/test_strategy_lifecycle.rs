@@ -48,9 +48,8 @@ fn test_volume_zscore_differentiation_from_price() {
     sensors.micro_chaos_atr_long = std::sync::Arc::new(vec![1.0; len]);
     sensors.micro_chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
-    sensors.adx = std::sync::Arc::new(vec![25.0; len]);
-    sensors.pdi = std::sync::Arc::new(vec![22.5; len]);
-    sensors.mdi = std::sync::Arc::new(vec![17.5; len]);
+    sensors.trend_slope = std::sync::Arc::new(vec![0.10; len]);
+    sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
     sensors.kama_trend = std::sync::Arc::new(vec![2000.0; len]);
     sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.kama_reversal = std::sync::Arc::new(vec![2000.0; len]);
@@ -85,7 +84,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
-        ("indicators.adx.period", 6.0, 36.0, 2.0),
+        ("indicators.trend.period", 6.0, 36.0, 2.0),
         ("indicators.natr.period", 8.0, 60.0, 2.0),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_v1b_step_genes {
@@ -136,13 +135,13 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong MacroRegimeConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong MacroRegimeConfig!");
-    // 🛡️ [V1-B]: 5 gen Float thực (step = None) trong MacroRegimeConfig
+    // 🛡️ [V1-B + G-Clean 3]: 5 gen Float thực (step = None) trong MacroRegimeConfig
     let expected_macro_float_genes: [(&str, f64, f64); 5] = [
         ("macro_regime.min_trending_er", 0.15, 0.60),
-        ("macro_regime.min_trending_adx", 10.0, 45.0),
+        ("macro_regime.min_dir_force", 0.05, 0.60),
         ("macro_regime.trend_hysteresis_pct", 0.00, 0.35),
         ("macro_regime.chaos_veto_threshold", 0.25, 0.95),
-        ("macro_regime.min_natr_friction_mult", 0.50, 10.0),
+        ("macro_regime.min_natr_friction_mult", 1.00, 15.0),
     ];
     for (suffix, exp_min, exp_max) in expected_macro_float_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
@@ -377,7 +376,21 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("indicators.bbands_momentum.nbdev", 1.25, 3.00, None);
     check_range("indicators.atr_sl.period", 8.0, 60.0, Some(2.0));
     check_range("indicators.atr_signal.period", 8.0, 60.0, Some(2.0));
-    check_range("indicators.micro_chaos.period", 5.0, 60.0, Some(1.0));
+    check_range("indicators.micro_chaos.period", 5.0, 20.0, Some(1.0));
+
+    // Kiểm tra Options subsets của macro_timeframe & bbands_momentum.timeframe
+    let check_options = |key: &str, expected: &[&str]| {
+        let (_, attr) = defs.iter().find(|(n, _)| n == key).unwrap_or_else(|| panic!("Thiếu gen {}", key));
+        match attr {
+            ferro_trade::optimizer::params::ParamDefinition::Options { values } => {
+                let expected_vec: Vec<ParamValue> = expected.iter().map(|s| ParamValue::String((*s).to_string())).collect();
+                assert_eq!(values, &expected_vec, "{} options mismatch", key);
+            }
+            _ => panic!("{} phải là ParamDefinition::Options", key),
+        }
+    };
+    check_options("indicators.macro_timeframe", &["15m", "30m", "1h", "2h", "4h"]);
+    check_options("indicators.bbands_momentum.timeframe", &["1m", "3m", "5m", "10m", "15m"]);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];
@@ -391,7 +404,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(ind.kama_trend.long_period > 0, "kama_trend.long_period must be > 0");
     assert!(ind.kama_reversal.short_period > 0, "kama_reversal.short_period must be > 0");
     assert!(ind.kama_reversal.long_period > 0, "kama_reversal.long_period must be > 0");
-    assert!(ind.adx.period > 0, "adx.period must be > 0");
+    assert!(ind.trend.period > 0, "trend.period must be > 0");
     assert!(ind.bbands.period > 0, "bbands.period must be > 0");
     assert!(ind.atr_sl.period > 0, "atr_sl.period must be > 0");
     assert!(ind.atr_signal.period > 0, "atr_signal.period must be > 0");
@@ -416,8 +429,9 @@ fn test_legacy_keltner_and_micro_natr_json_backward_compat() {
         "vol_z_score": { "lookback": 50, "timeframe": "T5m" }
     });
     let parsed: IndicatorsConfig = serde_json::from_value(legacy_json)
-        .expect("JSON cũ chứa keltner và micro_natr phải deserialize mượt không lỗi!");
+        .expect("JSON cũ chứa keltner, micro_natr và adx phải deserialize mượt không lỗi!");
     assert!((parsed.bbands.nbdev - 2.25).abs() < 1e-12);
+    assert_eq!(parsed.trend.period, 14);
 }
 
 #[test]
@@ -448,8 +462,8 @@ fn test_update_from_dna_updates_matrix_when_sensors_present() {
     sensors.highs = std::sync::Arc::new(vec![2010.0; len]);
     sensors.lows = std::sync::Arc::new(vec![1990.0; len]);
     sensors.volumes = std::sync::Arc::new(vec![100.0; len]);
-    sensors.pdi = std::sync::Arc::new(vec![42.0; len]);
-    sensors.mdi = std::sync::Arc::new(vec![12.0; len]); // Force = (42 - 12)/100 = +0.30
+    sensors.trend_slope = std::sync::Arc::new(vec![0.30; len]);
+    sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]); // Force = tanh(0.30 / 1.0)
     strategy.sensors = sensors;
 
     // Ban đầu chưa chạy from_sensors
@@ -460,7 +474,7 @@ fn test_update_from_dna_updates_matrix_when_sensors_present() {
 
     assert!(!strategy.matrix.directional_force.is_empty(), "Matrix phải được recompute khi sensors có dữ liệu");
     let actual_val = strategy.matrix.directional_force[0];
-    let expected_val = 0.30_f64;
+    let expected_val = 0.30_f64.tanh();
     assert!((actual_val - expected_val).abs() < 1e-6, "directional_force phải được tính chính xác: expected {}, actual {}", expected_val, actual_val);
 }
 
@@ -549,36 +563,43 @@ fn test_directional_force_invariant_across_asset_price_scales() {
 
         let slice_start = len - 300;
         (
-            strategy.sensors.pdi[slice_start..].to_vec(),
-            strategy.sensors.mdi[slice_start..].to_vec(),
+            strategy.sensors.trend_slope[slice_start..].to_vec(),
+            strategy.sensors.trend_atr[slice_start..].to_vec(),
             strategy.matrix.directional_force[slice_start..].to_vec(),
         )
     };
 
-    let (pdi_base, mdi_base, force_base) = build_and_eval(1.0);
-    let (pdi_btc, mdi_btc, force_btc) = build_and_eval(1000.0);
-    let (pdi_meme, mdi_meme, force_meme) = build_and_eval(0.001);
+    let (slope_base, atr_base, force_base) = build_and_eval(1.0);
+    let (slope_btc, atr_btc, force_btc) = build_and_eval(1000.0);
+    let (slope_meme, atr_meme, force_meme) = build_and_eval(0.001);
 
     let mut has_non_zero_force = false;
     for k in 0..force_base.len() {
         assert!(
-            (0.0..=100.0).contains(&pdi_btc[k]) && (0.0..=100.0).contains(&mdi_btc[k]),
-            "pdi/mdi tại offset {} phải nằm trong [0, 100]: pdi={}, mdi={}",
-            k, pdi_btc[k], mdi_btc[k]
+            (-1.0..=1.0).contains(&force_btc[k]),
+            "directional_force tại offset {} phải nằm trong [-1.0, 1.0]: {}",
+            k, force_btc[k]
         );
         assert!(
-            (pdi_base[k] - pdi_btc[k]).abs() < 1e-10 && (pdi_base[k] - pdi_meme[k]).abs() < 1e-10,
-            "sensors.pdi bị lệch theo giá tại {}: base={}, btc={}, meme={}",
-            k, pdi_base[k], pdi_btc[k], pdi_meme[k]
+            atr_btc[k] > 0.0
+                && (atr_base[k] * 1000.0 - atr_btc[k]).abs() <= 1e-8 * atr_btc[k].max(1.0)
+                && (atr_base[k] * 0.001 - atr_meme[k]).abs() <= 1e-8 * atr_meme[k].max(1e-12),
+            "sensors.trend_atr phải scale tuyến tính theo giá tại {}: base={}, btc={}, meme={}",
+            k, atr_base[k], atr_btc[k], atr_meme[k]
         );
         assert!(
-            (mdi_base[k] - mdi_btc[k]).abs() < 1e-10 && (mdi_base[k] - mdi_meme[k]).abs() < 1e-10,
-            "sensors.mdi bị lệch theo giá tại {}: base={}, btc={}, meme={}",
-            k, mdi_base[k], mdi_btc[k], mdi_meme[k]
+            (slope_base[k] * 1000.0 - slope_btc[k]).abs() <= 1e-8 * slope_btc[k].abs().max(1.0),
+            "sensors.trend_slope phải scale tuyến tính theo giá tại {}: base={}, btc={}",
+            k, slope_base[k], slope_btc[k]
         );
         assert!(
-            (force_base[k] - force_btc[k]).abs() < 1e-12 && (force_base[k] - force_meme[k]).abs() < 1e-12,
-            "directional_force bị lệch theo quy mô giá tại {}: base={}, btc={}, meme={}",
+            (slope_base[k] * 0.001 - slope_meme[k]).abs() <= 1e-8 * slope_meme[k].abs().max(1e-12),
+            "sensors.trend_slope phải scale tuyến tính theo giá tại {}: base={}, meme={}",
+            k, slope_base[k], slope_meme[k]
+        );
+        assert!(
+            (force_base[k] - force_btc[k]).abs() < 1e-10 && (force_base[k] - force_meme[k]).abs() < 1e-10,
+            "directional_force (tanh(LinReg_Slope / ATR)) bị lệch theo quy mô giá tại {}: base={}, btc={}, meme={}",
             k, force_base[k], force_btc[k], force_meme[k]
         );
         if force_base[k].abs() > 1e-3 {
@@ -712,8 +733,8 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
         assert!(cfg.indicators.vol_z_score.lookback >= 15);
         assert!(
             cfg.macro_regime.min_natr_friction_mult.is_finite()
-                && cfg.macro_regime.min_natr_friction_mult >= 0.50,
-            "[{}] min_natr_friction_mult phải >= 0.50",
+                && cfg.macro_regime.min_natr_friction_mult >= 1.00,
+            "[{}] min_natr_friction_mult phải >= 1.00",
             label
         );
         assert!(
@@ -769,6 +790,41 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
             "[{}] max_drawdown_pct phải hữu hạn, nhận {}",
             label,
             res.stats.max_drawdown_pct
+        );
+    }
+}
+
+#[test]
+fn test_enforce_invariants_atr_sl_follows_base_tf_and_macro_allows_4h() {
+    for base in [Timeframe::T1m, Timeframe::T3m, Timeframe::T5m, Timeframe::T15m] {
+        let mut cfg = HeliosConfigV3::default();
+        cfg.indicators.macro_timeframe = Timeframe::T4h;
+        cfg.indicators.bbands_momentum.timeframe = Timeframe::T15m;
+        cfg.enforce_invariants_for_base(Some(base));
+
+        assert_eq!(
+            cfg.indicators.atr_sl.timeframe, base,
+            "enforce_invariants_for_base({:?}) phải đặt atr_sl.timeframe == base (không còn ép T15m)!",
+            base
+        );
+        assert_eq!(
+            cfg.indicators.atr_signal.timeframe, base,
+            "enforce_invariants_for_base({:?}) phải đặt atr_signal.timeframe == base!",
+            base
+        );
+        if base <= Timeframe::T15m {
+            assert_eq!(
+                cfg.indicators.macro_timeframe,
+                Timeframe::T4h,
+                "macro_timeframe phải giữ nguyên được T4h cho base {:?}!",
+                base
+            );
+        }
+        assert!(
+            cfg.indicators.bbands_momentum.timeframe >= base
+                && cfg.indicators.bbands_momentum.timeframe < cfg.indicators.macro_timeframe,
+            "Bất biến Base <= bbands_momentum < macro phải giữ vững cho base {:?}!",
+            base
         );
     }
 }

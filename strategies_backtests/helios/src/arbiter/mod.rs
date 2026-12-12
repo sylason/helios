@@ -328,11 +328,15 @@ impl HeliosArbiter {
 
             // 🛑 BƯỚC 1: GIẢI QUYẾT INITIAL SL QUA InitialSlResolver (M2: sl_anchor + sl_buffer_atr -> SL_Floor / SL_Ceiling)
             let is_long = proposal.signal_type == SignalType::Long;
-            let current_atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+            let base_atr_sl = sensors.atr_sl.get(i).copied().unwrap_or(f64::NAN);
+            let effective_atr_sl = match proposal.atr_ref {
+                Some(v) if v.is_finite() && v > 0.0 => v,
+                _ => base_atr_sl,
+            };
             let resolved_sl = match RiskManager::resolve_initial_sl(
                 is_long,
                 current_price,
-                current_atr_sl,
+                effective_atr_sl,
                 proposal.sl_anchor,
                 &config.risk_management.risk_base,
                 &config.risk_management.stop_management,

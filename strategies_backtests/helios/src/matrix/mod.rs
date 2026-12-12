@@ -11,7 +11,7 @@ pub use config::MatrixConfig;
 
 /// [LEVEL 2: MARKET MATRIX V3.4]
 /// Chứa 3 trục đo vật lý trực giao đã chuẩn hóa (phi thứ nguyên, Honest `NaN` Policy):
-/// - `directional_force`: `[-1.0, +1.0]` từ `(DI+ - DI-) / 100.0` (đồng khung `macro_timeframe`).
+/// - `directional_force`: `[-1.0, +1.0]` từ `tanh(LinReg_Slope / ATR_macro)` (đồng khung `macro_timeframe`).
 /// - `chaos_index`: `[0.0, 1.0]` từ `micro_chaos_atr_short`, `micro_chaos_atr_long`, `micro_chaos_er` + sàn `effective_friction * close` (tầng Vi mô `Base`).
 /// - `squeeze_intensity`: `[0.0, 1.0]` từ `bb_w / bb_nbdev` & `bb_atr` (đồng trục `BbandsParams`).
 #[derive(Clone, Debug, Default)]
@@ -64,14 +64,14 @@ impl MarketMatrixV3 {
     /// Đọc lực định hướng ròng tại bar `i`:
     /// - Nếu `self.directional_force` có phần tử tại `i`: trả thẳng giá trị đó (kể cả `f64::NAN` tường minh,
     ///   không nuốt thành fallback — Ticket #1 Chặng 4A).
-    /// - Chỉ fallback sang `(sensors.pdi - sensors.mdi) / 100.0` khi `MarketMatrixV3` rỗng/chưa có bar `i`.
+    /// - Chỉ fallback sang `tanh(trend_slope / trend_atr)` khi `MarketMatrixV3` rỗng/chưa có bar `i`.
     #[inline]
     pub fn directional_force_or(&self, i: usize, sensors: &HeliosSensors) -> f64 {
         if let Some(val) = self.directional_force.get(i).copied() {
             return val;
         }
-        let pdi = sensors.pdi.get(i).copied().unwrap_or(f64::NAN);
-        let mdi = sensors.mdi.get(i).copied().unwrap_or(f64::NAN);
-        regime::compute_directional_force_point(pdi, mdi)
+        let slope = sensors.trend_slope.get(i).copied().unwrap_or(f64::NAN);
+        let atr = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
+        regime::compute_directional_force_point(slope, atr)
     }
 }

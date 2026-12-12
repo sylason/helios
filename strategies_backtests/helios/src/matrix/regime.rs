@@ -61,26 +61,29 @@ pub fn compute_squeeze_intensity(sensors: &HeliosSensors) -> Vec<f64> {
     squeeze_intensity
 }
 
-/// 🚀 2. LỰC ĐỊNH HƯỚNG RÒNG CHUẨN HÓA = (DI+ - DI-) / 100.0 ∈ [-1.0, +1.0] (TASK-FORENSIC-05 & HONEST NaN)
-/// Chuẩn hóa đơn vị điểm từ Wilder DI ([0, 100]): phi thứ nguyên tự nhiên, miễn nhiễm Double Lag và bẫy chia mẫu số nhỏ khi đi ngang.
-/// Trả về `f64::NAN` trung thực khi `pdi` hoặc `mdi` không hữu hạn (`NaN`/`±Inf`).
+/// 🚀 2. LỰC ĐỊNH HƯỚNG RÒNG CHUẨN HÓA = tanh(LinReg_Slope / ATR_macro) ∈ [-1.0, +1.0] (G-Clean 3 & HONEST NaN)
+/// - Phi thứ nguyên, không trễ EMA, không phụ thuộc đơn vị giá hay `period`.
+/// - Nếu `ATR_macro == 0.0` (nến phẳng) và `slope` hữu hạn: trả về `0.0` (trung tính an toàn).
+/// - Trả về `f64::NAN` trung thực khi `slope` hoặc `atr` không hữu hạn (`NaN`/`±Inf`) hoặc `atr < 0.0`.
 #[inline]
-pub fn compute_directional_force_point(pdi: f64, mdi: f64) -> f64 {
-    if pdi.is_finite() && mdi.is_finite() {
-        ((pdi - mdi) / 100.0).clamp(-1.0, 1.0)
-    } else {
-        f64::NAN
+pub fn compute_directional_force_point(slope: f64, atr: f64) -> f64 {
+    if !slope.is_finite() || !atr.is_finite() || atr < 0.0 {
+        return f64::NAN;
     }
+    if atr == 0.0 {
+        return 0.0;
+    }
+    (slope / atr).tanh().clamp(-1.0, 1.0)
 }
 
-/// Tính mảng lực định hướng ròng `directional_force ∈ [-1.0, +1.0]` từ cặp `(DI+, DI-)`.
+/// Tính mảng lực định hướng ròng `directional_force ∈ [-1.0, +1.0]` từ cặp `(trend_slope, trend_atr)`.
 pub fn compute_directional_force(sensors: &HeliosSensors) -> Vec<f64> {
-    let len = sensors.closes.len().max(sensors.pdi.len().min(sensors.mdi.len()));
+    let len = sensors.closes.len().max(sensors.trend_slope.len().min(sensors.trend_atr.len()));
     (0..len)
         .map(|i| {
-            let pdi = sensors.pdi.get(i).copied().unwrap_or(f64::NAN);
-            let mdi = sensors.mdi.get(i).copied().unwrap_or(f64::NAN);
-            compute_directional_force_point(pdi, mdi)
+            let slope = sensors.trend_slope.get(i).copied().unwrap_or(f64::NAN);
+            let atr = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
+            compute_directional_force_point(slope, atr)
         })
         .collect()
 }
@@ -161,4 +164,25 @@ pub fn compute_chaos_index(sensors: &HeliosSensors, effective_friction: f64) -> 
     }
 
     chaos_index
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compute_directional_force_point_g_clean3_and_edge_cases() {
+        assert_eq!(compute_directional_force_point(0.0, 0.0), 0.0);
+        assert_eq!(compute_directional_force_point(5.0, 0.0), 0.0);
+        assert!(compute_directional_force_point(f64::NAN, 1.0).is_nan());
+        assert!(compute_directional_force_point(1.0, f64::NAN).is_nan());
+        assert!(compute_directional_force_point(f64::INFINITY, 1.0).is_nan());
+        assert!(compute_directional_force_point(1.0, -0.1).is_nan());
+
+        let pos = compute_directional_force_point(0.5, 1.0);
+        assert!((pos - 0.5_f64.tanh()).abs() < 1e-12);
+
+        let neg = compute_directional_force_point(-1.2, 1.0);
+        assert!((neg - (-1.2_f64).tanh()).abs() < 1e-12);
+    }
 }

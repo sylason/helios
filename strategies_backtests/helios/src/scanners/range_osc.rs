@@ -93,15 +93,6 @@ impl TacticalScanner for RangeOscScanner {
             return None;
         }
 
-        // Quy đổi `atr_signal` xuống khung cơ sở theo `.to_seconds()` (tách biệt hoàn toàn `atr_sl` Tầng Risk)
-        let atr_sig_secs = config.indicators.atr_signal.timeframe.to_seconds().max(1) as f64;
-        let base_secs = sensors.base_bar_secs_or(tick).max(1.0);
-        let atr_sig_scale = (atr_sig_secs / base_secs).max(1.0).sqrt();
-        let base_equiv_atr = atr_signal / atr_sig_scale;
-        if !base_equiv_atr.is_finite() || base_equiv_atr <= 0.0 {
-            return None;
-        }
-
         // Tách biệt hoàn toàn với AbsorptionScout (2B): thị trường đang nén chặt hoặc thiếu dữ liệu squeeze (NaN) thì RangeOscillator rút lui
         let max_squeeze = range_cfg.max_squeeze_intensity.clamp(0.30, 0.90);
         let squeeze = matrix.squeeze_intensity.get(i).copied().unwrap_or(f64::NAN);
@@ -152,12 +143,9 @@ impl TacticalScanner for RangeOscScanner {
             } else {
                 sensors.atr_signal.get(0).copied().unwrap_or(f64::NAN)
             };
-            if prev_atr_sig.is_finite() && prev_atr_sig > 0.0 {
-                let prev_base_atr = prev_atr_sig / atr_sig_scale;
-                if tr.is_finite() && prev_base_atr.is_finite() && tr >= shock_thresh * prev_base_atr {
-                    box_start = idx + 1;
-                    break;
-                }
+            if prev_atr_sig.is_finite() && prev_atr_sig > 0.0 && tr.is_finite() && tr >= shock_thresh * prev_atr_sig {
+                box_start = idx + 1;
+                break;
             }
         }
         if base_end.saturating_sub(box_start) < 10 {
@@ -205,8 +193,8 @@ impl TacticalScanner for RangeOscScanner {
         }
         let edge_thresh = 0.5 * (1.0 + dead_zone);
 
-        // Lực rút chân/đè đầu chuẩn hóa RegCLV in [-1.0, +1.0] theo base_equiv_atr (diệt nhiễu 1-tick)
-        let reg_clv = ((2.0 * close - high - low) / candle_range.max(base_equiv_atr)).clamp(-1.0, 1.0);
+        // Lực rút chân/đè đầu chuẩn hóa RegCLV in [-1.0, +1.0] theo atr_signal trên base_tf (diệt nhiễu 1-tick)
+        let reg_clv = ((2.0 * close - high - low) / candle_range.max(atr_signal)).clamp(-1.0, 1.0);
         let min_clv = range_cfg.min_clv.clamp(0.10, 0.90);
 
         let prev_low = lows.get(prev_idx).copied().unwrap_or(f64::NAN);
@@ -342,6 +330,7 @@ impl TacticalScanner for RangeOscScanner {
             raw_score,
             scanner_id: self.id(),
             sl_anchor: Some(sl_anchor),
+            atr_ref: Some(atr_signal),
             suggested_tp: Some(tp),
             min_rr_ratio: Some(range_cfg.min_rr_ratio),
         })

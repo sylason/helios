@@ -2,17 +2,17 @@ use serde::Deserialize;
 use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 use ferro_trade::data::Timeframe;
 
-/// Cấu hình toàn bộ tầng Cảm Biến (Level 1 Sensors) theo chuẩn PA A1.5 & Trực Giao DNA:
-/// - 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h`) cho toàn bộ cảm biến Vĩ mô (`adx`, `natr`).
-/// - Tách đôi độc lập `atr_sl` (Tầng Risk, cố định `15m`) vs `atr_signal` (Tầng Tín Hiệu, cố định `base_tf`).
+/// Cấu hình toàn bộ tầng Cảm Biến (Level 1 Sensors) theo chuẩn PA A1.5, Bước 1 A+ & Bước 2 G-Clean 3:
+/// - 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h, 4h`) cho toàn bộ cảm biến Vĩ mô (`trend`, `natr`).
+/// - Tách đôi độc lập `atr_sl` (Tầng Risk, cố định `base_tf`) vs `atr_signal` (Tầng Tín Hiệu, cố định `base_tf`).
 /// - Vòng 1 (`Isolation-First`): tạm gắn `#[dna(skip)]` cho cảm biến riêng của 4 scanner đang tắt (`kama_trend`, `kama_reversal`, `bbands`, `price_z_trend`, `price_z_reversal`) và `atr_sl.timeframe`, `atr_signal.timeframe`.
-/// - Tách `micro_chaos` sang tầng Vi mô (khung `Base`, 1 gen `period [5..60]` phút).
+/// - Tách `micro_chaos` sang tầng Vi mô (khung `Base`, 1 gen `period [5..20]` phút).
 /// - Không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct IndicatorsConfig {
-    /// 🧭 PA A1.5: 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h`) cho toàn bộ cảm biến Vĩ mô.
+    /// 🧭 PA A1.5 & G-Clean 3: 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h, 4h`) cho toàn bộ cảm biến Vĩ mô.
     /// Diệt 100% Macro Split-Brain & kẽ hở GA lách `MacroFlatline`.
-    #[dna(subset = "15m, 30m, 1h, 2h")]
+    #[dna(subset = "15m, 30m, 1h, 2h, 4h")]
     #[serde(default = "default_macro_timeframe")]
     pub macro_timeframe: Timeframe,
 
@@ -26,10 +26,10 @@ pub struct IndicatorsConfig {
     #[serde(default)]
     pub kama_reversal: KamaParams,
 
-    /// Bộ lọc xu hướng & lực định hướng vĩ mô ADX/DI/ER (chạy trên `macro_timeframe`)
+    /// Bộ lọc xu hướng & lực định hướng vĩ mô G-Clean 3 (LinReg_Slope / ATR + ER, chạy trên `macro_timeframe`)
     #[dna(nest)]
-    #[serde(default)]
-    pub adx: AdxParams,
+    #[serde(default, alias = "adx")]
+    pub trend: TrendParams,
 
     /// Dải Bollinger phòng nén chiến thuật cho AbsorptionScout & RangeOscillator (Vòng 1 tạm `#[dna(skip)]`)
     #[dna(skip)]
@@ -51,12 +51,12 @@ pub struct IndicatorsConfig {
     #[serde(default)]
     pub atr_signal: AtrSignalParams,
 
-    /// Sàn kinh tế vĩ mô NATR (chạy trên `macro_timeframe`, quy đổi chuẩn 15m trong Gatekeeper)
+    /// Sàn kinh tế vĩ mô NATR (chạy trực tiếp trên `macro_timeframe` Rolling)
     #[dna(nest)]
     #[serde(default)]
     pub natr: NAtrParams,
 
-    /// 🌪️ Cảm biến bão hỗn loạn vi mô (chạy trực tiếp trên khung `Base`, 1 gen `period [3..12]`, nền dài `10 * period`)
+    /// 🌪️ Cảm biến bão hỗn loạn vi mô (chạy trực tiếp trên khung `Base`, 1 gen `period [5..20]`, nền dài `10 * period`)
     #[dna(nest)]
     #[serde(default)]
     pub micro_chaos: MicroChaosParams,
@@ -92,7 +92,7 @@ impl Default for IndicatorsConfig {
             macro_timeframe: default_macro_timeframe(),
             kama_trend: KamaParams::default(),
             kama_reversal: KamaParams::default(),
-            adx: AdxParams::default(),
+            trend: TrendParams::default(),
             bbands: BbandsParams::default(),
             bbands_momentum: BbandsMomentumParams::default(),
             atr_sl: AtrSlParams::default(),
@@ -132,21 +132,21 @@ impl Default for KamaParams {
 }
 
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
-pub struct AdxParams {
-    /// Chu kỳ Wilder ADX & ER đồng trục cho MacroRegime + Directional Force (chạy trên `macro_timeframe`):
+pub struct TrendParams {
+    /// Chu kỳ đồng trục cho `G-Clean 3` (ER + LinReg_Slope / ATR trên `macro_timeframe`):
     /// - Cận dưới 6 giúp khung `15m × 6 = 1.5h` phản ứng nhạy hơn ở đầu sóng
-    /// - Trần 36 cắt bỏ vùng chết ADX < 25 & warmup quá dài
+    /// - Trần 36 giữ cửa sổ quan sát vĩ mô tinh gọn, tránh warmup quá dài
     #[dna(min = 6.0, max = 36.0, step = 2.0)]
-    #[serde(default = "default_adx_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[serde(default = "default_trend_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
 }
 
-fn default_adx_period() -> usize { 14 }
+fn default_trend_period() -> usize { 14 }
 
-impl Default for AdxParams {
+impl Default for TrendParams {
     fn default() -> Self {
         Self {
-            period: default_adx_period(),
+            period: default_trend_period(),
         }
     }
 }
@@ -162,7 +162,7 @@ pub struct BbandsParams {
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
     /// Khung thời gian phòng nén chiến thuật (luôn bị `enforce_invariants` kẹp `>= Base` & `< macro_timeframe`)
-    #[dna(subset = "5m, 15m, 1h")]
+    #[dna(subset = "1m, 3m, 5m, 10m, 15m")]
     #[serde(default = "default_bbands_timeframe")]
     pub timeframe: Timeframe,
 }
@@ -190,7 +190,7 @@ pub struct BbandsMomentumParams {
     #[dna(min = 1.25, max = 3.00)]
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
-    #[dna(subset = "1m, 3m, 5m, 10m")]
+    #[dna(subset = "1m, 3m, 5m, 10m, 15m")]
     #[serde(default = "default_bbands_timeframe")]
     pub timeframe: Timeframe,
 }
@@ -272,10 +272,10 @@ impl Default for NAtrParams {
 }
 
 /// 🌪️ Cảm biến Bão Hỗn Loạn Vi Mô (`MicroChaos`, chạy trực tiếp trên khung `Base`, 0 độ trễ MTF)
-/// KISS 1 gen DNA duy nhất `period [5..60]` phút (step 1); chu kỳ nền dài luôn bằng `10 * period`.
+/// KISS 1 gen DNA duy nhất `period [5..20]` phút (step 1); chu kỳ nền dài luôn bằng `10 * period`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MicroChaosParams {
-    #[dna(min = 5.0, max = 60.0, step = 1.0)]
+    #[dna(min = 5.0, max = 20.0, step = 1.0)]
     #[serde(default = "default_micro_chaos_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
 }

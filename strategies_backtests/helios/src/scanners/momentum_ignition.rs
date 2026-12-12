@@ -23,7 +23,7 @@
 //!    - Forex (`0-vol` / thiếu `TakerBuyVolume`): tự động bỏ qua cổng dòng tiền tương ứng.
 //!
 //! ## 2. Handoff sang Risk (`Plan V1-C` + `Risk M2 / M4`):
-//! - `raw_score = 1.0`, `sl_anchor = Some(bb_mom_mid)`, `suggested_tp = None`, `min_rr_ratio = None`.
+//! - `raw_score = 1.0`, `sl_anchor = Some(bb_mom_mid)`, `atr_ref = Some(bb_mom_atr)`, `suggested_tp = None`, `min_rr_ratio = None`.
 
 use ferro_trade::strategy::TickContext;
 use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
@@ -120,6 +120,7 @@ impl MomentumIgnitionScanner {
         let prev_bb_mom_u = sensors.bb_mom_upper.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_mid = sensors.bb_mom_middle.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
+        let bb_mom_atr = sensors.bb_mom_atr.get(i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_atr = sensors.bb_mom_atr.get(prev_i).copied().unwrap_or(f64::NAN);
         let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
 
@@ -243,6 +244,7 @@ impl MomentumIgnitionScanner {
             raw_score: 1.0,
             scanner_id: self.id(),
             sl_anchor: Some(bb_mom_mid),
+            atr_ref: (bb_mom_atr.is_finite() && bb_mom_atr > 0.0).then_some(bb_mom_atr),
             suggested_tp: None,
             min_rr_ratio: None,
         })

@@ -18,16 +18,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("=== HELIOS STRATEGY V3: DIAGNOSTIC RUN ===");
 
-    // V1-C DNA_WIDTH = 24 (IndicatorsConfig 10 + Momentum 4 + RiskStopParams 5 + MacroRegime 5)
+    // V3 G-Clean 3 DNA_WIDTH = 22 (IndicatorsConfig 10 + Momentum 4 + RiskStopParams 3 + MacroRegime 5)
     let rank_1_dna = vec![
-        // Indicators (10): macro_tf="15m", adx.period, bb_mom.period, bb_mom.nbdev, bb_mom.tf="5m", atr_sl.period, atr_signal.period, natr.period, micro_chaos.period, vol_z.lookback
+        // Indicators (10): macro_tf="15m", trend.period, bb_mom.period, bb_mom.nbdev, bb_mom.tf="5m", atr_sl.period, atr_signal.period, natr.period, micro_chaos.period, vol_z.lookback
         0.0, 14.0, 20.0, 2.0, 2.0, 14.0, 14.0, 14.0, 5.0, 60.0,
         // TacticalMomentum (4): vol_z_threshold, squeeze_threshold, max_breakout_extension_atr, min_flow_dir
         0.50, 0.40, 2.80, -0.30,
-        // RiskStopParams (5): sl_buffer_atr, start_buffer_r, buffer_floor_r, scale_r, max_stagnant_hold_mins
-        0.50, 1.50, 0.50, 4.00, 180.0,
-        // MacroRegimeConfig (5): min_trending_er, min_trending_adx, trend_hysteresis_pct, chaos_veto_threshold, min_natr_friction_mult
-        0.35, 25.0, 0.15, 0.65, 2.25,
+        // RiskStopParams (3): sl_buffer_atr, arm_r, trail_buffer_r
+        0.50, 1.50, 1.00,
+        // MacroRegimeConfig (5): min_trending_er, min_dir_force, trend_hysteresis_pct, chaos_veto_threshold, min_natr_friction_mult
+        0.35, 0.20, 0.15, 0.65, 2.25,
     ];
     assert_eq!(rank_1_dna.len(), HeliosConfigV3::DNA_WIDTH);
 

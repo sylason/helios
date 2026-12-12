@@ -82,11 +82,11 @@ impl TacticalScanner for MockScanner {
         let mut sensors = HeliosSensors::default();
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
-        sensors.adx = std::sync::Arc::new(vec![32.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
         // Đề xuất Reversal Long có TP = 2002.0 (biên độ 2.0 / 2000.0 = 0.10% < 0.25% required hurdle)
         let thin_tp_prop = Proposal {
@@ -94,6 +94,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.92,
             scanner_id: ScannerId::ClimaxReversal,
             sl_anchor: Some(1995.0),
+            atr_ref: None,
             suggested_tp: Some(2002.0),
             min_rr_ratio: Some(0.50),
         };
@@ -126,6 +127,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.85,
             scanner_id: ScannerId::ClimaxReversal,
             sl_anchor: Some(1985.0),
+            atr_ref: None,
             suggested_tp: Some(1995.0),
             min_rr_ratio: None,
         };
@@ -141,6 +143,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(2015.0),
+            atr_ref: None,
             suggested_tp: Some(2005.0),
             min_rr_ratio: None,
         };
@@ -197,17 +200,18 @@ impl TacticalScanner for MockScanner {
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
         // ATR 1 nến vi mô chỉ 2.0 USD trên nền giá 2000.0 (0.10% < 0.25% hurdle của cả thương vụ)
         sensors.atr_sl = std::sync::Arc::new(vec![2.0; len]);
-        sensors.adx = std::sync::Arc::new(vec![32.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
         matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
+        matrix.directional_force = std::sync::Arc::new(vec![0.30; len]);
 
         let trend_prop = Proposal {
             signal_type: SignalType::Long,
             raw_score: 0.90,
             scanner_id: ScannerId::TrendPullback,
             sl_anchor: Some(1995.0),
+            atr_ref: None,
             suggested_tp: None,
             min_rr_ratio: None,
         };
@@ -239,6 +243,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.88,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(1990.0),
+            atr_ref: None,
             suggested_tp: Some(2006.0),
             min_rr_ratio: None,
         };
@@ -256,6 +261,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.82,
             scanner_id: ScannerId::TrendPullback,
             sl_anchor: Some(1.1020),
+            atr_ref: None,
             suggested_tp: None,
             min_rr_ratio: None,
         };
@@ -270,6 +276,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(1.1020),
+            atr_ref: None,
             suggested_tp: Some(1.0994),
             min_rr_ratio: None,
         };
@@ -283,6 +290,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(1.1020),
+            atr_ref: None,
             suggested_tp: Some(1.0998),
             min_rr_ratio: None,
         };
@@ -302,6 +310,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(0.995e-10),
+            atr_ref: None,
             suggested_tp: Some(1.005e-10),
             min_rr_ratio: None,
         };
@@ -315,6 +324,7 @@ impl TacticalScanner for MockScanner {
             raw_score: 0.85,
             scanner_id: ScannerId::RangeOscillator,
             sl_anchor: Some(0.995e-10),
+            atr_ref: None,
             suggested_tp: Some(1.001e-10), // +0.10% < 0.25%
             min_rr_ratio: None,
         };

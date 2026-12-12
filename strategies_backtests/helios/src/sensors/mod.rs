@@ -26,7 +26,7 @@ impl SensorManager {
             || ind.kama_trend.long_period == 0
             || ind.kama_reversal.short_period == 0
             || ind.kama_reversal.long_period == 0
-            || ind.adx.period == 0
+            || ind.trend.period == 0
             || ind.bbands.period == 0
             || ind.bbands_momentum.period == 0
             || ind.atr_sl.period == 0
@@ -40,12 +40,12 @@ impl SensorManager {
         if is_zero_period {
             tracing::error!(
                 "🚨 [HELIOS V3 FATAL] Critical indicator period/lookback is 0 in init()! \
-                NATR: {}, KAMA_Trend: ({},{}), KAMA_Rev: ({},{}), ADX: {}, BB: {}, BB_Mom: {}, \
+                NATR: {}, KAMA_Trend: ({},{}), KAMA_Rev: ({},{}), Trend: {}, BB: {}, BB_Mom: {}, \
                 ATR_SL: {}, ATR_Signal: {}, MicroChaos: {}, VolMA: {}, PriceZ_T: {}, PriceZ_R: {}, VolZ: {}",
                 ind.natr.period,
                 ind.kama_trend.short_period, ind.kama_trend.long_period,
                 ind.kama_reversal.short_period, ind.kama_reversal.long_period,
-                ind.adx.period, ind.bbands.period, ind.bbands_momentum.period,
+                ind.trend.period, ind.bbands.period, ind.bbands_momentum.period,
                 ind.atr_sl.period, ind.atr_signal.period, ind.micro_chaos.period,
                 ind.vol_ma.period, ind.price_z_trend.lookback, ind.price_z_reversal.lookback,
                 ind.vol_z_score.lookback
@@ -95,17 +95,15 @@ impl SensorManager {
         }
 
         // =========================================================================
-        // TẦNG VĨ MÔ R1 ROLLING (`Timeframe::T15m` chuẩn sàn NATR + `macro_tf`)
+        // TẦNG VĨ MÔ R1 ROLLING (`macro_tf` đồng khung cho NATR + G-Clean 3)
         // =========================================================================
-        // 1. Sàn kinh tế vĩ mô NATR cố định chuẩn `T15m` Rolling (0 `ffill`, 0 chia `sqrt`)
-        s.natr = ctx.natr_rolling(Timeframe::T15m, ind.natr.period);
+        // 1. Sàn kinh tế vĩ mô NATR chạy trực tiếp trên `macro_tf` Rolling (bỏ hardcode T15m, 0 chia `sqrt`)
+        s.natr = ctx.natr_rolling(macro_tf, ind.natr.period);
 
-        // 2. MacroRegime (ADX + ER đồng trục `R1 Rolling`) & Directional Force
-        s.efficiency_ratio = ctx.efficiency_ratio_rolling(macro_tf, ind.adx.period);
-        let (adx, pdi, mdi) = ctx.adx_rolling(macro_tf, ind.adx.period);
-        s.adx = adx;
-        s.pdi = pdi;
-        s.mdi = mdi;
+        // 2. MacroRegime G-Clean 3 (`ER` + `LinReg_Slope` + `ATR` đồng trục `macro_tf` Rolling)
+        s.efficiency_ratio = ctx.efficiency_ratio_rolling(macro_tf, ind.trend.period);
+        s.trend_slope = ctx.linreg_slope_rolling(macro_tf, ind.trend.period);
+        s.trend_atr = ctx.atr_rolling(macro_tf, ind.trend.period);
 
         // 3. KAMA Trend & KAMA Reversal (tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
         s.kama_trend = ctx.kama_rolling(
@@ -183,8 +181,8 @@ impl SensorManager {
             }
         }
 
-        // Tách đôi độc lập thước ATR Risk (`15m` Rolling) và thước ATR Tín Hiệu (`base_tf` Rolling, 0 chia `sqrt`)
-        s.atr_sl = ctx.atr_rolling(Timeframe::T15m, ind.atr_sl.period);
+        // Tách đôi độc lập thước ATR Risk (dự phòng trên `base_tf` Rolling, bỏ hardcode T15m) và thước ATR Tín Hiệu (`base_tf` Rolling)
+        s.atr_sl = ctx.atr_rolling(base_tf, ind.atr_sl.period);
         s.atr_signal = ctx.atr_rolling(base_tf, ind.atr_signal.period);
 
         s
@@ -360,5 +358,63 @@ mod tests {
         };
         let s_fx = SensorManager::init_sensors(&mut ctx_fx, &ind);
         assert!(s_fx.vol_z_score.is_empty());
+    }
+
+    #[test]
+    fn test_g_clean3_sensors_use_macro_tf_and_atr_sl_uses_base_tf() {
+        let mut ind = IndicatorsConfig::default();
+        ind.macro_timeframe = Timeframe::T1h;
+        ind.trend.period = 10;
+        ind.natr.period = 12;
+        ind.atr_sl.period = 8;
+
+        let raw = make_raw(2000, false);
+        let dv = DataView::new(raw.clone());
+        let cache = GlobalCache::new(CacheConfig::default());
+        let mut mgr = IndicatorManager::new();
+        let mut ctx = InitContext {
+            raw_data: &raw,
+            data_view: &dv,
+            cache: &cache,
+            indicator_manager: &mut mgr,
+        };
+        let sensors = SensorManager::init_sensors(&mut ctx, &ind);
+
+        // Xác minh G-Clean 3 & NATR chạy trên macro_tf = 1h (không cứng 15m)
+        let mut mgr_ref = IndicatorManager::new();
+        let mut ctx_ref = InitContext {
+            raw_data: &raw,
+            data_view: &dv,
+            cache: &cache,
+            indicator_manager: &mut mgr_ref,
+        };
+        let expected_natr_1h = ctx_ref.natr_rolling(Timeframe::T1h, 12);
+        let expected_slope_1h = ctx_ref.linreg_slope_rolling(Timeframe::T1h, 10);
+        let expected_trend_atr_1h = ctx_ref.atr_rolling(Timeframe::T1h, 10);
+        let expected_atr_sl_1m = ctx_ref.atr_rolling(Timeframe::T1m, 8);
+
+        assert!(Arc::ptr_eq(&sensors.natr, &expected_natr_1h));
+        assert!(Arc::ptr_eq(&sensors.trend_slope, &expected_slope_1h));
+        assert!(Arc::ptr_eq(&sensors.trend_atr, &expected_trend_atr_1h));
+        assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_1m));
+    }
+
+    #[test]
+    #[should_panic(expected = "Critical indicator period is 0")]
+    fn test_init_sensors_panics_when_trend_period_is_zero() {
+        let mut ind = IndicatorsConfig::default();
+        ind.trend.period = 0;
+
+        let raw = make_raw(200, false);
+        let dv = DataView::new(raw.clone());
+        let cache = GlobalCache::new(CacheConfig::default());
+        let mut mgr = IndicatorManager::new();
+        let mut ctx = InitContext {
+            raw_data: &raw,
+            data_view: &dv,
+            cache: &cache,
+            indicator_manager: &mut mgr,
+        };
+        let _ = SensorManager::init_sensors(&mut ctx, &ind);
     }
 }
