@@ -1144,8 +1144,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let risk_stop = &strategy.config.risk_management.stop_management;
     println!("\n🧬 CHAMPION DNA (GATEKEEPER + MOMENTUM):");
     println!(
-        "  Gatekeeper: macro_tf={:?} | adx_p={} | min_er={:.2} | min_adx={:.1} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
-        ind.macro_timeframe, ind.adx.period, mr.min_trending_er, mr.min_trending_adx,
+        "  Gatekeeper: macro_tf={:?} | trend_p={} | min_er={:.2} | min_dir_force={:.2} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
+        ind.macro_timeframe, ind.trend.period, mr.min_trending_er, mr.min_dir_force,
         ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
     );
     println!(
