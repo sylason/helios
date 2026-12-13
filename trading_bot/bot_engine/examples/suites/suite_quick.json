@@ -2,7 +2,7 @@
   "suite_name": "universal_quick_45d",
   "defaults": {
     "strategy_id": "walk_forward_smart_seed",
-    "total_fetch_days": 45,
+    "total_fetch_days": 58,
     "train_window_days": 40,
     "validation_span_days": 3,
     "reopt_interval_mins": 720,

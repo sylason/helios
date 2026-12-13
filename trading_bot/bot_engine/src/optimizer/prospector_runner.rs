@@ -321,17 +321,14 @@ impl ProspectorRunner {
         let bars_per_day_f64 = 86_400_000.0 / (base_bar_ms as f64);
 
         // Dành N ngày gần nhất làm tập kiểm định Out-Of-Sample độc lập (mặc định 3 ngày = 3 * bars_per_day).
-        // Cần tối thiểu warmup (4 ngày) + validation + 1 ngày để tách cửa sổ an toàn.
+        // Không cắt cụt slice thành 4 ngày cứng; truyền toàn bộ `candles[..]` và giao cho `ferro_trade` kiểm warmup thật.
         let val_span_bars = validation_span_bars.unwrap_or_else(|| (3 * bars_per_day).max(1));
-        let warmup_safe_bars: usize = (4 * bars_per_day).max(200); // Warmup indicators (4 ngày = 5760 trên 1m)
-        let can_split_wfe = candles.len() >= (warmup_safe_bars + val_span_bars + bars_per_day);
+        let split_opt = Self::compute_wfe_split_idx(candles.len(), val_span_bars, bars_per_day);
+        let can_split_wfe = split_opt.is_some();
 
-        let (split_idx, validation_slice): (usize, &[crate::models::models::Candle]) = if can_split_wfe {
-            let s_idx = candles.len() - val_span_bars;
-            let val_start_idx = candles.len().saturating_sub(warmup_safe_bars + val_span_bars);
-            (s_idx, &candles[val_start_idx..])
-        } else {
-            (candles.len(), &[])
+        let (split_idx, validation_slice): (usize, &[crate::models::models::Candle]) = match split_opt {
+            Some(s_idx) => (s_idx, &candles),
+            None => (candles.len(), &[]),
         };
 
         let num_train_candles = split_idx;
@@ -809,6 +806,20 @@ impl ProspectorRunner {
             format!("MOM:{} TPB:{} RNG:{} ABS:{} REV:{} OTH:{}", mom, tpb, rng, abs, rev, other)
         } else {
             format!("MOM:{} TPB:{} RNG:{} ABS:{} REV:{}", mom, tpb, rng, abs, rev)
+        }
+    }
+
+    /// Tính vị trí tách cửa sổ WFE (`split_idx = total_bars - val_span_bars`), bỏ qua hằng số `warmup_safe_bars`
+    /// để truyền toàn bộ `candles[..]` làm warmup tự nhiên cho các khung lớn `4h/6h`.
+    #[inline]
+    pub fn compute_wfe_split_idx(total_bars: usize, val_span_bars: usize, bars_per_day: usize) -> Option<usize> {
+        if val_span_bars == 0 || bars_per_day == 0 {
+            return None;
+        }
+        if total_bars >= val_span_bars.saturating_add(bars_per_day) {
+            Some(total_bars - val_span_bars)
+        } else {
+            None
         }
     }
 
@@ -1518,5 +1529,28 @@ mod tests {
             ProspectorRunner::format_playbook_breakdown(&trades),
             "MOM:2 TPB:1 RNG:0 ABS:1 REV:0"
         );
+    }
+
+    #[test]
+    fn test_wfe_split_full_warmup_allows_4h_6h_ema() {
+        // 40 ngày 1m (57,600 nến), WFE OOS 3 ngày (4,320 nến)
+        let bars_per_day = 1440usize;
+        let total = 40 * bars_per_day;
+        let val_span = 3 * bars_per_day;
+        let split_idx = ProspectorRunner::compute_wfe_split_idx(total, val_span, bars_per_day)
+            .expect("Phải tách được WFE trên tập 40D");
+        assert_eq!(split_idx, total - val_span);
+
+        // Warmup cho T6h EMA(50) cần ~12.5 ngày (18,000 nến 1m); truyền full slice -> eval_start_bar = 53,280 >> 18,000!
+        let required_6h_ema50_warmup = 50 * 360;
+        assert!(
+            split_idx > required_6h_ema50_warmup,
+            "Full warmup WFE ({}) phải vượt xa ngưỡng warmup T6h EMA(50) ({})",
+            split_idx,
+            required_6h_ema50_warmup
+        );
+
+        // Dữ liệu ngắn (< val_span + 1 ngày) -> None (bỏ qua WFE an toàn)
+        assert_eq!(ProspectorRunner::compute_wfe_split_idx(val_span + 100, val_span, bars_per_day), None);
     }
 }
