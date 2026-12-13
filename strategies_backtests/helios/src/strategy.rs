@@ -112,6 +112,8 @@ impl Strategy for HeliosStrategyV3 {
         arbiter.add_scanner(Box::new(scanners::reversal::ReversalScanner));
         arbiter.add_scanner(Box::new(scanners::absorption::AbsorptionScanner));
         arbiter.add_scanner(Box::new(scanners::range_osc::RangeOscScanner));
+        // TODO(Sprint-4+): Tạm cô lập chỉ chạy MomentumIgnition khi hoàn thiện nền tảng Gatekeeper Dual-EMA + Momentum + Risk
+        arbiter.active_scanners = crate::arbiter::ActiveScanners::only(crate::types::ScannerId::MomentumIgnition);
 
         Self {
             config: HeliosConfigV3::default(),
@@ -211,8 +213,12 @@ impl Strategy for HeliosStrategyV3 {
         let base_tf = ferro_trade::data::Timeframe::from_ms_exact(ctx.raw_data.base_bar_ms());
         self.config.enforce_invariants_for_base(base_tf);
 
-        // 📡 [TẦNG 1 SENSORS]: Nạp và kiểm định cảm biến qua SensorManager
-        self.sensors = crate::sensors::SensorManager::init_sensors(ctx, &self.config.indicators);
+        // 📡 [TẦNG 1 SENSORS]: Nạp và kiểm định cảm biến qua SensorManager (truyền kèm Dual-EMA MacroRegimeConfig)
+        self.sensors = crate::sensors::SensorManager::init_sensors_with_macro(
+            ctx,
+            &self.config.indicators,
+            &self.config.macro_regime,
+        );
         self.matrix = MarketMatrixV3::from_sensors(&self.config, &self.sensors);
         // 🛡️ [V1-B] Precompute toàn bộ chuỗi Gatekeeper & Hysteresis 1 lần duy nhất tại init()
         self.gate_timeline = PrecomputedGateSeries::from_raw_data(
@@ -635,7 +641,10 @@ mod market_context_tests {
         use crate::types::ScannerId;
 
         let default_strat = HeliosStrategyV3::default();
-        assert_eq!(default_strat.arbiter.active_scanners, ActiveScanners::all());
+        assert_eq!(
+            default_strat.arbiter.active_scanners,
+            ActiveScanners::only(ScannerId::MomentumIgnition)
+        );
         assert_eq!(default_strat.arbiter.active_regimes, ActiveRegimes::all());
 
         let mut isolated = HeliosStrategyV3::default();
@@ -693,6 +702,10 @@ mod market_context_tests {
         };
 
         let mut strat = HeliosStrategyV3::default();
+        strat.config.indicators.macro_timeframe = ferro_trade::data::Timeframe::T15m;
+        strat.config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T5m;
+        strat.config.macro_regime.ema_fast_period = 5;
+        strat.config.macro_regime.ema_slow_period = 12;
         strat.set_telemetry_enabled(true);
         strat.init(&mut init_ctx);
 
@@ -769,6 +782,10 @@ mod market_context_tests {
         };
 
         let mut strat = HeliosStrategyV3::default();
+        strat.config.indicators.macro_timeframe = ferro_trade::data::Timeframe::T15m;
+        strat.config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T5m;
+        strat.config.macro_regime.ema_fast_period = 5;
+        strat.config.macro_regime.ema_slow_period = 12;
         strat.set_telemetry_enabled(true);
         strat.init(&mut init_ctx);
 

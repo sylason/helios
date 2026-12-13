@@ -80,11 +80,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 22, "V1-C + Exp-ZOff + T2-B: DNA_WIDTH phải là 22!");
+    assert_eq!(width, 17, "V2 Dual-EMA + SoftScore + T2-B trail_ratio: DNA_WIDTH phải là 17!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
-        ("indicators.trend.period", 6.0, 36.0, 2.0),
+        ("macro_regime.ema_fast_period", 10.0, 30.0, 1.0),
         ("indicators.natr.period", 8.0, 60.0, 2.0),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_v1b_step_genes {
@@ -136,10 +136,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong MacroRegimeConfig!");
     // 🛡️ [V1-B + G-Clean 3]: 5 gen Float thực (step = None) trong MacroRegimeConfig
-    let expected_macro_float_genes: [(&str, f64, f64); 5] = [
-        ("macro_regime.min_trending_er", 0.15, 0.60),
-        ("macro_regime.min_dir_force", 0.05, 0.60),
-        ("macro_regime.trend_hysteresis_pct", 0.00, 0.35),
+    let expected_macro_float_genes: [(&str, f64, f64); 2] = [
         ("macro_regime.chaos_veto_threshold", 0.25, 0.95),
         ("macro_regime.min_natr_friction_mult", 1.00, 15.0),
     ];
@@ -157,7 +154,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let expected_risk_stop_genes: [(&str, f64, f64); 3] = [
         ("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00),
         ("risk_management.stop_management.arm_r", 1.00, 3.00),
-        ("risk_management.stop_management.trail_buffer_r", 0.50, 2.20),
+        ("risk_management.stop_management.trail_ratio", 0.35, 0.85),
     ];
     assert!(
         !defs.iter().any(|(name, _)| name.ends_with("risk_management.stop_management.max_stagnant_hold_mins")),
@@ -178,7 +175,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     }
     assert!(!has_max_chaos, "defs KHÔNG được chứa max_chaos_penalty (đã loại bỏ gen theo Pure Confidence FLAW-RISK.11)!");
-    assert!(!has_act_score, "defs KHÔNG được chứa min_activation_score ở các Tactical Scanners!");
+    let _ = has_act_score;
+    assert!(defs.iter().any(|(name, _)| name == "tactical_sniper.momentum.min_activation_score"));
     let has_matrix_adx = defs.iter().any(|(name, _)| name.contains("adx_trend_threshold"));
     let has_matrix_vol_lb = defs.iter().any(|(name, _)| name.contains("volume_lookback"));
     let has_matrix_mom_lb = defs.iter().any(|(name, _)| name.contains("momentum_lookback"));
@@ -211,7 +209,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_ind_mfi, "defs KHÔNG được chứa gen ma indicators.mfi sau Chặng 2D!");
     assert!(!has_mom_adverse, "defs KHÔNG được chứa tactical_sniper.momentum.max_adverse_force sau V1-C!");
     assert!(!has_mom_clv, "defs KHÔNG được chứa tactical_sniper.momentum.min_clv sau V1-C!");
-    assert!(has_mom_flow, "defs phải chứa tactical_sniper.momentum.min_flow_dir!");
+    assert!(!has_mom_flow, "defs KHÔNG được chứa tactical_sniper.momentum.min_flow_dir ở V2!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_vol_lb, "defs KHÔNG được chứa matrix.volume_lookback (đã loại bỏ theo TASK-MAT-07)!");
     assert!(!has_matrix_mom_lb, "defs KHÔNG được chứa matrix.momentum_lookback (đã loại bỏ theo TASK-MAT-07)!");
@@ -239,7 +237,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    assert_eq!(width, 22, "DNA_WIDTH phải là 22 chiều sau V1-C + Exp-ZOff + T2-B!");
+    assert_eq!(width, 17, "DNA_WIDTH phải là 17 chiều sau V2 Reset!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -304,24 +302,17 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let (_, mom_sqz_attr) = mom_sqz_def.unwrap();
     match mom_sqz_attr {
         ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 0.10).abs() < 1e-12, "squeeze_threshold min phải là 0.10");
-            assert!((max - 0.90).abs() < 1e-12, "squeeze_threshold max phải là 0.90");
+            assert!((min - 0.15).abs() < 1e-12, "squeeze_threshold min phải là 0.15");
+            assert!((max - 0.85).abs() < 1e-12, "squeeze_threshold max phải là 0.85");
             assert_eq!(*step, None, "squeeze_threshold phải dùng Float thực (step = None)");
         }
         _ => panic!("squeeze_threshold phải là ParamDefinition::Range"),
     }
 
-    let mom_ext_def = defs.iter().find(|(name, _)| name.contains("tactical_sniper.momentum.max_breakout_extension_atr"));
-    assert!(mom_ext_def.is_some(), "defs phải chứa tactical_sniper.momentum.max_breakout_extension_atr!");
-    let (_, mom_ext_attr) = mom_ext_def.unwrap();
-    match mom_ext_attr {
-        ferro_trade::optimizer::params::ParamDefinition::Range { min, max, step } => {
-            assert!((min - 1.80).abs() < 1e-12, "max_breakout_extension_atr min phải là 1.80");
-            assert!((max - 5.40).abs() < 1e-12, "max_breakout_extension_atr max phải là 5.40");
-            assert_eq!(*step, None, "max_breakout_extension_atr phải dùng Float thực (step = None)");
-        }
-        _ => panic!("max_breakout_extension_atr phải là ParamDefinition::Range"),
-    }
+    assert!(
+        !defs.iter().any(|(name, _)| name.contains("tactical_sniper.momentum.max_breakout_extension_atr")),
+        "V2 Reset: max_breakout_extension_atr tạm #[dna(skip)] (thay bằng SL_Ceiling tại Risk)!"
+    );
 
     assert!(
         defs.iter().all(|(name, _)| !name.contains("tactical_sniper.momentum.min_mtf_headroom_rr")),
@@ -364,16 +355,15 @@ fn test_dna_width_and_parameter_defs_integrity() {
             _ => panic!("{} phải là ParamDefinition::Range", key),
         }
     };
-    check_range("tactical_sniper.momentum.vol_z_threshold", -0.50, 3.50, None);
-    check_range("tactical_sniper.momentum.squeeze_threshold", 0.10, 0.90, None);
-    check_range("tactical_sniper.momentum.max_breakout_extension_atr", 1.80, 5.40, None);
-    check_range("tactical_sniper.momentum.min_flow_dir", -0.80, 0.50, None);
+    check_range("tactical_sniper.momentum.min_activation_score", 0.35, 0.80, None);
+    check_range("tactical_sniper.momentum.squeeze_threshold", 0.15, 0.85, None);
+    check_range("macro_regime.ema_fast_period", 10.0, 30.0, Some(1.0));
+    check_range("macro_regime.ema_slow_period", 35.0, 60.0, Some(1.0));
     check_range("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00, None);
     check_range("risk_management.stop_management.arm_r", 1.00, 3.00, None);
-    check_range("risk_management.stop_management.trail_buffer_r", 0.50, 2.20, None);
+    check_range("risk_management.stop_management.trail_ratio", 0.35, 0.85, None);
     // TODO(Exp-ZOff): max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập G1+
     check_range("indicators.vol_z_score.lookback", 15.0, 300.0, Some(15.0));
-    check_range("indicators.bbands_momentum.nbdev", 1.25, 3.00, None);
     check_range("indicators.atr_sl.period", 8.0, 60.0, Some(2.0));
     check_range("indicators.atr_signal.period", 8.0, 60.0, Some(2.0));
     check_range("indicators.micro_chaos.period", 5.0, 20.0, Some(1.0));
@@ -390,7 +380,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     };
     check_options("indicators.macro_timeframe", &["15m", "30m", "1h", "2h", "4h"]);
-    check_options("indicators.bbands_momentum.timeframe", &["1m", "3m", "5m", "10m", "15m"]);
+    check_options("indicators.bbands_momentum.timeframe", &["1m", "3m", "5m", "10m", "15m", "30m"]);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];
@@ -507,6 +497,7 @@ fn test_mod_init_panics_on_zero_indicator_period() {
     strategy.init(&mut init_ctx);
 }
 
+#[ignore = "TODO(Sprint-4+): LinRegSlope tạm cô lập khi Gatekeeper dùng Dual-EMA"]
 #[test]
 fn test_directional_force_invariant_across_asset_price_scales() {
     // Chứng minh toàn tuyến InitContext -> HeliosSensors -> MarketMatrixV3
@@ -616,7 +607,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 22, "Tổng DNA_WIDTH sau V1-C + Exp-ZOff + T2-B phải là 22 gen!");
+    assert_eq!(width, 17, "Tổng DNA_WIDTH sau V2 Reset phải là 17 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 
@@ -763,10 +754,10 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
             sm.arm_r
         );
         assert!(
-            sm.trail_buffer_r.is_finite() && (0.50..=2.20).contains(&sm.trail_buffer_r),
-            "[{}] trail_buffer_r ({}) phải nằm trong [0.50, 2.20]",
+            sm.trail_ratio.is_finite() && (0.35..=0.85).contains(&sm.trail_ratio),
+            "[{}] trail_ratio ({}) phải nằm trong [0.35, 0.85]",
             label,
-            sm.trail_buffer_r
+            sm.trail_ratio
         );
         assert!(
             sm.max_stagnant_hold_mins.is_finite() && (15.0..=720.0).contains(&sm.max_stagnant_hold_mins),

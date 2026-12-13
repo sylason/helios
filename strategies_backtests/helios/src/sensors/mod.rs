@@ -10,7 +10,21 @@ use std::sync::Arc;
 use ferro_trade::data::Timeframe;
 use ferro_trade::strategy::InitContext;
 use ferro_trade::indicators::factory::{BulkIndicatorFactory, RollingHorizonIndicatorFactory};
-use crate::config::IndicatorsConfig;
+use crate::config::{IndicatorsConfig, MacroRegimeConfig};
+
+/// Ánh xạ tất định khung neo vĩ mô cấp trên `anchor_tf = step_up_anchor_tf(macro_tf)`:
+/// luôn thỏa `macro_tf < anchor_tf <= T6h` để vừa xác nhận đa khung vừa giữ warmup `< 40%` trên `40D`.
+#[inline]
+pub fn step_up_anchor_tf(macro_tf: Timeframe) -> Timeframe {
+    match macro_tf {
+        Timeframe::T15m => Timeframe::T1h,
+        Timeframe::T30m => Timeframe::T2h,
+        Timeframe::T1h => Timeframe::T4h,
+        Timeframe::T2h | Timeframe::T3h | Timeframe::T4h => Timeframe::T6h,
+        other if other < Timeframe::T15m => Timeframe::T1h,
+        _ => Timeframe::T6h,
+    }
+}
 
 /// [SENSOR MANAGER]
 /// Quản lý việc kiểm định chu kỳ chỉ báo (fail-fast) và nạp toàn bộ cảm biến MTF từ `InitContext`.
@@ -18,8 +32,17 @@ use crate::config::IndicatorsConfig;
 pub struct SensorManager;
 
 impl SensorManager {
-    /// Kiểm định và nạp các cảm biến thô từ ngữ cảnh khởi tạo chiến lược
+    /// Kiểm định và nạp các cảm biến thô với `MacroRegimeConfig::default()` (wrapper cho unit test).
     pub fn init_sensors(ctx: &mut InitContext, ind: &IndicatorsConfig) -> HeliosSensors {
+        Self::init_sensors_with_macro(ctx, ind, &MacroRegimeConfig::default())
+    }
+
+    /// Kiểm định và nạp các cảm biến thô từ ngữ cảnh khởi tạo chiến lược kèm `MacroRegimeConfig`.
+    pub fn init_sensors_with_macro(
+        ctx: &mut InitContext,
+        ind: &IndicatorsConfig,
+        macro_cfg: &MacroRegimeConfig,
+    ) -> HeliosSensors {
         // 🛡️ Khử bỏ Silent Abort, áp dụng Fail-Fast dứt khoát cho mọi chu kỳ chỉ báo
         let is_zero_period = ind.natr.period == 0
             || ind.kama_trend.short_period == 0
@@ -95,15 +118,25 @@ impl SensorManager {
         }
 
         // =========================================================================
-        // TẦNG VĨ MÔ R1 ROLLING (`macro_tf` đồng khung cho NATR + G-Clean 3)
+        // TẦNG VĨ MÔ (`macro_tf` & `anchor_tf = step_up_anchor_tf(macro_tf)`)
         // =========================================================================
         // 1. Sàn kinh tế vĩ mô NATR chạy trực tiếp trên `macro_tf` Rolling (bỏ hardcode T15m, 0 chia `sqrt`)
         s.natr = ctx.natr_rolling(macro_tf, ind.natr.period);
 
-        // 2. MacroRegime G-Clean 3 (`ER` + `LinReg_Slope` + `ATR` đồng trục `macro_tf` Rolling)
-        s.efficiency_ratio = ctx.efficiency_ratio_rolling(macro_tf, ind.trend.period);
-        s.trend_slope = ctx.linreg_slope_rolling(macro_tf, ind.trend.period);
-        s.trend_atr = ctx.atr_rolling(macro_tf, ind.trend.period);
+        // 2. Gatekeeper V2: Dual-EMA Alignment (MTF closed bars trên `macro_tf` & `anchor_tf <= T6h`)
+        let anchor_tf = step_up_anchor_tf(macro_tf);
+        let ema_fast = macro_cfg.ema_fast_period.max(2);
+        let ema_slow = macro_cfg.ema_slow_period.max(ema_fast + 2).min(60);
+        s.ema_fast_macro = ctx.ema(macro_tf, "ema_fast_macro", ema_fast);
+        s.ema_slow_macro = ctx.ema(macro_tf, "ema_slow_macro", ema_slow);
+        s.ema_fast_anchor = ctx.ema(anchor_tf, "ema_fast_anchor", ema_fast);
+        s.ema_slow_anchor = ctx.ema(anchor_tf, "ema_slow_anchor", ema_slow);
+
+        // TODO(Sprint-4+): Tạm cô lập cảm biến ER/LinRegSlope khi Gatekeeper dùng Dual-EMA
+        // và 4 scanner cũ đang tạm tắt. Mở lại khi thiết kế lại TrendPB / RangeOsc / Absorption.
+        // s.efficiency_ratio = ctx.efficiency_ratio_rolling(macro_tf, ind.trend.period);
+        // s.trend_slope = ctx.linreg_slope_rolling(macro_tf, ind.trend.period);
+        // s.trend_atr = ctx.atr_rolling(macro_tf, ind.trend.period);
 
         // 3. KAMA Trend & KAMA Reversal (tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
         s.kama_trend = ctx.kama_rolling(
@@ -141,17 +174,22 @@ impl SensorManager {
         s.bb_atr = ctx.atr_rolling(ind.bbands.timeframe, ind.bbands.period);
         s.bb_nbdev = ind.bbands.nbdev;
 
-        // Dải Bollinger Vi Mô R1 Rolling cho Momentum Ignition
-        let (bb_mom_u, bb_mom_m, bb_mom_l) = ctx.bbands_rolling(
-            ind.bbands_momentum.timeframe,
-            ind.bbands_momentum.period,
-            ind.bbands_momentum.nbdev,
-        );
+        // Dải Bollinger & Kênh Donchian Nến Đóng Vi Mô cho Momentum Ignition V2 (fixed nbdev = 2.0)
+        let mom_tf = ind.bbands_momentum.timeframe;
+        let mom_p = ind.bbands_momentum.period;
+        let mom_nbdev = 2.0;
+        let (bb_mom_u, bb_mom_m, bb_mom_l) = ctx.bbands(mom_tf, "bb_mom", mom_p, mom_nbdev);
         s.bb_mom_upper = bb_mom_u;
         s.bb_mom_middle = bb_mom_m;
         s.bb_mom_lower = bb_mom_l;
-        s.bb_mom_atr = ctx.atr_rolling(ind.bbands_momentum.timeframe, ind.bbands_momentum.period);
-        s.bb_mom_nbdev = ind.bbands_momentum.nbdev;
+        s.bb_mom_atr = ctx.atr(mom_tf, "atr_mom", mom_p);
+        s.bb_mom_nbdev = mom_nbdev;
+
+        let (dc_u, dc_l, dc_close, dc_seq) = ctx.donchian_closed(mom_tf, "dc_mom", mom_p);
+        s.donchian_prev_u = dc_u;
+        s.donchian_prev_l = dc_l;
+        s.mom_micro_close = dc_close;
+        s.mom_bar_seq = dc_seq;
 
         // Volume SMA & Z-Scores chạy realtime trên khung cơ sở `base_tf` (0 hardcode `T1m`)
         s.vol_sma = ctx.volume_sma(base_tf, "VolSMA", ind.vol_ma.period);
@@ -179,6 +217,9 @@ impl SensorManager {
                 // Cột `QuoteVolume` tồn tại nhưng là hằng số/0: fallback trực tiếp sang `Volume`
                 s.vol_z_score = ctx.log_z_score_volume(base_tf, "VolZScore", ind.vol_z_score.lookback);
             }
+        }
+        if has_varying_volume {
+            s.vol_z_micro = ctx.log_z_score_volume(mom_tf, "VolZMicro", mom_p);
         }
 
         // Tách đôi độc lập thước ATR Risk (dự phòng trên `base_tf` Rolling, bỏ hardcode T15m) và thước ATR Tín Hiệu (`base_tf` Rolling)
@@ -364,11 +405,16 @@ mod tests {
     fn test_g_clean3_sensors_use_macro_tf_and_atr_sl_uses_base_tf() {
         let mut ind = IndicatorsConfig::default();
         ind.macro_timeframe = Timeframe::T1h;
-        ind.trend.period = 10;
+        ind.bbands_momentum.timeframe = Timeframe::T30m;
+        ind.bbands_momentum.period = 10;
         ind.natr.period = 12;
         ind.atr_sl.period = 8;
 
-        let raw = make_raw(2000, false);
+        let mut macro_cfg = MacroRegimeConfig::default();
+        macro_cfg.ema_fast_period = 10;
+        macro_cfg.ema_slow_period = 20;
+
+        let raw = make_raw(6000, false);
         let dv = DataView::new(raw.clone());
         let cache = GlobalCache::new(CacheConfig::default());
         let mut mgr = IndicatorManager::new();
@@ -378,9 +424,8 @@ mod tests {
             cache: &cache,
             indicator_manager: &mut mgr,
         };
-        let sensors = SensorManager::init_sensors(&mut ctx, &ind);
+        let sensors = SensorManager::init_sensors_with_macro(&mut ctx, &ind, &macro_cfg);
 
-        // Xác minh G-Clean 3 & NATR chạy trên macro_tf = 1h (không cứng 15m)
         let mut mgr_ref = IndicatorManager::new();
         let mut ctx_ref = InitContext {
             raw_data: &raw,
@@ -389,14 +434,17 @@ mod tests {
             indicator_manager: &mut mgr_ref,
         };
         let expected_natr_1h = ctx_ref.natr_rolling(Timeframe::T1h, 12);
-        let expected_slope_1h = ctx_ref.linreg_slope_rolling(Timeframe::T1h, 10);
-        let expected_trend_atr_1h = ctx_ref.atr_rolling(Timeframe::T1h, 10);
+        let expected_ef_1h = ctx_ref.ema(Timeframe::T1h, "ema_fast_macro", 10);
+        let expected_es_4h = ctx_ref.ema(Timeframe::T4h, "ema_slow_anchor", 20);
         let expected_atr_sl_1m = ctx_ref.atr_rolling(Timeframe::T1m, 8);
+        let (exp_dc_u, _, _, _) = ctx_ref.donchian_closed(Timeframe::T30m, "dc_mom", 10);
 
         assert!(Arc::ptr_eq(&sensors.natr, &expected_natr_1h));
-        assert!(Arc::ptr_eq(&sensors.trend_slope, &expected_slope_1h));
-        assert!(Arc::ptr_eq(&sensors.trend_atr, &expected_trend_atr_1h));
+        assert!(Arc::ptr_eq(&sensors.ema_fast_macro, &expected_ef_1h));
+        assert!(Arc::ptr_eq(&sensors.ema_slow_anchor, &expected_es_4h));
         assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_1m));
+        assert!(Arc::ptr_eq(&sensors.donchian_prev_u, &exp_dc_u));
+        assert!(sensors.trend_slope.is_empty(), "LinRegSlope đang tạm cô lập Sprint 4+");
     }
 
     #[test]

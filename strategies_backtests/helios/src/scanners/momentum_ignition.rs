@@ -1,29 +1,21 @@
-//! # MOMENTUM IGNITION SCANNER (`MOMENTUM_IGN` — PLAN V1-C / M2-A)
+//! # MOMENTUM IGNITION SCANNER (`MOMENTUM_IGN` — V2 CLOSED MTF DONCHIAN + SOFT CONVEX SCORE)
 //!
 //! ## 1. Mục đích nghiệp vụ:
-//! Bắt điểm giá **bùng nổ thoát khỏi vùng nén biến động vi mô** thuận theo hướng vĩ mô
-//! từ `Gatekeeper` qua 5 cổng thuần định lượng (4 gen DNA Float thực trực giao):
+//! Bắt điểm giá **bùng nổ thoát khỏi kênh Donchian nến đóng `micro_tf` từ trạng thái nén `Squeeze`**
+//! thuận theo hướng vĩ mô `Dual-EMA` từ `Gatekeeper` qua quy trình 4 tầng liên tục (2 gen DNA: `squeeze_threshold`, `min_activation_score`):
 //! 1. **Cổng 1 — Hướng vĩ mô từ `Gatekeeper` (`NoDirectionOrNeutral`):**
-//!    Chỉ cho phép khi `gate.regime == MarketRegime::Trending` và `gate.trend_direction`
-//!    là `Bullish` (chỉ quét `Long`) hoặc `Bearish` (chỉ quét `Short`).
-//! 2. **Cổng 2 — Guard dữ liệu & cấu hình (`InvalidOrWarmup`):**
-//!    Kiểm định hữu hạn/dương trên cấu hình DNA, OHLCV, `bb_mom_upper/middle/lower` tại `i` & `i - 1`,
-//!    `bb_mom_atr` tại `i - 1`, `atr_signal > 0.0`, `candle_range > 0.0`.
+//!    Chỉ cho phép khi `gate.regime == MarketRegime::Trending` (`Bullish` -> `Long`, `Bearish` -> `Short`).
+//! 2. **Cổng 2 — Guard dữ liệu & Đúng nhịp đóng nến `micro_tf` (`InvalidOrWarmup` / `NoRisingEdge`):**
+//!    Bắt buộc `mom_bar_seq[i] != mom_bar_seq[i - 1]` (chặn 100% bẫy đuổi râu nội nến `1m`).
 //! 3. **Cổng 3 — Nén biến động vi mô trước khi nổ (`NoSqueeze`):**
-//!    Tính `prior_mom_squeeze = compute_squeeze_point(...)` tại `i - 1` trên dải `bb_mom`
-//!    và yêu cầu `prior_mom_squeeze >= mom_cfg.squeeze_threshold`.
-//! 4. **Cổng 4 — `Rising Edge` & Chống quá rướn trên `base_tf` (`NoRisingEdge` / `Overextended`):**
-//!    - `Bullish`: `close > bb_mom_u && prev_close <= prev_bb_mom_u.min(bb_mom_u)`
-//!    - `Bearish`: `close < bb_mom_l && prev_close >= prev_bb_mom_l.max(bb_mom_l)`
-//!    - `true_range <= atr_signal * mom_cfg.max_breakout_extension_atr` (trực tiếp `base_tf`, không `sqrt`).
-//!    - Kiểm tra `bb_mom_mid` nằm đúng phía an toàn (`Long: bb_mom_mid < close`, `Short: bb_mom_mid > close`).
-//! 5. **Cổng 5 — Bộ lọc dòng tiền M2-A (`LowOrZeroVolume` / `AdverseOrderflow`):**
-//!    - Crypto (`has_volume` theo hợp đồng `V1-B`): `current_vol > 0.0` và `vol_z_score >= vol_z_threshold`.
-//!    - Orderflow (khi có `TakerBuyVolume`): `flow_dir >= min_flow_dir`.
-//!    - Forex (`0-vol` / thiếu `TakerBuyVolume`): tự động bỏ qua cổng dòng tiền tương ứng.
+//!    `prior_mom_squeeze` tại `i - 1` (trên dải `bb_mom`, `nbdev = 2.0`) >= `mom_cfg.squeeze_threshold`.
+//! 4. **Cổng 4 — Phá kênh Donchian `k - 1` & Chấm điểm mềm (`Soft Convex Score`):**
+//!    - `Long`: `mom_micro_close > donchian_prev_u`; `Short`: `mom_micro_close < donchian_prev_l`.
+//!    - Chấm điểm liên tục `convex_combine(&[s_sqz, s_brk, s_vol], &[0.40, 0.30, 0.30/0.0])` + phạt mềm bất đối xứng
+//!      chỉ khi `flow_dir < 0.0` (`(1 + flow_dir)^2`, tối thiểu `0.25`; Forex `0-vol` / trung tính giữ nguyên `1.0x`).
 //!
-//! ## 2. Handoff sang Risk (`Plan V1-C` + `Risk M2 / M4`):
-//! - `raw_score = 1.0`, `sl_anchor = Some(bb_mom_mid)`, `atr_ref = Some(bb_mom_atr)`, `suggested_tp = None`, `min_rr_ratio = None`.
+//! ## 2. Handoff sang Risk:
+//! - `raw_score ∈ [min_activation_score, 1.0]`, `sl_anchor = Some(donchian_mid)`, `atr_ref = Some(bb_mom_atr)`.
 
 use ferro_trade::strategy::TickContext;
 use crate::arbiter::{Proposal, ScannerId, SignalType, TacticalScanner};
@@ -32,7 +24,7 @@ use crate::gatekeeper::{GateEvaluation, MarketRegime, TrendDirection};
 use crate::matrix::MarketMatrixV3;
 use crate::sensors::HeliosSensors;
 
-/// Lý do rớt/đạt qua 5 cổng của `MomentumIgnitionScanner` phục vụ Telemetry phễu `DefenseLedger` (`0` Heap alloc).
+/// Lý do rớt/đạt qua phễu của `MomentumIgnitionScanner` phục vụ Telemetry `DefenseLedger` (`0` Heap alloc).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MomentumGateDrop {
     InvalidOrWarmup,
@@ -84,7 +76,7 @@ impl MomentumIgnitionScanner {
         };
 
         // =====================================================================
-        // CỔNG 2: GUARD DỮ LIỆU OHLCV, BB_MOM (i & i-1), ATR_SIGNAL & CONFIG
+        // CỔNG 2: GUARD DỮ LIỆU & ĐÚNG NHỊP ĐÓNG NẾN `micro_tf`
         // =====================================================================
         let i = tick.i;
         if i == 0 {
@@ -95,10 +87,7 @@ impl MomentumIgnitionScanner {
         let mom_cfg = &config.tactical_sniper.momentum;
 
         if !mom_cfg.squeeze_threshold.is_finite()
-            || !mom_cfg.max_breakout_extension_atr.is_finite()
-            || mom_cfg.max_breakout_extension_atr <= 0.0
-            || !mom_cfg.vol_z_threshold.is_finite()
-            || !mom_cfg.min_flow_dir.is_finite()
+            || !mom_cfg.min_activation_score.is_finite()
             || !sensors.bb_mom_nbdev.is_finite()
             || sensors.bb_mom_nbdev <= 0.0
         {
@@ -106,54 +95,44 @@ impl MomentumIgnitionScanner {
             return None;
         }
 
-        let open = tick.opens().get(i).copied().unwrap_or(f64::NAN);
-        let high = tick.highs().get(i).copied().unwrap_or(f64::NAN);
-        let low = tick.lows().get(i).copied().unwrap_or(f64::NAN);
         let close = tick.closes().get(i).copied().unwrap_or(f64::NAN);
-        let prev_close = tick.closes().get(prev_i).copied().unwrap_or(f64::NAN);
-        let current_vol = tick.volumes().get(i).copied().unwrap_or(f64::NAN);
-        let candle_range = high - low;
+        let dc_u = sensors.donchian_prev_u.get(i).copied().unwrap_or(f64::NAN);
+        let dc_l = sensors.donchian_prev_l.get(i).copied().unwrap_or(f64::NAN);
+        let micro_close = sensors.mom_micro_close.get(i).copied().unwrap_or(f64::NAN);
+        let bar_seq = sensors.mom_bar_seq.get(i).copied().unwrap_or(f64::NAN);
+        let prev_bar_seq = sensors.mom_bar_seq.get(prev_i).copied().unwrap_or(f64::NAN);
 
-        let bb_mom_u = sensors.bb_mom_upper.get(i).copied().unwrap_or(f64::NAN);
-        let bb_mom_mid = sensors.bb_mom_middle.get(i).copied().unwrap_or(f64::NAN);
-        let bb_mom_l = sensors.bb_mom_lower.get(i).copied().unwrap_or(f64::NAN);
-        let prev_bb_mom_u = sensors.bb_mom_upper.get(prev_i).copied().unwrap_or(f64::NAN);
-        let prev_bb_mom_mid = sensors.bb_mom_middle.get(prev_i).copied().unwrap_or(f64::NAN);
-        let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
         let bb_mom_atr = sensors.bb_mom_atr.get(i).copied().unwrap_or(f64::NAN);
+        let prev_bb_mom_u = sensors.bb_mom_upper.get(prev_i).copied().unwrap_or(f64::NAN);
+        let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_atr = sensors.bb_mom_atr.get(prev_i).copied().unwrap_or(f64::NAN);
-        let atr_signal = sensors.atr_signal.get(i).copied().unwrap_or(f64::NAN);
 
-        if !open.is_finite()
-            || !high.is_finite()
-            || !low.is_finite()
-            || !close.is_finite()
-            || !prev_close.is_finite()
-            || !current_vol.is_finite()
-            || current_vol < 0.0
-            || open <= 0.0
-            || low <= 0.0
+        if !close.is_finite()
             || close <= 0.0
-            || prev_close <= 0.0
-            || high < low
-            || !candle_range.is_finite()
-            || candle_range <= 0.0
-            || !bb_mom_u.is_finite()
-            || !bb_mom_mid.is_finite()
-            || !bb_mom_l.is_finite()
-            || bb_mom_mid <= 0.0
-            || bb_mom_u < bb_mom_l
+            || !dc_u.is_finite()
+            || !dc_l.is_finite()
+            || dc_u <= 0.0
+            || dc_l <= 0.0
+            || dc_u < dc_l
+            || !micro_close.is_finite()
+            || micro_close <= 0.0
+            || !bar_seq.is_finite()
+            || !prev_bar_seq.is_finite()
+            || !bb_mom_atr.is_finite()
+            || bb_mom_atr <= 0.0
             || !prev_bb_mom_u.is_finite()
-            || !prev_bb_mom_mid.is_finite()
             || !prev_bb_mom_l.is_finite()
-            || prev_bb_mom_mid <= 0.0
             || prev_bb_mom_u < prev_bb_mom_l
             || !prev_bb_mom_atr.is_finite()
-            || prev_bb_mom_atr < 0.0
-            || !atr_signal.is_finite()
-            || atr_signal <= 0.0
+            || prev_bb_mom_atr <= 0.0
         {
             record_drop(&mut diag, MomentumGateDrop::InvalidOrWarmup);
+            return None;
+        }
+
+        // Chỉ kích hoạt đúng tại tick vừa đóng nến `micro_tf` (bar_seq tăng bước 1:1 với lookup_table)
+        if (bar_seq - prev_bar_seq).abs() <= 0.5 {
+            record_drop(&mut diag, MomentumGateDrop::NoRisingEdge);
             return None;
         }
 
@@ -176,28 +155,31 @@ impl MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // CỔNG 4: RISING EDGE ĐÚNG CHIỀU + CHỐNG QUÁ RƯỚN TRÊN BASE_TF + NEO SL
+        // CỔNG 4: PHÁ BIÊN DONCHIAN NẾN ĐÓNG & ANCHOR `donchian_mid`
         // =====================================================================
-        let is_rising_edge = match allowed_side {
-            SignalType::Long => close > bb_mom_u && prev_close <= prev_bb_mom_u.min(bb_mom_u),
-            SignalType::Short => close < bb_mom_l && prev_close >= prev_bb_mom_l.max(bb_mom_l),
+        let break_dist = match allowed_side {
+            SignalType::Long => {
+                if micro_close > dc_u {
+                    micro_close - dc_u
+                } else {
+                    record_drop(&mut diag, MomentumGateDrop::NoRisingEdge);
+                    return None;
+                }
+            }
+            SignalType::Short => {
+                if micro_close < dc_l {
+                    dc_l - micro_close
+                } else {
+                    record_drop(&mut diag, MomentumGateDrop::NoRisingEdge);
+                    return None;
+                }
+            }
         };
-        if !is_rising_edge {
-            record_drop(&mut diag, MomentumGateDrop::NoRisingEdge);
-            return None;
-        }
 
-        let true_range = candle_range
-            .max((high - prev_close).abs())
-            .max((low - prev_close).abs());
-        if !true_range.is_finite() || true_range > atr_signal * mom_cfg.max_breakout_extension_atr {
-            record_drop(&mut diag, MomentumGateDrop::Overextended);
-            return None;
-        }
-
+        let donchian_mid = 0.5 * (dc_u + dc_l);
         let anchor_on_safe_side = match allowed_side {
-            SignalType::Long => bb_mom_mid < close,
-            SignalType::Short => bb_mom_mid > close,
+            SignalType::Long => donchian_mid < close,
+            SignalType::Short => donchian_mid > close,
         };
         if !anchor_on_safe_side {
             record_drop(&mut diag, MomentumGateDrop::InvalidOrWarmup);
@@ -205,46 +187,55 @@ impl MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // CỔNG 5 (M2-A): BỘ LỌC DÒNG TIỀN MINH BẠCH (VOLUME + ORDERFLOW)
+        // CỔNG 5: SOFT CONVEX SCORE (KHÔNG CÒN CỔNG AND CỨNG VOLZ / ORDERFLOW)
         // =====================================================================
-        // NOTE(M2-B Fallback): Nếu thực nghiệm Vòng 1 cho thấy M2-A (ngưỡng cứng tách rời cho
-        // `vol_z_threshold` và `min_flow_dir`) bị giòn (VD: breakout có `QuoteVolume LogZ` đột biến lớn
-        // nhưng hụt nhẹ `Orderflow`, hoặc ngược lại), chuyển sang M2-B (điểm mềm 2 trục dòng tiền):
-        //   - `f_vol` chuẩn hóa `raw_vol_z` theo `vol_z_threshold` khi `has_volume` (`Forex 0-vol` bỏ qua)
-        //   - `f_flow = (flow_dir + 1.0) * 0.5` khi `flow_imb.is_finite()` (`Forex` thiếu `TakerBuyVolume` bỏ qua)
-        //   - Tổng hợp `raw_score = convex_combine(&[f_vol, f_flow], &[1.0, 1.0])` và lọc tại `Arbiter`
-        //     qua `min_activation_score` (mở lại làm gen DNA).
-        let raw_vol_z = sensors.vol_z_score.get(i).copied().unwrap_or(f64::NAN);
-        let has_volume = raw_vol_z.is_finite();
-        if has_volume
-            && (!current_vol.is_finite()
-                || current_vol <= 0.0
-                || raw_vol_z < mom_cfg.vol_z_threshold)
-        {
-            record_drop(&mut diag, MomentumGateDrop::LowOrZeroVolume);
-            return None;
-        }
+        let s_sqz = crate::sensors::sat_unbounded(prior_mom_squeeze, 0.55);
+        let s_brk = crate::sensors::sat_unbounded(break_dist / bb_mom_atr, 0.35);
+        let s_vol_opt = sensors
+            .vol_z_micro
+            .get(i)
+            .copied()
+            .filter(|v| v.is_finite())
+            .map(|vz| crate::sensors::sat_unbounded(vz.max(0.0) + 0.5, 1.5));
 
+        let mut raw_score = crate::sensors::convex_combine(
+            &[s_sqz, s_brk, s_vol_opt.unwrap_or(0.0)],
+            &[0.40, 0.30, if s_vol_opt.is_some() { 0.30 } else { 0.0 }],
+        );
+
+        let mut penalized_by_flow = false;
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);
         if flow_imb.is_finite() {
             let flow_dir = match allowed_side {
                 SignalType::Long => flow_imb,
                 SignalType::Short => -flow_imb,
             };
-            if flow_dir < mom_cfg.min_flow_dir {
-                record_drop(&mut diag, MomentumGateDrop::AdverseOrderflow);
-                return None;
+            if flow_dir < 0.0 {
+                penalized_by_flow = true;
+                raw_score *= (1.0 + flow_dir).powi(2).max(0.25);
             }
+        }
+
+        if !raw_score.is_finite() || raw_score < mom_cfg.min_activation_score {
+            record_drop(
+                &mut diag,
+                if penalized_by_flow {
+                    MomentumGateDrop::AdverseOrderflow
+                } else {
+                    MomentumGateDrop::LowOrZeroVolume
+                },
+            );
+            return None;
         }
 
         record_drop(&mut diag, MomentumGateDrop::Passed);
 
         Some(Proposal {
             signal_type: allowed_side,
-            raw_score: 1.0,
+            raw_score: raw_score.clamp(0.0, 1.0),
             scanner_id: self.id(),
-            sl_anchor: Some(bb_mom_mid),
-            atr_ref: (bb_mom_atr.is_finite() && bb_mom_atr > 0.0).then_some(bb_mom_atr),
+            sl_anchor: Some(donchian_mid),
+            atr_ref: Some(bb_mom_atr),
             suggested_tp: None,
             min_rr_ratio: None,
         })

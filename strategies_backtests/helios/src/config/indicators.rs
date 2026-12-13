@@ -26,8 +26,9 @@ pub struct IndicatorsConfig {
     #[serde(default)]
     pub kama_reversal: KamaParams,
 
-    /// Bộ lọc xu hướng & lực định hướng vĩ mô G-Clean 3 (LinReg_Slope / ATR + ER, chạy trên `macro_timeframe`)
-    #[dna(nest)]
+    /// Bộ lọc xu hướng & lực định hướng vĩ mô cũ (LinReg_Slope / ATR + ER, tạm cô lập Sprint 4+)
+    // TODO(Sprint-4+): Gỡ #[dna(skip)] khi đánh giá lại LinRegSlope cho TrendPB/RangeOsc/Absorption
+    #[dna(skip)]
     #[serde(default, alias = "adx")]
     pub trend: TrendParams,
 
@@ -83,7 +84,7 @@ pub struct IndicatorsConfig {
 }
 
 fn default_macro_timeframe() -> Timeframe {
-    Timeframe::T15m
+    Timeframe::T1h
 }
 
 impl Default for IndicatorsConfig {
@@ -181,26 +182,29 @@ impl Default for BbandsParams {
     }
 }
 
-/// Cảm biến Dải Bollinger Vi Mô Độc Lập cho Momentum Ignition (TODO-AUDIT-NEW-169, Tiểu chặng 5C-3)
+/// Cảm biến Kênh Donchian & Dải Bollinger Nến Đóng Vi Mô cho Momentum Ignition (V2 Reset)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct BbandsMomentumParams {
-    #[dna(min = 10.0, max = 50.0, step = 2.0)]
-    #[serde(default = "default_bbands_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    #[dna(min = 8.0, max = 30.0, step = 1.0)]
+    #[serde(default = "default_bbands_mom_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(min = 1.25, max = 3.00)]
+    #[dna(skip)]
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
-    #[dna(subset = "1m, 3m, 5m, 10m, 15m")]
-    #[serde(default = "default_bbands_timeframe")]
+    #[dna(subset = "1m, 3m, 5m, 10m, 15m, 30m")]
+    #[serde(default = "default_bbands_mom_timeframe")]
     pub timeframe: Timeframe,
 }
+
+fn default_bbands_mom_period() -> usize { 10 }
+fn default_bbands_mom_timeframe() -> Timeframe { Timeframe::T30m }
 
 impl Default for BbandsMomentumParams {
     fn default() -> Self {
         Self {
-            period: default_bbands_period(),
+            period: default_bbands_mom_period(),
             nbdev: default_bbands_nbdev(),
-            timeframe: default_bbands_timeframe(),
+            timeframe: default_bbands_mom_timeframe(),
         }
     }
 }

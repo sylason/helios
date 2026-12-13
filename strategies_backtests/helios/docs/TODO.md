@@ -5,6 +5,20 @@
 
 ---
 
+## 🔥 VÒNG 2 (2026-12-13): TÁI THIẾT XUYÊN TẦNG SAU KIỂM TOÁN `002804`
+
+> [!IMPORTANT]
+> **Hồ sơ đầy đủ 12 lỗ hổng đã có bằng chứng & lộ trình tháo gỡ:** Xem [12_002804_root_cause_defects_and_redesign_tracker.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/26_holistic_audit_and_reset/12_002804_root_cause_defects_and_redesign_tracker.md).
+> **Nguyên tắc thực hiện:** Kiểm chứng giả thuyết nhanh trước -> Thống nhất kiến trúc sạch không trùng lặp -> `/plan` -> Sửa code -> Test thống nhất.
+
+- [ ] `[R2-00]` **Chuẩn hóa Hạ tầng Test Nhanh 1 Nguồn Duy Nhất (DRY `PaperExecutionEngine` + Telemetry + HTML):** Thống nhất cơ chế chạy *1-vòng GA 30D + Paper Evaluation* dùng chung 100% pipeline log/đồ thị với `walk_forward_smart_seed.rs` (loại bỏ trùng lặp ở `helios_stage_check.rs`) + sửa bug `compute_bars_held` (`D-11`, `D-12`).
+- [x] `[R2-01]` **Chặng 1 — Tái thiết `Gatekeeper` (`D-01`..`D-03`):** *(Đã cài code & pass unit tests; chờ OOS verify tại `R2-04`)* Chuyển sang `Dual-EMA Alignment` (`macro_tf` + `step_up_anchor_tf <= T6h`), bỏ `ER`/`LinRegSlope` & deadband cứng, giữ `MacroFlatline >= 1.0` & `ChaosWhipsaw >= t_enter`, đồng thời bỏ `warmup_safe_bars` 4 ngày trong `prospector_runner.rs`.
+- [x] `[R2-02]` **Chặng 2 — Tái thiết `MomentumIgnition` & `sl_anchor` (`D-04`..`D-06`):** *(Đã cài code & pass unit tests; chờ OOS verify tại `R2-04`)* Thêm `donchian_closed` (`k-1` + `bar_seq`) ở `ferro_trade`, khóa trigger nến đóng `micro_tf`, `BBands Squeeze (nbdev=2.0)`, `Soft Convex Score` (Forex-safe), `sl_anchor = donchian_mid`, thu `DNA_WIDTH: 22 -> 17` & cô lập 4 scanner cũ (`MomentumIgnition` only).
+- [x] `[R2-03]` **Chặng 3 — Khóa trần `1R` & `trail_ratio` ở `Risk Manager` (`D-07`, `D-09`, `D-10`):** *(Đã cài code & pass unit tests; chờ OOS verify `D-08` tại `R2-04`)* Siết `sl_ceiling_atr_mult = 3.5` + `max_sl_price_pct = 0.030`, thay `trail_buffer_r -> trail_ratio [0.35..0.85]` để khóa bất biến `trail_buffer_r = (arm_r * trail_ratio).max(0.20)`.
+- [ ] `[R2-04]` **Chặng 4 — Nghiệm thu Stage 1 & Suite Đa Tài Sản:** Chạy 1-pass `walk_forward_smart_seed` kiểm chứng `ETHUSDT`, rồi chạy `suite_quick.json` (`ETHUSDT`, `ADAUSDT`, `WIFUSDT`) -> `suite_full.json`.
+
+---
+
 ## 🎯 AGILE RESET (2026-12): CÔ LẬP `Trending + MomentumIgnition` TRÊN `walk_forward_smart_seed.rs`
 
 > [!IMPORTANT]

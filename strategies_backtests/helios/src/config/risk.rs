@@ -94,8 +94,8 @@ fn default_maintenance_margin_rate() -> f64 { 0.0 }
 fn default_liquidation_buffer_ratio() -> f64 { 0.15 }
 fn default_sl_floor_atr_mult() -> f64 { 1.0 }
 fn default_sl_floor_friction_mult() -> f64 { 2.5 }
-fn default_sl_ceiling_atr_mult() -> f64 { 5.0 }
-fn default_max_sl_price_pct() -> f64 { 0.05 }
+fn default_sl_ceiling_atr_mult() -> f64 { 3.5 }
+fn default_max_sl_price_pct() -> f64 { 0.030 }
 
 impl Default for RiskBaseParams {
     fn default() -> Self {
@@ -145,12 +145,11 @@ pub struct RiskStopParams {
     #[serde(default = "default_arm_r")]
     pub arm_r: f64,
 
-    /// 3. Khoảng đệm bám đỉnh theo 1R sau khi đã kích hoạt (`0.50 -> 2.20 R`, Float thực `step = None`).
-    /// Khi `trail_buffer_r >= arm_r`, SL dịch lên `Net_BE` tại điểm kích hoạt rồi mới bám đỉnh mượt;
-    /// khi `trail_buffer_r < arm_r`, SL khóa ngay phần lãi `arm_r - trail_buffer_r` tại điểm kích hoạt.
-    #[dna(min = 0.50, max = 2.20)]
-    #[serde(default = "default_trail_buffer_r")]
-    pub trail_buffer_r: f64,
+    /// 3. Tỷ lệ đệm bám đỉnh theo `arm_r` sau khi đã kích hoạt (`0.35 -> 0.85`, Float thực `step = None`).
+    /// `trail_buffer_r = (arm_r * trail_ratio).max(0.20)` -> luôn khóa lãi dương `(1 - trail_ratio) * arm_r` tại điểm kích hoạt!
+    #[dna(min = 0.35, max = 0.85)]
+    #[serde(default = "default_trail_ratio", alias = "trail_buffer_r")]
+    pub trail_ratio: f64,
 
     // =========================================================================
     // 3. GIẢI PHÓNG ZOMBIE THEO PHÚT THỰC (1 GEN - FLOAT THỰC)
@@ -177,7 +176,7 @@ impl Default for RiskStopParams {
         Self {
             sl_buffer_atr: default_risk_sl_buffer_atr(),
             arm_r: default_arm_r(),
-            trail_buffer_r: default_trail_buffer_r(),
+            trail_ratio: default_trail_ratio(),
             max_stagnant_hold_mins: default_max_stagnant_hold_mins(),
             base_sl_atr: default_base_sl_atr(),
         }
@@ -186,6 +185,6 @@ impl Default for RiskStopParams {
 
 fn default_risk_sl_buffer_atr() -> f64 { 0.50 }
 fn default_arm_r() -> f64 { 1.80 }
-fn default_trail_buffer_r() -> f64 { 1.00 }
+fn default_trail_ratio() -> f64 { 0.55 }
 fn default_max_stagnant_hold_mins() -> f64 { 180.0 }
 fn default_base_sl_atr() -> f64 { 2.0 }

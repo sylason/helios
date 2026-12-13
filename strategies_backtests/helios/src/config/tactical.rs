@@ -98,33 +98,33 @@ impl TacticalPullbackParams {
     }
 }
 
-/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (Plan V1-C / M2-A — 4 gen DNA Float thực trực giao)
-/// Xóa `struct_sl_buffer_atr` (gộp về Risk), `min_clv` (bỏ RegCLV 1m), `max_adverse_force` (thay bằng GateEvaluation::trend_direction);
-/// thêm `min_flow_dir` (`[-0.80 .. +0.50]`); không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize an toàn.
+/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (V2 Soft Convex Score — 2 gen DNA Float thực trực giao)
+/// Mở `min_activation_score` (`[0.35..0.80]`) + giữ `squeeze_threshold` (`[0.15..0.85]`);
+/// tạm `#[dna(skip)]` 3 cổng AND cứng cũ (`vol_z_threshold`, `max_breakout_extension_atr`, `min_flow_dir`).
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalMomentumParams {
-    /// Sàn tối thiểu `QuoteVolume LogZ` trên Crypto (-0.50 -> +3.50 sigma, Float thực `step = None`)
-    #[dna(min = -0.50, max = 3.50)]
+    /// Sàn tối thiểu `QuoteVolume LogZ` cũ (NOTE(M2-A legacy): đã chuyển sang Soft Score `sat_unbounded`)
+    #[dna(skip)]
     #[serde(default = "default_momentum_vol_z_threshold", alias = "min_vol_z_score")]
     pub vol_z_threshold: f64,
 
-    // NOTE(M2-A): Under M2-A, MomentumIgnition returns raw_score = 1.0 when all 5 gates pass;
-    // keep min_activation_score at 0.05 for Arbiter compatibility and easy M2-B fallback.
-    #[serde(default = "default_min_activation_score")]
+    /// 🎯 Ngưỡng điểm kích hoạt Soft Convex Score tối thiểu để vào lệnh (`0.35 -> 0.80`, Float thực `step = None`)
+    #[dna(min = 0.35, max = 0.80)]
+    #[serde(default = "default_momentum_min_activation_score")]
     pub min_activation_score: f64,
 
-    /// 🌪️ [Plan V1-C] Ngưỡng nén biến động vi mô đồng trục `bb_mom` trước đó tối thiểu để cho phép bứt phá (0.10 -> 0.90, Float thực `step = None`)
-    #[dna(min = 0.10, max = 0.90)]
+    /// 🌪️ [Plan V2] Ngưỡng nén biến động vi mô `bb_mom` trước khi nổ (`0.15 -> 0.85`, Float thực `step = None`)
+    #[dna(min = 0.15, max = 0.85)]
     #[serde(default = "default_momentum_squeeze_threshold")]
     pub squeeze_threshold: f64,
 
-    /// 🛑 [Plan V1-C] Trần True Range tối đa theo `atr_signal` trên `base_tf` chặn Blow-Off kiệt sức & Gap qua đêm (1.80 -> 5.40 ATR, Float thực `step = None`)
-    #[dna(min = 1.80, max = 5.40)]
+    /// 🛑 Trần True Range cũ (đã thay bằng `SL_Ceiling` tại Risk; giữ tương thích JSON)
+    #[dna(skip)]
     #[serde(default = "default_momentum_max_breakout_extension_atr", alias = "climax_expansion_cap")]
     pub max_breakout_extension_atr: f64,
 
-    /// 🌊 [Plan V1-C / M2-A] Ngưỡng Orderflow Imbalance thuận chiều tối thiểu khi có `TakerBuyVolume` (-0.80 -> +0.50, Float thực `step = None`)
-    #[dna(min = -0.80, max = 0.50)]
+    /// 🌊 Ngưỡng Orderflow cứng cũ (đã thay bằng phạt mềm bất đối xứng khi `flow_dir < 0.0`)
+    #[dna(skip)]
     #[serde(default = "default_momentum_min_flow_dir")]
     pub min_flow_dir: f64,
 }
@@ -133,7 +133,7 @@ impl Default for TacticalMomentumParams {
     fn default() -> Self {
         Self {
             vol_z_threshold: default_momentum_vol_z_threshold(),
-            min_activation_score: default_min_activation_score(),
+            min_activation_score: default_momentum_min_activation_score(),
             squeeze_threshold: default_momentum_squeeze_threshold(),
             max_breakout_extension_atr: default_momentum_max_breakout_extension_atr(),
             min_flow_dir: default_momentum_min_flow_dir(),
@@ -334,8 +334,12 @@ fn default_momentum_vol_z_threshold() -> f64 {
     0.50
 }
 
+fn default_momentum_min_activation_score() -> f64 {
+    0.55
+}
+
 fn default_momentum_squeeze_threshold() -> f64 {
-    0.40
+    0.50
 }
 
 fn default_momentum_max_breakout_extension_atr() -> f64 {

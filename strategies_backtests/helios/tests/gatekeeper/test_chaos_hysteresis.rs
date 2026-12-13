@@ -77,6 +77,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.45; 20]); // Macro NATR 0.45% > (0.10% fee + 0.12% alpha = 0.22%)
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]); // 0.30 < 0.65 threshold
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -97,8 +98,9 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        sensors.natr = Arc::new(vec![0.10; 20]); // Macro NATR 0.10% < 0.225%
+        sensors.natr = Arc::new(vec![0.10; 20]); // Macro NATR 0.10% < 0.125%
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
@@ -116,6 +118,7 @@ impl MockTickEnv {
         // Phí Forex: taker 0.005%, slippage 0.005% => effective_friction = 0.015%
         // Với mult = 2.25 (default): required = 0.015% * 2.25 = 0.03375% <= NATR 0.04% => PASS!
         let mut config = HeliosConfigV3::default();
+        config.macro_regime.min_natr_friction_mult = 2.25;
         config.risk_management.risk_base.taker_fee_rate = 0.00005;
         config.risk_management.risk_base.slippage_allowance_pct = 0.00005;
 
@@ -125,6 +128,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.04; 20]);       // EUR/USD Macro NATR 0.04% >= 0.03375%
         sensors.atr_sl = Arc::new(vec![0.0004; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -160,6 +164,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.85; 20]);       // Vùng chop nhiễu của Memecoin (< 1.00%)
         sensors.atr_sl = Arc::new(vec![0.01; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -184,6 +189,7 @@ impl MockTickEnv {
         // 🛡️ Chặng 4A (PA 4D+ / Ticket #4 & #4B) + Tiểu chặng 4B-3 (Cách M2+):
         // 1. Nến 1m nén chặt (atr_sl = 0.02% giá) trong thị trường vĩ mô khỏe KHÔNG bị veto oan.
         let mut config = HeliosConfigV3::default();
+        config.macro_regime.min_natr_friction_mult = 2.25;
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.1, 1999.9, 2000.0);
         let tick = env.tick(10);
         let mut sensors = HeliosSensors::default();
@@ -192,6 +198,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.45; 20]);
         sensors.atr_sl = Arc::new(vec![0.4; 20]); // 0.02% giá — vùng nén Squeeze BTC/Spot/Forex
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.70; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -235,6 +242,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.45; 20]); // Macro NATR 0.45% > 0.22%
         sensors.atr_sl = Arc::new(vec![1.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -258,25 +266,27 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.45; 10]);
         sensors.atr_sl = Arc::new(vec![0.0; 10]); // atr_sl == 0.0 không làm Gatekeeper báo DataAnomaly
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
         matrix.chaos_index = Arc::new(vec![0.30; 10]);
         matrix.directional_force = Arc::new(vec![0.25; 10]);
 
         let eval = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(eval.passed, "Gatekeeper 1C-Final không được chặn atr_sl == 0.0 (thuộc Risk Layer)!");
+        assert!(eval.passed, "Gatekeeper V2 không được chặn atr_sl == 0.0 (thuộc Risk Layer)!");
         assert_eq!(eval.regime, MarketRegime::Trending);
         assert_eq!(eval.trend_direction, TrendDirection::Bullish);
 
-        // Thiếu hoặc NaN các cảm biến Gatekeeper (ER / directional_force) -> DataAnomaly
-        sensors.efficiency_ratio = Arc::new(vec![f64::NAN; 10]);
-        let eval_er_nan = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
-        assert!(!eval_er_nan.passed);
-        assert_eq!(eval_er_nan.veto_reason, Some(GateVetoReason::DataAnomaly));
-        assert_eq!(eval_er_nan.trend_direction, TrendDirection::Neutral);
+        // Thiếu hoặc NaN các cảm biến Gatekeeper (Dual-EMA) -> DataAnomaly
+        sensors.ema_fast_macro = Arc::new(vec![f64::NAN; 10]);
+        let eval_ema_nan = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
+        assert!(!eval_ema_nan.passed);
+        assert_eq!(eval_ema_nan.veto_reason, Some(GateVetoReason::DataAnomaly));
+        assert_eq!(eval_ema_nan.trend_direction, TrendDirection::Neutral);
     }
 
     #[test]
     fn test_gatekeeper_chaos_immediate_veto() {
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.macro_regime.chaos_veto_threshold = 0.65;
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.5, 1999.5, 2000.0);
         let tick = env.tick(10);
         let mut sensors = HeliosSensors::default();
@@ -284,6 +294,7 @@ impl MockTickEnv {
 
         sensors.natr = Arc::new(vec![0.25; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.chaos_index = Arc::new(vec![0.75; 20]); // 0.75 >= 0.65 threshold
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
@@ -297,13 +308,15 @@ impl MockTickEnv {
 
     #[test]
     fn test_gatekeeper_chaos_hysteresis_lock() {
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.macro_regime.chaos_veto_threshold = 0.65;
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.005, 1999.995, 2000.0);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
         sensors.natr = Arc::new(vec![0.25; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.directional_force = Arc::new(vec![0.30; 20]);
         // Bar 8: 0.70 (kích hoạt bão >= 0.65)
         // Bar 9: 0.62 (chưa hạ dưới t_exit = 0.55)
@@ -326,7 +339,8 @@ impl MockTickEnv {
 
     #[test]
     fn test_gatekeeper_chaos_hysteresis_release() {
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.macro_regime.chaos_veto_threshold = 0.65;
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.005, 1999.995, 2000.0);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
@@ -334,6 +348,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.25; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
         // Bar 7: 0.70 (kích hoạt bão >= 0.65)
@@ -389,34 +404,29 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![f64::NAN; 10]); // PLAN V1-D: Gatekeeper không kiểm tra atr_sl
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
         matrix.directional_force = Arc::new(vec![0.25; 10]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
         let eval_atr_nan_ok = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
         assert!(eval_atr_nan_ok.passed, "atr_sl = NaN không được kích hoạt DataAnomaly tại Gatekeeper!");
 
-        // Kiểm tra NaN/Inf cho ER, directional_force, trend_slope -> DataAnomaly
-        sensors.efficiency_ratio = Arc::new(vec![f64::NAN; 10]);
+        // Kiểm tra NaN/Inf cho Dual-EMA -> DataAnomaly
+        sensors.ema_fast_macro = Arc::new(vec![f64::NAN; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
-        sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
-        matrix.directional_force = Arc::new(vec![f64::INFINITY; 10]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
+        sensors.ema_slow_anchor = Arc::new(vec![f64::INFINITY; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
-        matrix.directional_force = Arc::new(vec![f64::NAN; 10]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
+        sensors.ema_fast_anchor = Arc::new(vec![0.0; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
-        matrix.directional_force = Arc::default();
-        sensors.trend_slope = Arc::new(vec![f64::NAN; 10]);
-        sensors.trend_atr = Arc::new(vec![1.0; 10]);
-        assert_eq!(
-            RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
-            Some(GateVetoReason::DataAnomaly)
-        );
-        matrix.directional_force = Arc::new(vec![0.25; 10]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
 
         // Token siêu nhỏ $1e-10 (không còn bị floor 1e-9 chặn oan!)
         let mut env_subcent = MockTickEnv::with_prices(10, 1e-10, 1.001e-10, 0.999e-10, 1e-10);
@@ -544,7 +554,8 @@ impl MockTickEnv {
     #[test]
     fn test_gatekeeper_chaos_hysteresis_preserves_state_on_nan_bar() {
         // PA K3 / H-V3-08: Khi gặp 1 nến NaN, Gatekeeper trả DataAnomaly và ChaosTracker giữ nguyên trạng thái cũ
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.macro_regime.chaos_veto_threshold = 0.65;
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.005, 1999.995, 2000.0);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
@@ -552,6 +563,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.45; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
         let mut chaos_vec = vec![0.30; 20];
@@ -687,7 +699,8 @@ impl MockTickEnv {
         // Nến 4h thứ 2 (bar 240..480) hạ nhẹ về 0.60 (trong dải trễ [0.55, 0.65)).
         // Code cũ tự mở khóa ngay ở bar 244 (phút thứ 4)!
         // Cách 4B đếm bậc chuyển MTF PHẢI giữ khóa trọn vẹn tới tận phút cuối bar 479!
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.macro_regime.chaos_veto_threshold = 0.65;
         let len = 500;
         let mut env = MockTickEnv::with_prices(len, 2000.0, 2000.5, 1999.5, 2000.0);
         let mut sensors = HeliosSensors::default();
@@ -697,6 +710,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![10.0; len]);
         sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.30; len]);
 
@@ -738,6 +752,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
@@ -787,7 +802,8 @@ impl MockTickEnv {
     #[test]
     fn test_floor_4b3_friction_mult_scales_forex_crypto_memecoin_and_legacy_json() {
         // 1. Bảo toàn đẳng thức Telemetry: fee_floor_pct + min_alpha_pct == required_min_natr_pct
-        let config = HeliosConfigV3::default();
+        let mut config = HeliosConfigV3::default();
+        config.macro_regime.min_natr_friction_mult = 2.25;
         let mut env = MockTickEnv::with_prices(20, 2000.0, 2000.5, 1999.5, 2000.0);
         let tick = env.tick(10);
         let mut sensors = HeliosSensors::default();
@@ -795,6 +811,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; 20]);
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.20; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -819,7 +836,7 @@ impl MockTickEnv {
         });
         let parsed_mr: helios::config::MacroRegimeConfig =
             serde_json::from_value(legacy_macro).expect("Legacy MacroRegimeConfig JSON phải deserialize sạch!");
-        assert!((parsed_mr.min_natr_friction_mult - 2.25).abs() < 1e-12);
+        assert!((parsed_mr.min_natr_friction_mult - 1.25).abs() < 1e-12);
         assert!((parsed_mr.chaos_veto_threshold - 0.70).abs() < 1e-12);
     }
 
@@ -1002,6 +1019,7 @@ impl MockTickEnv {
         sensors.closes = Arc::new(vec![100.0; len]);
         sensors.natr = Arc::new(vec![0.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
         sensors.trend_slope = Arc::new(vec![0.0; len]);
         sensors.trend_atr = Arc::new(vec![1.0; len]);
         sensors.micro_chaos_atr_short = Arc::new(vec![0.0; len]);
@@ -1117,11 +1135,7 @@ impl MockTickEnv {
 
     #[test]
     fn test_gatekeeper_trend_direction_bullish_bearish_and_neutral_deadband() {
-        let mut config = HeliosConfigV3::default();
-        config.macro_regime.min_trending_er = 0.35;
-        config.macro_regime.min_dir_force = 0.20;
-        config.macro_regime.trend_hysteresis_pct = 0.0;
-
+        let config = HeliosConfigV3::default();
         let len = 7;
         let opens = vec![100.0; len];
         let highs = vec![102.0; len];
@@ -1130,18 +1144,20 @@ impl MockTickEnv {
 
         let mut sensors = HeliosSensors::default();
         sensors.natr = Arc::new(vec![0.50, 0.50, 0.50, 0.50, 0.10, 0.50, 0.50]);
-        sensors.efficiency_ratio = Arc::new(vec![0.45, 0.45, 0.45, 0.20, 0.45, 0.45, 0.45]);
+        // Bar 0: Macro Up & Anchor Up -> Bullish
+        // Bar 1: Macro == Slow (flat) -> Neutral
+        // Bar 2: Macro Down & Anchor Down -> Bearish
+        // Bar 3: Macro Up, Anchor Down (lệch pha) -> Neutral
+        // Bar 4: natr = 0.10 < 0.125 -> VolatilityFlatline
+        // Bar 5: chaos = 0.85 >= 0.78 -> TurbulentChaos
+        // Bar 6: Macro Down, Anchor Up (lệch pha) -> Neutral
+        sensors.ema_fast_macro = Arc::new(vec![105.0, 100.0, 95.0, 105.0, 105.0, 95.0, 95.0]);
+        sensors.ema_slow_macro = Arc::new(vec![100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
+        sensors.ema_fast_anchor = Arc::new(vec![105.0, 105.0, 95.0, 95.0, 105.0, 95.0, 105.0]);
+        sensors.ema_slow_anchor = Arc::new(vec![100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = Arc::new(vec![0.20, 0.20, 0.20, 0.20, 0.20, 0.85, 0.20]);
-        // Bar 0: dir_force = +0.30 >= 0.20 (Trending Bullish)
-        // Bar 1: dir_force == 0.0 (Neutral Deadband! KHÔNG còn tự ép Bullish)
-        // Bar 2: dir_force = -0.35 <= -0.20 (Trending Bearish)
-        // Bar 3: er = 0.20 -> Neutral (TrendDirection::Neutral dù dir_force > 0)
-        // Bar 4: natr = 0.10 -> VolatilityFlatline (TrendDirection::Neutral dù dir_force > 0)
-        // Bar 5: chaos = 0.85 -> TurbulentChaos (TrendDirection::Neutral dù dir_force < 0)
-        // Bar 6: dir_force = -0.19 (trong Neutral Deadband |dir_force| < 0.20 -> Neutral)
-        matrix.directional_force = Arc::new(vec![0.30, 0.0, -0.35, 0.40, 0.40, -0.40, -0.19]);
 
         let series = PrecomputedGateSeries::from_ohlc(
             &opens, &highs, &lows, &closes, &sensors, &matrix, &config,
@@ -1153,7 +1169,7 @@ impl MockTickEnv {
         assert!(e0.passed);
 
         let e1 = series.get(1).unwrap();
-        assert_eq!(e1.regime, MarketRegime::Neutral, "dir_force = 0.0 lọt Neutral Deadband phải trả Neutral!");
+        assert_eq!(e1.regime, MarketRegime::Neutral);
         assert_eq!(e1.trend_direction, TrendDirection::Neutral);
         assert!(e1.passed);
 
@@ -1177,7 +1193,7 @@ impl MockTickEnv {
         assert!(!e5.passed);
 
         let e6 = series.get(6).unwrap();
-        assert_eq!(e6.regime, MarketRegime::Neutral, "dir_force = -0.19 trong Deadband [-0.20, +0.20] phải trả Neutral!");
+        assert_eq!(e6.regime, MarketRegime::Neutral);
         assert_eq!(e6.trend_direction, TrendDirection::Neutral);
     }
 
@@ -1194,14 +1210,9 @@ impl MockTickEnv {
         let closes = vec![100.0; len];
 
         let mut sensors = HeliosSensors::default();
-        // Bar 0: 0.21% (>= 0.20%) -> chưa vào flatline -> Trending
-        // Bar 1: 0.19% (< 0.20%) -> vào MacroFlatline
-        // Bar 2: 0.21% (>= 0.20% nhưng < 0.22% recovery) -> GIỮ MacroFlatline!
-        // Bar 3: NaN -> DataAnomaly (bảo toàn trạng thái flatline_active)
-        // Bar 4: 0.215% (< 0.22%) -> vẫn GIỮ MacroFlatline!
-        // Bar 5: 0.221% (>= 0.22% + ULP) -> thoát MacroFlatline -> Trending!
         sensors.natr = Arc::new(vec![0.21, 0.19, 0.21, f64::NAN, 0.215, 0.221]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
 
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = Arc::new(vec![0.20; len]);
@@ -1221,6 +1232,7 @@ impl MockTickEnv {
         assert!(series.get(5).unwrap().passed);
     }
 
+    #[ignore = "TODO(Sprint-4+): trend_hysteresis_pct (G-Clean 3) tạm cô lập khi Gatekeeper dùng Dual-EMA"]
     #[test]
     fn test_gatekeeper_trend_hysteresis_pct_off_vs_sticky() {
         // min_er = 0.40, min_dir_force = 0.25
@@ -1327,7 +1339,8 @@ impl MockTickEnv {
 
         let mut price = 1000.0_f64;
         for idx in 0..len {
-            datetime.push(start_ns + (idx as i64) * 60_000_000_000);
+            // Dùng base 5m (500 nến = 41.6h) để Dual-EMA 1h (ema_slow >= 13) hoàn tất warmup và có pha Trending trong 500 nến
+            datetime.push(start_ns + (idx as i64) * 300_000_000_000);
             let (delta, wick) = match idx {
                 0..=119 => {
                     let d = if idx % 2 == 0 { 0.15 } else { -0.15 };
@@ -1358,11 +1371,14 @@ impl MockTickEnv {
 
         let mut config = HeliosConfigV3::default();
         config.indicators.macro_timeframe = ferro_trade::data::Timeframe::T15m;
+        config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T5m;
         config.indicators.trend.period = 8;
         config.indicators.natr.period = 8;
         config.indicators.micro_chaos.period = 5;
+        config.macro_regime.ema_fast_period = 3;
+        config.macro_regime.ema_slow_period = 6;
         config.macro_regime.trend_hysteresis_pct = 0.20;
-        config.enforce_invariants_for_base(Some(ferro_trade::data::Timeframe::T1m));
+        config.enforce_invariants_for_base(Some(ferro_trade::data::Timeframe::T5m));
 
         // 1. Chạy Full Backtest (init 1 lần cho toàn bộ 0..500)
         let full_raw = RawDataCache::from_vectors(
@@ -1382,7 +1398,11 @@ impl MockTickEnv {
             cache: &full_cache,
             indicator_manager: &mut full_mgr,
         };
-        let full_sensors = SensorManager::init_sensors(&mut full_ctx, &config.indicators);
+        let full_sensors = SensorManager::init_sensors_with_macro(
+            &mut full_ctx,
+            &config.indicators,
+            &config.macro_regime,
+        );
         let full_matrix = MarketMatrixV3::from_sensors(&config, &full_sensors);
         let full_series = PrecomputedGateSeries::from_raw_data(
             &full_raw,
@@ -1416,7 +1436,11 @@ impl MockTickEnv {
                 cache: &live_cache,
                 indicator_manager: &mut live_mgr,
             };
-            let live_sensors = SensorManager::init_sensors(&mut live_ctx, &config.indicators);
+            let live_sensors = SensorManager::init_sensors_with_macro(
+                &mut live_ctx,
+                &config.indicators,
+                &config.macro_regime,
+            );
             let live_matrix = MarketMatrixV3::from_sensors(&config, &live_sensors);
             let live_series = PrecomputedGateSeries::from_raw_data(
                 &live_raw,

@@ -4,25 +4,37 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// ============================================================================
 /// PHẦN 2.5: CẤU HÌNH CỔNG GÁC CHẾ ĐỘ THỊ TRƯỜNG & PHÒNG THỦ (GATEKEEPER / MACRO REGIME CONFIG)
 /// ============================================================================
-/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23], G-Clean 3):
-/// - 3 gen phân loại & giữ pha chế độ xu hướng (`Trending` vs `Neutral`): `min_trending_er`, `min_dir_force`, `trend_hysteresis_pct`.
+/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23], V2 Dual-EMA):
+/// - 2 gen phân loại hướng vĩ mô `Dual-EMA Alignment`: `ema_fast_period`, `ema_slow_period`.
 /// - 2 gen DNA phòng thủ Gatekeeper: `chaos_veto_threshold`, `min_natr_friction_mult`.
+/// - Tạm gắn `#[dna(skip)]` cho 3 gen `ER/LinReg` cũ (`// TODO(Sprint-4+)`) giữ tương thích ngược JSON.
 /// - Toàn bộ tham số `f64` dùng Float thực (`step = None`), dải rộng Universal.
 /// - 1 bất biến an toàn Hysteresis: `chaos_hysteresis_delta`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
+    /// Chu kỳ EMA nhanh cho Dual-EMA Alignment trên `macro_timeframe` & `step_up_anchor_tf` (10..30, step 1)
+    #[dna(min = 10.0, max = 30.0, step = 1.0)]
+    #[serde(default = "default_ema_fast_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    pub ema_fast_period: usize,
+
+    /// Chu kỳ EMA chậm cho Dual-EMA Alignment (35..60, step 1; trần 60 giữ warmup T6h < 40% của 40D)
+    #[dna(min = 35.0, max = 60.0, step = 1.0)]
+    #[serde(default = "default_ema_slow_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    pub ema_slow_period: usize,
+
+    // TODO(Sprint-4+): Tạm gắn #[dna(skip)] cho bộ ER/LinReg cũ khi chuyển sang Dual-EMA + cô lập 4 scanner
     /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng (0.15 -> 0.60, float thực `step = None`)
-    #[dna(min = 0.15, max = 0.60)]
+    #[dna(skip)]
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
     /// Ngưỡng Deadband lực định hướng ròng tối thiểu `|directional_force|` để xác nhận xu hướng (0.05 -> 0.60, float thực `step = None`)
-    #[dna(min = 0.05, max = 0.60)]
+    #[dna(skip)]
     #[serde(default = "default_min_dir_force")]
     pub min_dir_force: f64,
 
     /// Đệm Hysteresis giữ pha `Trending` (0.00 -> 0.35, float thực `step = None`; `0.00` = tắt hysteresis)
-    #[dna(min = 0.00, max = 0.35)]
+    #[dna(skip)]
     #[serde(default = "default_trend_hysteresis_pct")]
     pub trend_hysteresis_pct: f64,
 
@@ -50,6 +62,8 @@ pub type GatekeeperConfig = MacroRegimeConfig;
 impl Default for MacroRegimeConfig {
     fn default() -> Self {
         Self {
+            ema_fast_period: default_ema_fast_period(),
+            ema_slow_period: default_ema_slow_period(),
             min_trending_er: default_min_trending_er(),
             min_dir_force: default_min_dir_force(),
             trend_hysteresis_pct: default_trend_hysteresis_pct(),
@@ -60,11 +74,13 @@ impl Default for MacroRegimeConfig {
     }
 }
 
+fn default_ema_fast_period() -> usize { 20 }
+fn default_ema_slow_period() -> usize { 50 }
 fn default_min_trending_er() -> f64 { 0.35 }
 fn default_min_dir_force() -> f64 { 0.20 }
 fn default_trend_hysteresis_pct() -> f64 { 0.15 }
-fn default_chaos_veto_threshold() -> f64 { 0.65 }
-fn default_min_natr_friction_mult() -> f64 { 2.25 }
+fn default_chaos_veto_threshold() -> f64 { 0.78 }
+fn default_min_natr_friction_mult() -> f64 { 1.25 }
 fn default_chaos_hysteresis_delta() -> f64 { 0.10 }
 
 /// ============================================================================

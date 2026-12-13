@@ -68,10 +68,28 @@ impl MarketMatrixV3 {
     #[inline]
     pub fn directional_force_or(&self, i: usize, sensors: &HeliosSensors) -> f64 {
         if let Some(val) = self.directional_force.get(i).copied() {
+            if val.is_finite() {
+                return val;
+            }
+            // TODO(Sprint-4+): Fallback telemetry theo Dual-EMA khi LinRegSlope đang cô lập
+            if let (Some(&ef), Some(&es)) = (sensors.ema_fast_macro.get(i), sensors.ema_slow_macro.get(i)) {
+                if ef.is_finite() && es.is_finite() && es > 0.0 {
+                    return (((ef - es) / es) * 50.0).tanh().clamp(-1.0, 1.0);
+                }
+            }
             return val;
         }
         let slope = sensors.trend_slope.get(i).copied().unwrap_or(f64::NAN);
         let atr = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
-        regime::compute_directional_force_point(slope, atr)
+        let legacy = regime::compute_directional_force_point(slope, atr);
+        if legacy.is_finite() {
+            return legacy;
+        }
+        if let (Some(&ef), Some(&es)) = (sensors.ema_fast_macro.get(i), sensors.ema_slow_macro.get(i)) {
+            if ef.is_finite() && es.is_finite() && es > 0.0 {
+                return (((ef - es) / es) * 50.0).tanh().clamp(-1.0, 1.0);
+            }
+        }
+        f64::NAN
     }
 }

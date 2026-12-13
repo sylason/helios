@@ -88,7 +88,13 @@ pub struct HeliosSensors {
     pub z_score_reversal: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
 
-    // --- Macro Trend & Regime (đồng khung `macro_timeframe`, G-Clean 3) ---
+    // --- Macro Dual-EMA Alignment (đồng khung `macro_timeframe` & `step_up_anchor_tf <= T6h`) ---
+    pub ema_fast_macro: Arc<Vec<f64>>,
+    pub ema_slow_macro: Arc<Vec<f64>>,
+    pub ema_fast_anchor: Arc<Vec<f64>>,
+    pub ema_slow_anchor: Arc<Vec<f64>>,
+
+    // --- Macro Trend & Regime cũ (G-Clean 3, tạm cô lập Sprint 4+) ---
     /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `trend` phục vụ phân loại `MacroRegime::Trending`
     pub efficiency_ratio: Arc<Vec<f64>>,
     /// Độ dốc hồi quy tuyến tính (LinReg Slope) trên `macro_timeframe` với chu kỳ `trend.period`
@@ -113,10 +119,16 @@ pub struct HeliosSensors {
     pub bb_mom_upper: Arc<Vec<f64>>,
     pub bb_mom_middle: Arc<Vec<f64>>,
     pub bb_mom_lower: Arc<Vec<f64>>,
-    /// ATR đồng khung & chu kỳ với `bbands_momentum` để tính `prior_mom_squeeze` trực giao tại O(1)
+    /// ATR đồng khung & chu kỳ với `bbands_momentum` để tính `prior_mom_squeeze` & `SL_Ceiling` tại O(1)
     pub bb_mom_atr: Arc<Vec<f64>>,
-    /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_mom_upper/bb_mom_lower`
+    /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_mom_upper/bb_mom_lower` (cố định 2.0 ở V2)
     pub bb_mom_nbdev: f64,
+    // --- Kênh Donchian nến đóng dịch `k - 1` & Volume LogZ vi mô cho MomentumIgnition V2 ---
+    pub donchian_prev_u: Arc<Vec<f64>>,
+    pub donchian_prev_l: Arc<Vec<f64>>,
+    pub mom_micro_close: Arc<Vec<f64>>,
+    pub mom_bar_seq: Arc<Vec<f64>>,
+    pub vol_z_micro: Arc<Vec<f64>>,
 
     // --- Volume Baseline (trên khung `Base`, nhận diện sàn 0-vol & phạt mềm `vol_pen`) ---
     pub vol_sma: Arc<Vec<f64>>,
@@ -149,6 +161,10 @@ impl Default for HeliosSensors {
             z_score_trend: Arc::default(),
             z_score_reversal: Arc::default(),
             vol_z_score: Arc::default(),
+            ema_fast_macro: Arc::default(),
+            ema_slow_macro: Arc::default(),
+            ema_fast_anchor: Arc::default(),
+            ema_slow_anchor: Arc::default(),
             efficiency_ratio: Arc::default(),
             trend_slope: Arc::default(),
             trend_atr: Arc::default(),
@@ -166,6 +182,11 @@ impl Default for HeliosSensors {
             bb_mom_lower: Arc::default(),
             bb_mom_atr: Arc::default(),
             bb_mom_nbdev: 2.0,
+            donchian_prev_u: Arc::default(),
+            donchian_prev_l: Arc::default(),
+            mom_micro_close: Arc::default(),
+            mom_bar_seq: Arc::default(),
+            vol_z_micro: Arc::default(),
             vol_sma: Arc::default(),
             atr_sl: Arc::default(),
             atr_signal: Arc::default(),

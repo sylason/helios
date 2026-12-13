@@ -149,6 +149,15 @@ impl HeliosConfigV3 {
         if self.indicators.kama_reversal.short_period >= self.indicators.kama_reversal.long_period {
             self.indicators.kama_reversal.long_period = self.indicators.kama_reversal.short_period + 2;
         }
+
+        // 5. Phòng vệ bất biến Dual-EMA Gatekeeper: fast < slow và slow <= 60 (giữ warmup T6h < 40% của 40D)
+        let min_slow = self.macro_regime.ema_fast_period.saturating_add(10);
+        if self.macro_regime.ema_slow_period < min_slow {
+            self.macro_regime.ema_slow_period = min_slow;
+        }
+        if self.macro_regime.ema_slow_period > 60 {
+            self.macro_regime.ema_slow_period = 60;
+        }
     }
 }
 
@@ -179,12 +188,14 @@ mod tests {
         assert!(config.indicators.vol_z_score.lookback > 0);
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
         assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
-        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
-        assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 4);
+        assert_eq!(IndicatorsConfig::DNA_WIDTH, 8);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 2);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 22);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 17);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
+        assert_eq!(config.macro_regime.ema_fast_period, 20);
+        assert_eq!(config.macro_regime.ema_slow_period, 50);
         assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.bbands_momentum.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.atr_sl.timeframe < config.indicators.macro_timeframe);
@@ -193,11 +204,11 @@ mod tests {
         assert!((config.risk_management.risk_base.max_margin_pct - 0.10).abs() < 1e-12);
         assert!((config.risk_management.risk_base.sl_floor_atr_mult - 1.0).abs() < 1e-12);
         assert!((config.risk_management.risk_base.sl_floor_friction_mult - 2.5).abs() < 1e-12);
-        assert!((config.risk_management.risk_base.sl_ceiling_atr_mult - 5.0).abs() < 1e-12);
-        assert!((config.risk_management.risk_base.max_sl_price_pct - 0.05).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.sl_ceiling_atr_mult - 3.5).abs() < 1e-12);
+        assert!((config.risk_management.risk_base.max_sl_price_pct - 0.030).abs() < 1e-12);
         assert!((config.risk_management.stop_management.sl_buffer_atr - 0.50).abs() < 1e-12);
         assert!((config.risk_management.stop_management.arm_r - 1.80).abs() < 1e-12);
-        assert!((config.risk_management.stop_management.trail_buffer_r - 1.00).abs() < 1e-12);
+        assert!((config.risk_management.stop_management.trail_ratio - 0.55).abs() < 1e-12);
         assert!(config.risk_management.stop_management.max_stagnant_hold_mins > 0.0);
         assert!((config.risk_management.stop_management.base_sl_atr - 2.0).abs() < 1e-12);
     }
@@ -269,21 +280,21 @@ mod tests {
         assert_eq!(KamaParams::DNA_WIDTH, 2);
         assert_eq!(TrendParams::DNA_WIDTH, 1);
         assert_eq!(NAtrParams::DNA_WIDTH, 1);
-        assert_eq!(BbandsMomentumParams::DNA_WIDTH, 3);
-        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
+        assert_eq!(BbandsMomentumParams::DNA_WIDTH, 2);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 2);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 2);
         assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
-        assert_eq!(IndicatorsConfig::DNA_WIDTH, 10);
-        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 5);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 22);
+        assert_eq!(IndicatorsConfig::DNA_WIDTH, 8);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 4);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 17);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
         assert!(ind_defs.iter().any(|(k, _)| k == "macro_timeframe"));
-        assert!(ind_defs.iter().any(|(k, _)| k == "trend.period"));
+        assert!(!ind_defs.iter().any(|(k, _)| k.starts_with("trend.")));
         assert!(ind_defs.iter().any(|(k, _)| k == "bbands_momentum.period"));
-        assert!(ind_defs.iter().any(|(k, _)| k == "bbands_momentum.nbdev"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "bbands_momentum.nbdev"));
         assert!(ind_defs.iter().any(|(k, _)| k == "bbands_momentum.timeframe"));
         assert!(ind_defs.iter().any(|(k, _)| k == "atr_sl.period"));
         assert!(ind_defs.iter().any(|(k, _)| k == "atr_signal.period"));
@@ -306,8 +317,10 @@ mod tests {
         let root_defs = HeliosConfigV3::parameter_defs();
         assert_eq!(root_defs.len(), HeliosConfigV3::DNA_WIDTH);
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("circuit_breaker.")));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_dir_force"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.trend_hysteresis_pct"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.ema_fast_period"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.ema_slow_period"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.min_dir_force"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.trend_hysteresis_pct"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.chaos_veto_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_natr_friction_mult"));
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("arbiter.")));
@@ -318,13 +331,15 @@ mod tests {
         assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.struct_sl_buffer_atr"));
         assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_clv"));
         assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_adverse_force"));
-        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.vol_z_threshold"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.vol_z_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.squeeze_threshold"));
-        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_breakout_extension_atr"));
-        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_flow_dir"));
+        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_activation_score"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_breakout_extension_atr"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_flow_dir"));
         assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.sl_buffer_atr"));
         assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.arm_r"));
-        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.trail_buffer_r"));
+        assert!(root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.trail_ratio"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.trail_buffer_r"));
         // TODO(Exp-ZOff): max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập T2-B
         assert!(!root_defs.iter().any(|(k, _)| k == "risk_management.stop_management.max_stagnant_hold_mins"));
     }
@@ -337,7 +352,7 @@ mod tests {
         let expected = [
             ("sl_buffer_atr", 0.10, 2.00),
             ("arm_r", 1.00, 3.00),
-            ("trail_buffer_r", 0.50, 2.20),
+            ("trail_ratio", 0.35, 0.85),
         ];
         assert!(!stop_defs.iter().any(|(k, _)| k == "max_stagnant_hold_mins"));
         for (field, exp_min, exp_max) in expected {
@@ -370,7 +385,7 @@ mod tests {
         let bbm_tf_def = ind_defs.iter().find(|(k, _)| k == "bbands_momentum.timeframe").unwrap();
         if let ferro_trade::optimizer::ParamDefinition::Options { values } = &bbm_tf_def.1 {
             let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
-            assert_eq!(str_values, vec!["1m", "3m", "5m", "10m", "15m"]);
+            assert_eq!(str_values, vec!["1m", "3m", "5m", "10m", "15m", "30m"]);
         } else {
             panic!("bbands_momentum.timeframe phải là ParamDefinition::Options");
         }
@@ -407,29 +422,18 @@ mod tests {
             _ => panic!("MicroChaosParams.period phải là ParamDefinition::Range"),
         }
 
-        // 4. BbandsMomentumParams.nbdev: float thực [1.25 .. 3.00], step = None
+        // 4. BbandsMomentumParams.nbdev đã #[dna(skip)] (cố định 2.0)
         let bbm_defs = BbandsMomentumParams::parameter_defs();
-        let nbdev_def = bbm_defs.iter().find(|(k, _)| k == "nbdev").unwrap();
-        match &nbdev_def.1 {
-            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - 1.25).abs() < 1e-12);
-                assert!((*max - 3.00).abs() < 1e-12);
-                assert!(step.is_none());
-            }
-            _ => panic!("BbandsMomentumParams.nbdev phải là ParamDefinition::Range"),
-        }
+        assert!(!bbm_defs.iter().any(|(k, _)| k == "nbdev"));
 
-        // 5. MacroRegimeConfig: toàn bộ 5 gen f64 dùng Float thực (step = None)
+        // 5. MacroRegimeConfig: 4 gen (ema_fast_period, ema_slow_period, chaos_veto_threshold, min_natr_friction_mult)
         let mr_defs = MacroRegimeConfig::parameter_defs();
-        assert_eq!(mr_defs.len(), 5);
-        let expected_mr = [
-            ("min_trending_er", 0.15, 0.60),
-            ("min_dir_force", 0.05, 0.60),
-            ("trend_hysteresis_pct", 0.00, 0.35),
+        assert_eq!(mr_defs.len(), 4);
+        let expected_mr_f64 = [
             ("chaos_veto_threshold", 0.25, 0.95),
             ("min_natr_friction_mult", 1.00, 15.0),
         ];
-        for (field, exp_min, exp_max) in expected_mr {
+        for (field, exp_min, exp_max) in expected_mr_f64 {
             let def = mr_defs.iter().find(|(k, _)| k == field).unwrap();
             match &def.1 {
                 ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
@@ -441,15 +445,13 @@ mod tests {
             }
         }
 
-        // 6. TacticalMomentumParams: toàn bộ 4 gen f64 dùng Float thực (step = None)
+        // 6. TacticalMomentumParams: 2 gen Float thực (squeeze_threshold, min_activation_score)
         let mom_defs = TacticalMomentumParams::parameter_defs();
         assert_eq!(mom_defs.len(), TacticalMomentumParams::DNA_WIDTH);
-        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 2);
         let expected_mom = [
-            ("vol_z_threshold", -0.50, 3.50),
-            ("squeeze_threshold", 0.10, 0.90),
-            ("max_breakout_extension_atr", 1.80, 5.40),
-            ("min_flow_dir", -0.80, 0.50),
+            ("min_activation_score", 0.35, 0.80),
+            ("squeeze_threshold", 0.15, 0.85),
         ];
         for (field, exp_min, exp_max) in expected_mom {
             let def = mom_defs.iter().find(|(k, _)| k == field).unwrap();
@@ -548,8 +550,8 @@ mod tests {
         assert!((parsed.max_margin_pct - 0.25).abs() < 1e-12);
         assert!((parsed.sl_floor_atr_mult - 1.0).abs() < 1e-12);
         assert!((parsed.sl_floor_friction_mult - 2.5).abs() < 1e-12);
-        assert!((parsed.sl_ceiling_atr_mult - 5.0).abs() < 1e-12);
-        assert!((parsed.max_sl_price_pct - 0.05).abs() < 1e-12);
+        assert!((parsed.sl_ceiling_atr_mult - 3.5).abs() < 1e-12);
+        assert!((parsed.max_sl_price_pct - 0.030).abs() < 1e-12);
         assert_eq!(parsed.live_spread_pct, 0.0);
 
         let alias_cap: RiskBaseParams = serde_json::from_value(serde_json::json!({
@@ -589,7 +591,7 @@ mod tests {
         assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         assert!((parsed.sl_buffer_atr - 0.50).abs() < 1e-12);
         assert!((parsed.arm_r - 1.80).abs() < 1e-12);
-        assert!((parsed.trail_buffer_r - 1.00).abs() < 1e-12);
+        assert!((parsed.trail_ratio - 0.55).abs() < 1e-12);
         assert!((parsed.max_stagnant_hold_mins - 240.0).abs() < 1e-12);
         assert!((parsed.base_sl_atr - 2.0).abs() < 1e-12);
 

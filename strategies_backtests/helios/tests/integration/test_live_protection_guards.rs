@@ -314,6 +314,14 @@ fn test_structural_sl_per_playbook_integrity() {
     sensors.bb_mom_middle = std::sync::Arc::new(vec![2000.0; len]);
     sensors.bb_mom_lower = std::sync::Arc::new(vec![1980.0; len]);
     sensors.bb_mom_atr = std::sync::Arc::new(vec![15.0; len]);
+    let mut seq = vec![1.0; len];
+    seq[i] = 2.0; // Tick i vừa đóng nến micro_tf
+    sensors.donchian_prev_u = std::sync::Arc::new(vec![2020.0; len]);
+    sensors.donchian_prev_l = std::sync::Arc::new(vec![1980.0; len]);
+    sensors.mom_micro_close = std::sync::Arc::new(vec![2025.0; len]);
+    sensors.mom_bar_seq = std::sync::Arc::new(seq);
+    sensors.vol_z_micro = std::sync::Arc::new(vec![1.5; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     sensors.bb_atr = std::sync::Arc::new(vec![10.0; len]);
     sensors.micro_chaos_er = std::sync::Arc::new(vec![0.5; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
@@ -513,6 +521,7 @@ fn test_single_gatekeeper_eval_propagated_through_arbiter_decision() {
     sensors.vol_z_score = std::sync::Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.5; len]);
     sensors.trend_slope = std::sync::Arc::new(vec![0.0; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     sensors.trend_atr = std::sync::Arc::new(vec![1.0; len]);
     sensors.kama_trend = std::sync::Arc::new(vec![2000.0; len]);
     sensors.kama_trend_atr = std::sync::Arc::new(vec![10.0; len]);
@@ -644,6 +653,7 @@ fn test_strategy_4c2_veto_no_regime_spam_allows_conflict_and_preserves_gate_shif
     sensors.vol_z_score = Arc::new(vec![0.0; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
     sensors.trend_slope = Arc::new(vec![0.30; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     sensors.trend_atr = Arc::new(vec![1.0; len]);
     sensors.kama_trend = Arc::new(vec![2000.0; len]);
     sensors.kama_trend_atr = Arc::new(vec![10.0; len]);
@@ -900,8 +910,10 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
     sensors.atr_signal = Arc::new(vec![10.0; len]);
     sensors.vol_sma = Arc::new(vec![1000.0; len]);
 
-    // 2A. Neutral / không xu hướng (ER = 0.10 < 0.35): KHÔNG được tăng trend_pb_boundary_long_vetos!
+    // 2A. Neutral / lệch pha Dual-EMA: KHÔNG được tăng trend_pb_boundary_long_vetos!
+    strategy.set_active_scanners(helios::arbiter::ActiveScanners::all());
     sensors.efficiency_ratio = Arc::new(vec![0.10; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, None);
     strategy.sensors = sensors.clone();
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
     let mut tick = TickContext {
@@ -921,8 +933,9 @@ fn test_strategy_4c2_trend_pb_ledger_scoped_to_trending_and_dry_clamping() {
         "RangeBound không được đếm vống trend_pb_boundary_long_vetos!"
     );
 
-    // 2B. Trending (|dir_force| ≈ 0.2449 >= 0.20, ER = 0.55 >= 0.35): PHẢI tăng lên 1!
+    // 2B. Trending (Dual-EMA đồng thuận Bullish): PHẢI tăng lên 1!
     sensors.efficiency_ratio = Arc::new(vec![0.55; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     strategy.sensors = sensors;
     strategy.matrix = MarketMatrixV3::from_sensors(&strategy.config, &strategy.sensors);
     strategy.next(&mut tick);
@@ -1022,6 +1035,7 @@ fn test_strategy_4c2_dna_nan_guard_idempotent_telemetry_and_risk_drop_notice() {
     sensors.natr = Arc::new(vec![1.5; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.55; len]);
     sensors.trend_slope = Arc::new(vec![0.30; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     sensors.trend_atr = Arc::new(vec![1.0; len]);
     sensors.bb_upper = Arc::new(vec![2010.0; len]);
     sensors.bb_middle = Arc::new(vec![2000.0; len]);

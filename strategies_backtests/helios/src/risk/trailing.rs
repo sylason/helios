@@ -273,7 +273,13 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     } else {
         0.0
     };
-    let trail_buffer_r = input.stop_cfg.trail_buffer_r.max(0.20);
+    let safe_arm_r = input.stop_cfg.arm_r.max(0.50);
+    let safe_trail_ratio = if input.stop_cfg.trail_ratio.is_finite() {
+        input.stop_cfg.trail_ratio.clamp(0.35, 0.85)
+    } else {
+        0.55
+    };
+    let trail_buffer_r = (safe_arm_r * safe_trail_ratio).max(0.20);
     let Some(target_dist) = calculate_t2b_target_sl_dist(
         peak_dist,
         one_r,

@@ -872,6 +872,7 @@ impl MockTickEnv {
         config.circuit_breaker.shock_atr_threshold = 0.0;
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.30; len]);
         let tick_calm = TickContext {
@@ -939,6 +940,7 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.25; len]);
 

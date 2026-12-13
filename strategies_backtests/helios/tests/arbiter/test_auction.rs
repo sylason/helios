@@ -80,6 +80,7 @@ fn test_arbiter_structural_sl_approved_when_exceeds_roe_cap() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > 2.0 * 0.10% = 0.20%
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
@@ -155,6 +156,7 @@ fn test_arbiter_liquidation_risk_vetoed_when_exceeds_safe_liq_dist() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
@@ -227,6 +229,7 @@ fn test_arbiter_structural_sl_approved_when_within_roe_cap() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]); // 0.30% NATR > 2.0 * 0.10% = 0.20%
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
@@ -350,6 +353,7 @@ fn test_ineligible_scanner_is_pre_filtered_before_scan_invocation() {
     sensors.natr = Arc::new(vec![0.30; len]);
     sensors.atr_sl = Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = Arc::new(vec![0.15; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, None);
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = Arc::new(vec![0.50; len]);
@@ -537,6 +541,7 @@ fn test_intra_regime_fair_auction_pattern_quality_wins() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
@@ -638,6 +643,7 @@ fn test_arbiter_vetos_inverted_sl_proposal() {
     sensors.natr = std::sync::Arc::new(vec![0.30; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);
@@ -730,6 +736,7 @@ fn test_arbiter_4c1_fast_path_parity_and_low_confidence_guard() {
     sensors.natr = std::sync::Arc::new(vec![0.35; len]);
     sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
     sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+    crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
     let mut matrix = MarketMatrixV3::default();
     matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
     matrix.squeeze_intensity = std::sync::Arc::new(vec![0.20; len]);

@@ -135,7 +135,7 @@ fn test_t2b_holds_below_arm_pure_ratchet_empty_sensors_and_tp_clamp() {
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
     config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // friction = 0.1% -> net_be = 0.10, min_sl_dist = 0.10
     config.risk_management.stop_management.arm_r = 1.80;
-    config.risk_management.stop_management.trail_buffer_r = 1.00;
+    config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
     let empty_sensors = HeliosSensors::default();
     let empty_matrix = MarketMatrixV3::default();
@@ -238,7 +238,7 @@ fn test_guard1_exchange_clamp_and_monotonic_ratchet_symmetry() {
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
     config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // min_sl_dist = 0.10
     config.risk_management.stop_management.arm_r = 1.80;
-    config.risk_management.stop_management.trail_buffer_r = 1.00;
+    config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
     let sensors = HeliosSensors::default();
     let matrix = MarketMatrixV3::default();
@@ -346,7 +346,7 @@ fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
         config.risk_management.risk_base.taker_fee_rate = 0.0004;
         config.risk_management.risk_base.slippage_allowance_pct = 0.0002;
         config.risk_management.stop_management.arm_r = 1.80;
-        config.risk_management.stop_management.trail_buffer_r = 1.00;
+        config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
         let mut actions = SmallVec::new();
         let mut tick = TickContext {

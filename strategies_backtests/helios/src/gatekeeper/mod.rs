@@ -144,12 +144,12 @@ impl PreparedGateThresholds {
 /// Hàm đánh giá lõi dùng chung 100% giữa `PrecomputedGateSeries` (chuỗi `0..len` tại `init()`)
 /// và `RegimeGatekeeper` (unit test đơn lẻ):
 ///
-/// 4 cổng tuần tự (`G-Clean 3`):
-/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `er, dir_force, natr, chaos`.
+/// 4 cổng tuần tự (V2 Dual-EMA Alignment):
+/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `natr, chaos` + 4 đường `Dual-EMA`.
 ///    (KHÔNG kiểm tra `sensors.atr_sl` ở Gatekeeper — `atr_sl` thuộc độc quyền Tầng Risk theo Plan V1-D).
 /// 2. `MacroFlatline`: `NATR_macro < required_min` (kèm Hysteresis phục hồi `+10%`).
 /// 3. `ChaosWhipsaw`: `chaos_index >= t_enter` (Schmitt Trigger `t_exit = t_enter - delta`; `FlashCrashBreaker` giữ tắt).
-/// 4. `Trending` vs `MarketRegime::Neutral` (kèm `trend_hysteresis_pct` & `Neutral Deadband`).
+/// 4. `Dual-EMA Alignment`: `ef_m > es_m && ef_a > es_a` -> `Trending Bullish`; `ef_m < es_m && ef_a < es_a` -> `Trending Bearish`; ngược lại -> `Neutral`.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_bar(
     i: usize,
@@ -170,10 +170,12 @@ fn evaluate_bar(
 
     let current_chaos = matrix.chaos_index.get(i).copied().unwrap_or(f64::NAN);
     let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(f64::NAN);
-    let er = sensors.efficiency_ratio.get(i).copied().unwrap_or(f64::NAN);
-    let dir_force_opt = regime::resolve_directional_force(i, sensors, matrix);
+    let ef_m = sensors.ema_fast_macro.get(i).copied().unwrap_or(f64::NAN);
+    let es_m = sensors.ema_slow_macro.get(i).copied().unwrap_or(f64::NAN);
+    let ef_a = sensors.ema_fast_anchor.get(i).copied().unwrap_or(f64::NAN);
+    let es_a = sensors.ema_slow_anchor.get(i).copied().unwrap_or(f64::NAN);
 
-    // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn er, dir_force, natr, chaos (KHÔNG kiểm tra atr_sl!)
+    // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn natr, chaos, và 4 đường Dual-EMA
     let ohlc_valid = current_open.is_finite()
         && current_open > 0.0
         && current_price.is_finite()
@@ -191,12 +193,18 @@ fn evaluate_bar(
         && current_chaos >= 0.0
         && market_natr_pct.is_finite()
         && market_natr_pct >= 0.0
-        && er.is_finite()
-        && er >= 0.0
         && thresholds.required_min_natr_pct.is_finite()
-        && thresholds.required_min_natr_pct >= 0.0;
+        && thresholds.required_min_natr_pct >= 0.0
+        && ef_m.is_finite()
+        && ef_m > 0.0
+        && es_m.is_finite()
+        && es_m > 0.0
+        && ef_a.is_finite()
+        && ef_a > 0.0
+        && es_a.is_finite()
+        && es_a > 0.0;
 
-    let Some(dir_force) = dir_force_opt.filter(|_| ohlc_valid && sensors_valid) else {
+    if !(ohlc_valid && sensors_valid) {
         // Bảo toàn trạng thái Hysteresis cũ khi gặp 1 nến NaN / đứt dữ liệu
         return GateEvaluation {
             regime: MarketRegime::DataAnomaly,
@@ -205,7 +213,7 @@ fn evaluate_bar(
             veto_reason: Some(GateVetoReason::DataAnomaly),
             ..Default::default()
         };
-    };
+    }
 
     let build_eval = |regime: MarketRegime,
                       trend_direction: TrendDirection,
@@ -261,22 +269,19 @@ fn evaluate_bar(
         );
     }
 
-    // 4. Cổng phân loại Trending vs Neutral (Vòng 1: không RangeBound, kèm trend_hysteresis_pct & Neutral Deadband)
-    let (regime, trend_direction) = regime::classify_trending_or_neutral_with_state(
-        er,
-        dir_force,
-        &config.macro_regime,
-        &mut state.trending_active,
-    );
-    if regime == MarketRegime::DataAnomaly {
-        return build_eval(
-            MarketRegime::DataAnomaly,
-            TrendDirection::Neutral,
-            Some(GateVetoReason::DataAnomaly),
-            false,
-            false,
-        );
-    }
+    // 4. Cổng Dual-EMA Alignment (đồng thuận 2 khung Vĩ mô -> Trending Bullish/Bearish, ngược lại Neutral)
+    let ema_up = ef_m > es_m && ef_a > es_a;
+    let ema_dn = ef_m < es_m && ef_a < es_a;
+    let (regime, trend_direction) = if ema_up {
+        state.trending_active = true;
+        (MarketRegime::Trending, TrendDirection::Bullish)
+    } else if ema_dn {
+        state.trending_active = true;
+        (MarketRegime::Trending, TrendDirection::Bearish)
+    } else {
+        state.trending_active = false;
+        (MarketRegime::Neutral, TrendDirection::Neutral)
+    };
 
     build_eval(regime, trend_direction, None, false, false)
 }
