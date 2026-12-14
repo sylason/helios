@@ -134,7 +134,7 @@ fn test_t2b_holds_below_arm_pure_ratchet_empty_sensors_and_tp_clamp() {
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
     config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // friction = 0.1% -> net_be = 0.10, min_sl_dist = 0.10
-    config.risk_management.stop_management.arm_r = 1.80;
+    config.risk_management.stop_management.arm_atr = 1.80;
     config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
     let empty_sensors = HeliosSensors::default();
@@ -237,7 +237,7 @@ fn test_guard1_exchange_clamp_and_monotonic_ratchet_symmetry() {
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
     config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // min_sl_dist = 0.10
-    config.risk_management.stop_management.arm_r = 1.80;
+    config.risk_management.stop_management.arm_atr = 1.80;
     config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
     let sensors = HeliosSensors::default();
@@ -345,7 +345,7 @@ fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
         config.risk_management.risk_base.leverage = lev;
         config.risk_management.risk_base.taker_fee_rate = 0.0004;
         config.risk_management.risk_base.slippage_allowance_pct = 0.0002;
-        config.risk_management.stop_management.arm_r = 1.80;
+        config.risk_management.stop_management.arm_atr = 1.80;
         config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
         let mut actions = SmallVec::new();
@@ -366,8 +366,55 @@ fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
         }
     }
 
-    // Mức SL bảo vệ ở 1x, 20x, 500x PHẢI GIỐNG HỆT NHAU 100% (phi thứ nguyên theo 1R!)
+    // Mức SL bảo vệ ở 1x, 20x, 500x PHẢI GIỐNG HỆT NHAU 100% (phi thứ nguyên theo atr_sl / fallback 1R!)
     assert!((sl_results[0] - sl_results[1]).abs() < 1e-12);
     assert!((sl_results[1] - sl_results[2]).abs() < 1e-12);
     assert!(sl_results[0] > 100.10);
+}
+
+#[test]
+fn test_2a_pure_atr_arms_on_wide_1r_and_falls_back_to_one_r_when_nan() {
+    let mut config = HeliosConfigV3::default();
+    config.risk_management.risk_base.taker_fee_rate = 0.0004;
+    config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // net_be = 0.10
+    config.risk_management.stop_management.arm_atr = 2.00;
+    config.risk_management.stop_management.trail_ratio = 0.60; // buf = 1.20 * atr_sl
+
+    // 1. Ca 1R phình to (entry=100, initial_sl=95 -> 1R=5.0), nhưng atr_sl(1h)=1.0, peak=102.6 (+2.6*atr_sl, chỉ = +0.52R!):
+    //    PureATR PHẢI kích hoạt bảo vệ tại max(2.6 - 1.2 = 1.4, 0.10) -> SL = 101.40!
+    let res_atr = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 100.0,
+        initial_sl: Some(95.0),
+        current_sl: Some(95.0),
+        tp_price: None,
+        peak_price: 102.6,
+        current_price: 102.5,
+        fallback_atr: Some(1.0),
+        elapsed_mins: None,
+        risk_base: &config.risk_management.risk_base,
+        stop_cfg: &config.risk_management.stop_management,
+    });
+    match res_atr {
+        TrailingAction::UpdateSl { new_sl, .. } => {
+            assert!((new_sl - 101.40).abs() < 1e-9, "PureATR phải kích hoạt ở +2.6x ATR (101.40) dù mới +0.52R, nhận {}", new_sl);
+        }
+        other => panic!("Kỳ vọng UpdateSl(101.40), nhận {:?}", other),
+    }
+
+    // 2. Ca Adopted / Warmup thiếu atr_sl (NaN): cùng peak=102.6 (< 2.0 * 1R = 10.0) phải fallback an toàn về 1R -> Hold!
+    let res_nan = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 100.0,
+        initial_sl: Some(95.0),
+        current_sl: Some(95.0),
+        tp_price: None,
+        peak_price: 102.6,
+        current_price: 102.5,
+        fallback_atr: Some(f64::NAN),
+        elapsed_mins: None,
+        risk_base: &config.risk_management.risk_base,
+        stop_cfg: &config.risk_management.stop_management,
+    });
+    assert!(matches!(res_nan, TrailingAction::Hold), "Khi atr_sl=NaN phải fallback sang 1R và Hold khi mới +0.52R!");
 }

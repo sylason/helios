@@ -104,6 +104,8 @@ impl MomentumIgnitionScanner {
         let prev_bar_seq = sensors.mom_bar_seq.get(prev_i).copied().unwrap_or(f64::NAN);
 
         let bb_mom_atr = sensors.bb_mom_atr.get(i).copied().unwrap_or(f64::NAN);
+        let bb_mom_u = sensors.bb_mom_upper.get(i).copied().unwrap_or(f64::NAN);
+        let bb_mom_l = sensors.bb_mom_lower.get(i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_u = sensors.bb_mom_upper.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_l = sensors.bb_mom_lower.get(prev_i).copied().unwrap_or(f64::NAN);
         let prev_bb_mom_atr = sensors.bb_mom_atr.get(prev_i).copied().unwrap_or(f64::NAN);
@@ -121,6 +123,9 @@ impl MomentumIgnitionScanner {
             || !prev_bar_seq.is_finite()
             || !bb_mom_atr.is_finite()
             || bb_mom_atr <= 0.0
+            || !bb_mom_u.is_finite()
+            || !bb_mom_l.is_finite()
+            || bb_mom_u < bb_mom_l
             || !prev_bb_mom_u.is_finite()
             || !prev_bb_mom_l.is_finite()
             || prev_bb_mom_u < prev_bb_mom_l
@@ -138,7 +143,7 @@ impl MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // CỔNG 3: NÉN BIẾN ĐỘNG VI MÔ TRƯỚC KHI NỔ (i - 1)
+        // CỔNG 3: ĐO ĐỘ NÉN TRƯỚC & TẠI NẾN NỔ (KHÔNG HARD-VETO `NoSqueeze`)
         // =====================================================================
         let prior_mom_squeeze = crate::matrix::regime::compute_squeeze_point(
             prev_bb_mom_u,
@@ -146,12 +151,14 @@ impl MomentumIgnitionScanner {
             prev_bb_mom_atr,
             sensors.bb_mom_nbdev,
         );
-        if !prior_mom_squeeze.is_finite() {
+        let curr_mom_squeeze = crate::matrix::regime::compute_squeeze_point(
+            bb_mom_u,
+            bb_mom_l,
+            bb_mom_atr,
+            sensors.bb_mom_nbdev,
+        );
+        if !prior_mom_squeeze.is_finite() || !curr_mom_squeeze.is_finite() {
             record_drop(&mut diag, MomentumGateDrop::InvalidOrWarmup);
-            return None;
-        }
-        if prior_mom_squeeze < mom_cfg.squeeze_threshold {
-            record_drop(&mut diag, MomentumGateDrop::NoSqueeze);
             return None;
         }
 
@@ -188,12 +195,21 @@ impl MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // CỔNG 5: SOFT CONVEX SCORE (`PA-D1a NoVolZ` + PHẠT MỀM BẤT ĐỐI XỨNG ORDERFLOW)
+        // CỔNG 5: SOFT CONVEX SCORE (2A SQUEEZE EXPANSION + BREAKOUT ATR + VOL_Z_MICRO)
         // =====================================================================
-        let s_sqz = crate::sensors::sat_unbounded(prior_mom_squeeze, 0.55);
+        let sq_drop = (prior_mom_squeeze - curr_mom_squeeze).max(0.0);
+        let exp_signal = (1.0 - curr_mom_squeeze).max(sq_drop / prior_mom_squeeze.max(1e-6));
+        let s_exp = crate::sensors::sat_unbounded(exp_signal, mom_cfg.squeeze_threshold);
         let s_brk = crate::sensors::sat_unbounded(break_dist / bb_mom_atr, 0.35);
+        let vz = sensors.vol_z_micro.get(i).copied().unwrap_or(f64::NAN);
+        let s_vol = if vz.is_finite() {
+            crate::sensors::sat_unbounded(vz.max(0.0) + 0.5, 1.5)
+        } else {
+            f64::NAN
+        };
 
-        let mut raw_score = crate::sensors::convex_combine(&[s_sqz, s_brk], &[0.40, 0.30]);
+        let mut raw_score =
+            crate::sensors::convex_combine(&[s_exp, s_brk, s_vol], &[0.25, 0.35, 0.40]);
 
         let mut penalized_by_flow = false;
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);

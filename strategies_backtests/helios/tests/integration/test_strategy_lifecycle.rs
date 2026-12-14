@@ -83,8 +83,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert_eq!(width, 17, "V2 Dual-EMA + SoftScore + T2-B trail_ratio: DNA_WIDTH phải là 17!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
-    let expected_v1b_step_genes: [(&str, f64, f64, f64); 2] = [
-        ("macro_regime.ema_fast_period", 10.0, 30.0, 1.0),
+    let expected_v1b_step_genes: [(&str, f64, f64, f64); 1] = [
         ("indicators.natr.period", 8.0, 60.0, 2.0),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_v1b_step_genes {
@@ -154,7 +153,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // 🛡️ Sprint 1 Risk (M2 + T2-B) + Exp-ZOff: 3 gen Float thực (step = None) trong RiskStopParams
     let expected_risk_stop_genes: [(&str, f64, f64); 3] = [
         ("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00),
-        ("risk_management.stop_management.arm_r", 1.00, 3.00),
+        ("risk_management.stop_management.arm_atr", 1.00, 3.50),
         ("risk_management.stop_management.trail_ratio", 0.35, 0.85),
     ];
     assert!(
@@ -358,11 +357,11 @@ fn test_dna_width_and_parameter_defs_integrity() {
     };
     check_range("tactical_sniper.momentum.min_activation_score", 0.35, 0.80, None);
     check_range("tactical_sniper.momentum.squeeze_threshold", 0.15, 0.85, None);
-    check_range("macro_regime.ema_fast_period", 10.0, 30.0, Some(1.0));
-    check_range("macro_regime.ema_slow_period", 35.0, 60.0, Some(1.0));
+    check_range("macro_regime.ema_fast_ratio", 0.25, 0.60, None);
+    check_range("macro_regime.ema_slow_hours", 12.0, 72.0, None);
     check_range("macro_regime.max_trending_chop", 42.0, 68.0, None);
     check_range("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00, None);
-    check_range("risk_management.stop_management.arm_r", 1.00, 3.00, None);
+    check_range("risk_management.stop_management.arm_atr", 1.00, 3.50, None);
     check_range("risk_management.stop_management.trail_ratio", 0.35, 0.85, None);
     // TODO(Exp-ZOff): max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập G1+
     check_range("indicators.bbands_momentum.period", 6.0, 60.0, Some(2.0));
@@ -382,7 +381,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     };
     check_options("indicators.macro_timeframe", &["15m", "30m", "1h", "2h", "4h"]);
-    check_options("indicators.bbands_momentum.timeframe", &["1m", "3m", "5m", "10m", "15m", "30m", "1h"]);
+    check_options("indicators.bbands_momentum.timeframe", &["15m", "30m", "1h", "2h", "4h"]);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];
@@ -750,10 +749,10 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
             sm.sl_buffer_atr
         );
         assert!(
-            sm.arm_r.is_finite() && (1.00..=3.00).contains(&sm.arm_r),
-            "[{}] arm_r ({}) phải nằm trong [1.00, 3.00]",
+            sm.arm_atr.is_finite() && (1.00..=3.50).contains(&sm.arm_atr),
+            "[{}] arm_atr ({}) phải nằm trong [1.00, 3.50]",
             label,
-            sm.arm_r
+            sm.arm_atr
         );
         assert!(
             sm.trail_ratio.is_finite() && (0.35..=0.85).contains(&sm.trail_ratio),
@@ -796,8 +795,9 @@ fn test_enforce_invariants_atr_sl_follows_base_tf_and_macro_allows_4h() {
         cfg.enforce_invariants_for_base(Some(base));
 
         assert_eq!(
-            cfg.indicators.atr_sl.timeframe, base,
-            "enforce_invariants_for_base({:?}) phải đặt atr_sl.timeframe == base (không còn ép T15m)!",
+            cfg.indicators.atr_sl.timeframe,
+            base.max(Timeframe::T1h),
+            "enforce_invariants_for_base({:?}) phải đặt atr_sl.timeframe == base.max(T1h)!",
             base
         );
         assert_eq!(

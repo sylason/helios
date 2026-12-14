@@ -4,8 +4,8 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// ============================================================================
 /// PHẦN 2.5: CẤU HÌNH CỔNG GÁC CHẾ ĐỘ THỊ TRƯỜNG & PHÒNG THỦ (GATEKEEPER / MACRO REGIME CONFIG)
 /// ============================================================================
-/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23], V3 PA-D1a SingleEMA + Choppiness):
-/// - 2 gen phân loại hướng vĩ mô `SingleEMA`: `ema_fast_period`, `ema_slow_period`.
+/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23], V3 2A SingleEMA_Hours + Choppiness):
+/// - 2 gen phân loại hướng vĩ mô chuẩn hóa theo giờ vật lý: `ema_slow_hours` (`12..72h`), `ema_fast_ratio` (`0.25..0.60`).
 /// - 1 gen lọc độ nhiễu/đi ngang vĩ mô trên `macro_timeframe`: `max_trending_chop` (42.0..68.0).
 /// - 2 gen DNA phòng thủ Gatekeeper: `chaos_veto_threshold`, `min_natr_friction_mult`.
 /// - Tạm gắn `#[dna(skip)]` cho 3 gen `ER/LinReg` cũ (`// TODO(Sprint-4+)`) giữ tương thích ngược JSON.
@@ -13,15 +13,15 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// - 1 bất biến an toàn Hysteresis: `chaos_hysteresis_delta`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
-    /// Chu kỳ EMA nhanh cho `SingleEMA` trên `macro_timeframe` (10..30, step 1)
-    #[dna(min = 10.0, max = 30.0, step = 1.0)]
-    #[serde(default = "default_ema_fast_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub ema_fast_period: usize,
+    /// Tỷ lệ EMA nhanh / EMA chậm trên `macro_timeframe` (`0.25..0.60`, trực giao 100% với `ema_slow_hours`)
+    #[dna(min = 0.25, max = 0.60)]
+    #[serde(default = "default_ema_fast_ratio")]
+    pub ema_fast_ratio: f64,
 
-    /// Chu kỳ EMA chậm cho `SingleEMA` trên `macro_timeframe` (35..60, step 1; giữ warmup < 40% của 40D)
-    #[dna(min = 35.0, max = 60.0, step = 1.0)]
-    #[serde(default = "default_ema_slow_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
-    pub ema_slow_period: usize,
+    /// Tầm nhìn EMA chậm theo giờ vật lý trên `macro_timeframe` (`12.0..72.0` giờ; triệt tiêu độ trễ 8-10 ngày ở `4h`)
+    #[dna(min = 12.0, max = 72.0)]
+    #[serde(default = "default_ema_slow_hours", alias = "ema_slow_period")]
+    pub ema_slow_hours: f64,
 
     /// 📊 Ngưỡng Choppiness Index tối đa trên `macro_timeframe` để công nhận Trending (42.0 -> 68.0, Float thực `step = None`)
     /// `chop <= max_trending_chop` -> phân loại Bullish/Bearish theo SingleEMA; ngược lại -> `Neutral`.
@@ -66,11 +66,36 @@ pub struct MacroRegimeConfig {
 /// Alias ngữ nghĩa cho tầng Gatekeeper
 pub type GatekeeperConfig = MacroRegimeConfig;
 
+impl MacroRegimeConfig {
+    /// Quy đổi tầm nhìn giờ vật lý `(ema_slow_hours, ema_fast_ratio)` sang số nến trên `macro_tf`
+    /// (đảm bảo bất biến an toàn `2 <= ema_fast <= ema_slow - 2` và `4 <= ema_slow <= 288`).
+    #[inline]
+    pub fn resolve_ema_bar_periods(&self, macro_tf: ferro_trade::data::Timeframe) -> (usize, usize) {
+        let macro_mins = (macro_tf.to_seconds() as f64 / 60.0).max(1.0);
+        let slow_h = if self.ema_slow_hours.is_finite() {
+            self.ema_slow_hours.clamp(12.0, 72.0)
+        } else {
+            default_ema_slow_hours()
+        };
+        let ratio = if self.ema_fast_ratio.is_finite() {
+            self.ema_fast_ratio.clamp(0.25, 0.60)
+        } else {
+            default_ema_fast_ratio()
+        };
+        let slow_bars = ((slow_h * 60.0) / macro_mins).round().clamp(4.0, 288.0) as usize;
+        let max_fast = slow_bars.saturating_sub(2).max(2) as f64;
+        let fast_bars = ((slow_h * ratio * 60.0) / macro_mins)
+            .round()
+            .clamp(2.0, max_fast) as usize;
+        (fast_bars.max(2), slow_bars.max(fast_bars + 2))
+    }
+}
+
 impl Default for MacroRegimeConfig {
     fn default() -> Self {
         Self {
-            ema_fast_period: default_ema_fast_period(),
-            ema_slow_period: default_ema_slow_period(),
+            ema_fast_ratio: default_ema_fast_ratio(),
+            ema_slow_hours: default_ema_slow_hours(),
             max_trending_chop: default_max_trending_chop(),
             min_trending_er: default_min_trending_er(),
             min_dir_force: default_min_dir_force(),
@@ -82,8 +107,8 @@ impl Default for MacroRegimeConfig {
     }
 }
 
-fn default_ema_fast_period() -> usize { 20 }
-fn default_ema_slow_period() -> usize { 50 }
+fn default_ema_fast_ratio() -> f64 { 0.40 }
+fn default_ema_slow_hours() -> f64 { 24.0 }
 fn default_max_trending_chop() -> f64 { 54.0 }
 fn default_min_trending_er() -> f64 { 0.35 }
 fn default_min_dir_force() -> f64 { 0.20 }

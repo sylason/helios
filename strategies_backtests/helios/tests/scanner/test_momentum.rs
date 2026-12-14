@@ -290,14 +290,28 @@ mod tests {
             position: Position::default(),
         };
 
-        // 1. Squeeze khong dat -> NoSqueeze
-        let mut s_no_sqz = default_v2_sensors(true);
-        s_no_sqz.bb_mom_upper = Arc::new(vec![2200.0; LEN]);
-        s_no_sqz.bb_mom_lower = Arc::new(vec![1800.0; LEN]);
+        // 1. Vùng nén chết lịm không bung (sq ~ 0.97 -> 0.97) + break yếu (0.1 ATR) + vol yếu -> rớt mềm dưới min_activation_score (không hard-veto NoSqueeze)
+        let mut s_flat_low = default_v2_sensors(true);
+        s_flat_low.bb_mom_upper = Arc::new(vec![2005.0; LEN]);
+        s_flat_low.bb_mom_lower = Arc::new(vec![1995.0; LEN]); // ratio=0.167, sq=0.973 -> exp=0.027
+        let mut mc_weak = vec![2000.0; LEN];
+        mc_weak[IDX] = 2022.0; // break_dist = 2 = 0.1*ATR
+        s_flat_low.mom_micro_close = Arc::new(mc_weak);
+        s_flat_low.vol_z_micro = Arc::new(vec![-0.5; LEN]);
         assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick, &s_no_sqz, &matrix, &config, &gate_bull),
-            MomentumGateDrop::NoSqueeze
+            MomentumIgnitionScanner.diagnose_tick(&tick, &s_flat_low, &matrix, &config, &gate_bull),
+            MomentumGateDrop::LowOrZeroVolume
         );
+
+        // 1b. Khi BB đã mở (exp cao) + vol_z_micro rỗng (Forex 0-vol) -> vẫn PASS mượt qua convex_combine
+        let mut s_forex_exp = default_v2_sensors(true);
+        s_forex_exp.bb_mom_upper = Arc::new(vec![2100.0; LEN]);
+        s_forex_exp.bb_mom_lower = Arc::new(vec![1900.0; LEN]);
+        s_forex_exp.vol_z_micro = Arc::new(Vec::new());
+        let prop_fx = MomentumIgnitionScanner
+            .scan_with_gate(&tick, &s_forex_exp, &matrix, &gate_bull, &config)
+            .expect("Forex 0-vol (vol_z_micro rỗng) khi mở biến động PHẢI PASS!");
+        assert!(prop_fx.raw_score >= config.tactical_sniper.momentum.min_activation_score);
 
         // 2. Anchor sai phia (donchian_mid >= close khi Long) -> InvalidOrWarmup
         let mut s_bad_anc = default_v2_sensors(true);

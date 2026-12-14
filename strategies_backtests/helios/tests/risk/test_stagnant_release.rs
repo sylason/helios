@@ -156,7 +156,7 @@ fn test_stagnant_spares_profitable_runner_for_g1_plus() {
     let im = IndicatorManager::new();
     let mut config = HeliosConfigV3::default();
     config.risk_management.stop_management.max_stagnant_hold_mins = 60.0;
-    config.risk_management.stop_management.arm_r = 1.80;
+    config.risk_management.stop_management.arm_atr = 1.80;
     config.risk_management.stop_management.trail_ratio = 1.00 / 1.80;
 
     let sensors = HeliosSensors::default();

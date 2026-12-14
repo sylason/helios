@@ -134,19 +134,17 @@ pub struct RiskStopParams {
     pub sl_buffer_atr: f64,
 
     // =========================================================================
-    // 2. ĐỘNG CƠ TRAILING STOP T2-B ARMED CHANDELIER O(1) THUẦN 1R (2 GEN - FLOAT THỰC)
+    // 2. ĐỘNG CƠ TRAILING STOP PURE_ATR ARMED CHANDELIER O(1) (2 GEN - FLOAT THỰC)
     // =========================================================================
-    // TODO(Sprint-1-Verify): Kiểm chứng T2-B (Pha 0 giữ nguyên -1R tới `arm_r`; Pha 1 `max(Net_BE, peak - trail_buffer_r * 1R)`)
-    // trên `walk_forward_smart_seed` / `paper_forward_test` (đang giữ `Exp-ZOff` cô lập Zombie).
     // TODO(Sprint-4+): Đánh giá lại có cần tách tham số riêng cho RangeOscillator / ClimaxReversal khi mở lại các scanner này.
-    /// 2. Ngưỡng R kích hoạt Trailing SL (`1.00 -> 3.00 R`, Float thực `step = None`).
-    /// Khi `peak_r < arm_r`, giữ nguyên Initial SL `-1R`, tuyệt đối không dời SL vào vùng lỗ `(-1R, Net_BE)`.
-    #[dna(min = 1.00, max = 3.00)]
-    #[serde(default = "default_arm_r")]
-    pub arm_r: f64,
+    /// 2. Ngưỡng bội số `atr_sl` (hoặc fallback `1R`) kích hoạt Trailing SL (`1.00 -> 3.50`, Float thực `step = None`).
+    /// Khi `peak < arm_atr * atr_sl`, giữ nguyên Initial SL `-1R`, tuyệt đối không dời SL vào vùng lỗ `(-1R, Net_BE)`.
+    #[dna(min = 1.00, max = 3.50)]
+    #[serde(default = "default_arm_atr", alias = "arm_r")]
+    pub arm_atr: f64,
 
-    /// 3. Tỷ lệ đệm bám đỉnh theo `arm_r` sau khi đã kích hoạt (`0.35 -> 0.85`, Float thực `step = None`).
-    /// `trail_buffer_r = (arm_r * trail_ratio).max(0.20)` -> luôn khóa lãi dương `(1 - trail_ratio) * arm_r` tại điểm kích hoạt!
+    /// 3. Tỷ lệ đệm bám đỉnh theo `arm_atr` sau khi đã kích hoạt (`0.35 -> 0.85`, Float thực `step = None`).
+    /// `trail_buffer = (arm_atr * trail_ratio).max(0.20)` -> luôn khóa lãi dương `(1 - trail_ratio) * arm_atr` tại điểm kích hoạt!
     #[dna(min = 0.35, max = 0.85)]
     #[serde(default = "default_trail_ratio", alias = "trail_buffer_r")]
     pub trail_ratio: f64,
@@ -175,7 +173,7 @@ impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
             sl_buffer_atr: default_risk_sl_buffer_atr(),
-            arm_r: default_arm_r(),
+            arm_atr: default_arm_atr(),
             trail_ratio: default_trail_ratio(),
             max_stagnant_hold_mins: default_max_stagnant_hold_mins(),
             base_sl_atr: default_base_sl_atr(),
@@ -184,7 +182,7 @@ impl Default for RiskStopParams {
 }
 
 fn default_risk_sl_buffer_atr() -> f64 { 0.50 }
-fn default_arm_r() -> f64 { 1.80 }
+fn default_arm_atr() -> f64 { 2.00 }
 fn default_trail_ratio() -> f64 { 0.55 }
 fn default_max_stagnant_hold_mins() -> f64 { 180.0 }
 fn default_base_sl_atr() -> f64 { 2.0 }

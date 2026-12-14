@@ -18,7 +18,8 @@ pub struct TrailingEvalInput<'a> {
     pub tp_price: Option<f64>,
     pub peak_price: f64,
     pub current_price: f64,
-    /// Chỉ dùng trong `resolve_one_r_o1` khi vị thế thiếu `initial_sl` (vd vị thế `adopted` ngoài sàn).
+    /// Thước ATR chuẩn (`sensors.atr_sl`, khung `1h.max(base_tf)`): dùng làm `unit_dist` (`PureATR`) cho Trailing SL
+    /// và dự phòng cho `resolve_one_r_o1` khi vị thế thiếu `initial_sl` (`adopted` ngoài sàn); `None`/`NaN` fallback về `one_r`.
     pub fallback_atr: Option<f64>,
     /// Thời gian giao dịch thực đã trôi qua kể từ lúc mở lệnh (phút); `None` bỏ qua Stagnant Time-Stop.
     pub elapsed_mins: Option<f64>,
@@ -262,8 +263,15 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     */
 
     // -------------------------------------------------------------------------
-    // ĐỘNG CƠ TRAILING SL T2-B ARMED CHANDELIER THUẦN 1R
+    // ĐỘNG CƠ TRAILING SL PURE_ATR (2A) + FALLBACK AN TOÀN VỀ `1R` KHI THIẾU `atr_sl`
     // -------------------------------------------------------------------------
+    let safe_unit_floor = entry * min_sl_pct.max(1e-6);
+    let unit_dist = input
+        .fallback_atr
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.max(safe_unit_floor))
+        .unwrap_or(one_r);
+
     let peak_dist = if input.peak_price.is_finite() && input.peak_price > 0.0 {
         if input.is_long {
             input.peak_price - entry
@@ -273,19 +281,19 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     } else {
         0.0
     };
-    let safe_arm_r = input.stop_cfg.arm_r.max(0.50);
+    let safe_arm_atr = input.stop_cfg.arm_atr.max(0.50);
     let safe_trail_ratio = if input.stop_cfg.trail_ratio.is_finite() {
         input.stop_cfg.trail_ratio.clamp(0.35, 0.85)
     } else {
         0.55
     };
-    let trail_buffer_r = (safe_arm_r * safe_trail_ratio).max(0.20);
+    let trail_buffer = (safe_arm_atr * safe_trail_ratio).max(0.20);
     let Some(target_dist) = calculate_t2b_target_sl_dist(
         peak_dist,
-        one_r,
+        unit_dist,
         net_be_dist,
-        input.stop_cfg.arm_r,
-        trail_buffer_r,
+        input.stop_cfg.arm_atr,
+        trail_buffer,
     ) else {
         return TrailingAction::Hold;
     };
@@ -335,9 +343,9 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
 
     TrailingAction::UpdateSl {
         new_sl: calculated_sl,
-        one_r,
-        trail_buffer_r,
-        peak_r: peak_dist / one_r,
+        one_r: unit_dist,
+        trail_buffer_r: trail_buffer,
+        peak_r: peak_dist / unit_dist,
         guard1_clamped,
     }
 }
@@ -474,12 +482,12 @@ pub fn manage_trailing_stop(
                     let one_r_pct = (one_r / entry) * 100.0;
                     tracing::info!(
                         target: "quant_telemetry",
-                        "🎯 [TSL T2-B TRACE] Bar: {} | Trade #{} ({}) | peak_r: {:.2}R (arm: {:.2}R) | 1R: {:.3}% | trail_buf: {:.2}R | new_sl: {} | held: {:.1}m | guard1_clamped: {}",
+                        "🎯 [TSL PURE_ATR TRACE] Bar: {} | Trade #{} ({}) | peak: {:.2}x (arm: {:.2}x) | unit: {:.3}% | buf: {:.2}x | new_sl: {} | held: {:.1}m | guard1_clamped: {}",
                         i,
                         trade.id,
                         trade.tag.as_deref().unwrap_or("UNKNOWN"),
                         peak_r,
-                        risk_cfg.arm_r,
+                        risk_cfg.arm_atr,
                         one_r_pct,
                         trail_buffer_r,
                         crate::telemetry::format_adaptive_price(new_sl),

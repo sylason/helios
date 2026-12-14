@@ -1062,12 +1062,12 @@ impl MockTickEnv {
         let mut cfg_15m = HeliosConfigV3::default();
         cfg_15m.indicators.macro_timeframe = Timeframe::T15m;
         cfg_15m.enforce_invariants_for_base(Some(Timeframe::T1m));
-        assert_eq!(cfg_15m.indicators.atr_sl.timeframe, Timeframe::T1m);
+        assert_eq!(cfg_15m.indicators.atr_sl.timeframe, Timeframe::T1h);
 
         let mut cfg_1h = HeliosConfigV3::default();
         cfg_1h.indicators.macro_timeframe = Timeframe::T1h;
         cfg_1h.enforce_invariants_for_base(Some(Timeframe::T1m));
-        assert_eq!(cfg_1h.indicators.atr_sl.timeframe, Timeframe::T1m);
+        assert_eq!(cfg_1h.indicators.atr_sl.timeframe, Timeframe::T1h);
 
         let mut mgr_15 = IndicatorManager::new();
         let mut ctx_15 = InitContext { raw_data: &raw, data_view: &dv, cache: &cache, indicator_manager: &mut mgr_15 };
@@ -1374,8 +1374,8 @@ impl MockTickEnv {
         config.indicators.trend.period = 8;
         config.indicators.natr.period = 8;
         config.indicators.micro_chaos.period = 5;
-        config.macro_regime.ema_fast_period = 3;
-        config.macro_regime.ema_slow_period = 6;
+        config.macro_regime.ema_fast_ratio = 0.40;
+        config.macro_regime.ema_slow_hours = 12.0;
         config.macro_regime.trend_hysteresis_pct = 0.20;
         config.enforce_invariants_for_base(Some(ferro_trade::data::Timeframe::T5m));
 

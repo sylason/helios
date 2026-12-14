@@ -109,9 +109,8 @@ impl SensorManager {
         // 1. Sàn kinh tế vĩ mô NATR chạy trực tiếp trên `macro_tf` Rolling (bỏ hardcode T15m, 0 chia `sqrt`)
         s.natr = ctx.natr_rolling(macro_tf, ind.natr.period);
 
-        // 2. Gatekeeper PA-D1a: SingleEMA + Choppiness(14) đồng pha MTF closed-bar trên `macro_tf`
-        let ema_fast = macro_cfg.ema_fast_period.max(2);
-        let ema_slow = macro_cfg.ema_slow_period.max(ema_fast + 2).min(60);
+        // 2. Gatekeeper 2A: SingleEMA_Hours + Choppiness(14) đồng pha MTF closed-bar trên `macro_tf`
+        let (ema_fast, ema_slow) = macro_cfg.resolve_ema_bar_periods(macro_tf);
         s.ema_fast_macro = ctx.ema(macro_tf, "ema_fast_macro", ema_fast);
         s.ema_slow_macro = ctx.ema(macro_tf, "ema_slow_macro", ema_slow);
         s.chop_macro = ctx.choppiness(macro_tf, "chop_macro", 14);
@@ -202,10 +201,14 @@ impl SensorManager {
                 s.vol_z_score = ctx.log_z_score_volume(base_tf, "VolZScore", ind.vol_z_score.lookback);
             }
         }
-        // PA-D1a NoVolZ: không khởi tạo s.vol_z_micro thừa khi MomentumIgnition bỏ nhánh VolZ.
+        // Khôi phục `vol_z_micro` đồng trục `mom_tf` & `mom_p` cho MomentumIgnition (an toàn bỏ qua trên Forex 0-vol)
+        if has_varying_volume {
+            s.vol_z_micro = ctx.log_z_score_volume(mom_tf, "VolZMicro", mom_p);
+        }
 
-        // Tách đôi độc lập thước ATR Risk (dự phòng trên `base_tf` Rolling, bỏ hardcode T15m) và thước ATR Tín Hiệu (`base_tf` Rolling)
-        s.atr_sl = ctx.atr_rolling(base_tf, ind.atr_sl.period);
+        // Tách đôi độc lập thước ATR Risk (`T1h.max(base_tf)` chống GA lách size 15m/30m) và thước ATR Tín Hiệu (`base_tf` Rolling)
+        let atr_sl_tf = Timeframe::T1h.max(base_tf);
+        s.atr_sl = ctx.atr_rolling(atr_sl_tf, ind.atr_sl.period);
         s.atr_signal = ctx.atr_rolling(base_tf, ind.atr_signal.period);
 
         s
@@ -384,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn test_g_clean3_sensors_use_macro_tf_and_atr_sl_uses_base_tf() {
+    fn test_2a_sensors_use_ema_hours_vol_z_micro_and_atr_sl_1h() {
         let mut ind = IndicatorsConfig::default();
         ind.macro_timeframe = Timeframe::T1h;
         ind.bbands_momentum.timeframe = Timeframe::T30m;
@@ -393,8 +396,8 @@ mod tests {
         ind.atr_sl.period = 8;
 
         let mut macro_cfg = MacroRegimeConfig::default();
-        macro_cfg.ema_fast_period = 10;
-        macro_cfg.ema_slow_period = 20;
+        macro_cfg.ema_slow_hours = 20.0;
+        macro_cfg.ema_fast_ratio = 0.50;
 
         let raw = make_raw(6000, false);
         let dv = DataView::new(raw.clone());
@@ -417,14 +420,18 @@ mod tests {
         };
         let expected_natr_1h = ctx_ref.natr_rolling(Timeframe::T1h, 12);
         let expected_ef_1h = ctx_ref.ema(Timeframe::T1h, "ema_fast_macro", 10);
+        let expected_es_1h = ctx_ref.ema(Timeframe::T1h, "ema_slow_macro", 20);
         let expected_chop_1h = ctx_ref.choppiness(Timeframe::T1h, "chop_macro", 14);
-        let expected_atr_sl_1m = ctx_ref.atr_rolling(Timeframe::T1m, 8);
+        let expected_atr_sl_1h = ctx_ref.atr_rolling(Timeframe::T1h, 8);
+        let expected_vz_30m = ctx_ref.log_z_score_volume(Timeframe::T30m, "VolZMicro", 10);
         let (exp_dc_u, _, _, _) = ctx_ref.donchian_closed(Timeframe::T30m, "dc_mom", 10);
 
         assert!(Arc::ptr_eq(&sensors.natr, &expected_natr_1h));
         assert!(Arc::ptr_eq(&sensors.ema_fast_macro, &expected_ef_1h));
+        assert!(Arc::ptr_eq(&sensors.ema_slow_macro, &expected_es_1h));
         assert!(Arc::ptr_eq(&sensors.chop_macro, &expected_chop_1h));
-        assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_1m));
+        assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_1h));
+        assert!(Arc::ptr_eq(&sensors.vol_z_micro, &expected_vz_30m));
         assert!(Arc::ptr_eq(&sensors.donchian_prev_u, &exp_dc_u));
         assert!(sensors.trend_slope.is_empty(), "LinRegSlope đang tạm cô lập Sprint 4+");
     }

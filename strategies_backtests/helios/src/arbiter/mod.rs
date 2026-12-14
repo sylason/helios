@@ -532,6 +532,14 @@ impl HeliosArbiter {
                 .find(|(sid, _, _)| *sid == proposal.scanner_id);
             let resolved_sl_price = resolved_match.map(|(_, sl, _)| *sl);
             let resolved_atr_ref = resolved_match.map(|(_, _, atr)| *atr);
+            // [2A PA-S2]: Sizing dùng thước chuẩn hóa `sensors.atr_sl` (1h.max(base)) tách khỏi `bb_mom_atr`
+            // của tầng InitialSlResolver để triệt tiêu nhảy size khi GA đổi mom_tf.
+            let sizing_atr_ref = sensors
+                .atr_sl
+                .get(i)
+                .copied()
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .or(resolved_atr_ref);
             if debug_mode {
                 info!(
                     "   => [ARBITER RESULT] ✅ APPROVED! Winner: {} ({:?}) | Final Conf: {:.3} | SL: {:?} (Anchor: {:?}) | TP: {:?}",
@@ -601,7 +609,7 @@ impl HeliosArbiter {
                 winning_scanner: Some(proposal.scanner_id),
                 final_confidence: confidence,
                 final_sl: resolved_sl_price,
-                final_atr_ref: resolved_atr_ref,
+                final_atr_ref: sizing_atr_ref,
                 final_tp: proposal.suggested_tp,
                 chaos_val,
                 gate_veto: None,

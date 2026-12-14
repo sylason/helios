@@ -703,9 +703,9 @@ mod market_context_tests {
 
         let mut strat = HeliosStrategyV3::default();
         strat.config.indicators.macro_timeframe = ferro_trade::data::Timeframe::T15m;
-        strat.config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T5m;
-        strat.config.macro_regime.ema_fast_period = 5;
-        strat.config.macro_regime.ema_slow_period = 12;
+        strat.config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T15m;
+        strat.config.macro_regime.ema_slow_hours = 12.0;
+        strat.config.macro_regime.ema_fast_ratio = 0.40;
         strat.set_telemetry_enabled(true);
         strat.init(&mut init_ctx);
 
@@ -783,9 +783,9 @@ mod market_context_tests {
 
         let mut strat = HeliosStrategyV3::default();
         strat.config.indicators.macro_timeframe = ferro_trade::data::Timeframe::T15m;
-        strat.config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T5m;
-        strat.config.macro_regime.ema_fast_period = 5;
-        strat.config.macro_regime.ema_slow_period = 12;
+        strat.config.indicators.bbands_momentum.timeframe = ferro_trade::data::Timeframe::T15m;
+        strat.config.macro_regime.ema_slow_hours = 12.0;
+        strat.config.macro_regime.ema_fast_ratio = 0.40;
         strat.set_telemetry_enabled(true);
         strat.init(&mut init_ctx);
 

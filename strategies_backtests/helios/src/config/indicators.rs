@@ -191,7 +191,7 @@ pub struct BbandsMomentumParams {
     #[dna(skip)]
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
-    #[dna(subset = "1m, 3m, 5m, 10m, 15m, 30m, 1h")]
+    #[dna(subset = "15m, 30m, 1h, 2h, 4h")]
     #[serde(default = "default_bbands_mom_timeframe")]
     pub timeframe: Timeframe,
 }
@@ -217,7 +217,7 @@ pub struct AtrSlParams {
     #[serde(default = "default_atr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
     #[dna(skip)]
-    #[serde(default = "default_atr_timeframe")]
+    #[serde(default = "default_atr_sl_timeframe")]
     pub timeframe: Timeframe,
 }
 
@@ -237,13 +237,14 @@ pub struct AtrSignalParams {
 pub type AtrParams = AtrSlParams;
 
 fn default_atr_period() -> usize { 14 }
+fn default_atr_sl_timeframe() -> Timeframe { Timeframe::T1h }
 fn default_atr_timeframe() -> Timeframe { Timeframe::T5m }
 
 impl Default for AtrSlParams {
     fn default() -> Self {
         Self {
             period: default_atr_period(),
-            timeframe: default_atr_timeframe(),
+            timeframe: default_atr_sl_timeframe(),
         }
     }
 }
