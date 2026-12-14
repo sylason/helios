@@ -677,18 +677,16 @@ impl PaperTrader {
         OrderExecutionOutcome::Executed
     }
 
-    /// Tính số nến nắm giữ vị thế từ chỉ số bar hoặc chênh lệch thời gian.
+    /// Tính số nến nắm giữ vị thế từ chênh lệch thời gian thực (ms, miễn nhiễm reset `bar_index` giữa các chunk `fast_chunked`);
+    /// fallback về `bar_diff` cho các unit test không truyền timestamp. (Giả định nến cơ sở 1m = 60_000 ms).
     fn compute_bars_held(&self, exit_timestamp: i64, exit_bar_index: usize) -> usize {
-        let bar_diff = exit_bar_index.saturating_sub(self.entry_bar_index);
         let duration = exit_timestamp.saturating_sub(self.entry_timestamp);
-        if bar_diff > 0 {
-            bar_diff
-        } else if duration >= 60_000 {
+        if duration >= 60_000 {
             (duration / 60_000) as usize
-        } else if duration >= 60 {
+        } else if duration >= 60 && self.entry_timestamp > 0 && self.entry_timestamp < 10_000_000_000 {
             (duration / 60) as usize
         } else {
-            1
+            exit_bar_index.saturating_sub(self.entry_bar_index).max(1)
         }
     }
 
@@ -1644,6 +1642,21 @@ mod tests {
         assert!(lines[0].contains("LONG: 1 trades (0W, 0.0% WR, -0.80 USD)"));
         assert!(lines[0].contains("SHORT: 2 trades (1W, 50.0% WR, +1.30 USD)"));
         assert!(lines[1].contains("HARD_SL: 1 (-0.80$) | TSL_WIN: 1 (+1.50$) | TSL_LOSS: 1 (-0.20$) | OTHER: 0 (+0.00$)"));
+    }
+
+    #[test]
+    fn test_compute_bars_held_across_fast_chunk_reset() {
+        let mut trader = PaperTrader::new("ETHUSDT".to_string(), 60.0, 0.0004);
+        trader.entry_timestamp = 1_765_000_000_000;
+        trader.entry_bar_index = 700;
+
+        // Đóng lệnh ở chunk sau khi bar_index reset về 37, thời gian trôi 2,198 phút (131_880_000 ms)
+        let exit_ts = trader.entry_timestamp + 2_198 * 60_000;
+        assert_eq!(trader.compute_bars_held(exit_ts, 37), 2198);
+
+        // Nếu mở ở bar 10 và đóng ở bar 737 (cách 727 bars) nhưng exit_bar nhỏ hơn không thể tạo bar_diff đúng:
+        // vẫn phải ra đúng 2,198 theo duration! Và nếu timestamp bằng nhau (mock unit test không dùng ts), fallback bar_diff.
+        assert_eq!(trader.compute_bars_held(trader.entry_timestamp, 705), 5);
     }
 }
 
