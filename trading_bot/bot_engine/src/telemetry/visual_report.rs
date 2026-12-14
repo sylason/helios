@@ -1281,8 +1281,8 @@ mod tests {
             },
         ];
         let active_dna = vec![ActiveDnaField {
-            key: "risk_management.stop_management.arm_r".to_string(),
-            value: "1.80".to_string(),
+            key: "risk_management.stop_management.arm_atr".to_string(),
+            value: "2.00".to_string(),
         }];
         let reopt_history = vec![(
             1728000060000_i64,
@@ -1316,8 +1316,8 @@ mod tests {
         assert!(content.contains("{\"time\":1728000000,\"value\":2480.00}"));
         assert!(content.contains("{\"time\":1728000060}"));
         assert!(content.contains("{\"time\":1728000120,\"value\":2525.00}"));
-        assert!(content.contains("risk_management.stop_management.arm_r"));
-        assert!(content.contains("1.80"));
+        assert!(content.contains("risk_management.stop_management.arm_atr"));
+        assert!(content.contains("2.00"));
         assert!(content.contains("tslLongSeries"));
         assert!(content.contains("tslShortSeries"));
 

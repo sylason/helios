@@ -323,6 +323,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let engine_config = EngineConfig {
         initial_cash: INITIAL_CASH,
         commission_rate: COMMISSION_RATE,
+        spread: 0.0,
         trading_leverage: LEVERAGE,
         fractional_unit: Some(FRACTIONAL_UNIT),
         max_live_mem_candles: MAX_LIVE_MEM_CANDLES,

@@ -310,6 +310,9 @@ pub struct EngineConfig {
     pub initial_cash: f64,
     /// Tỷ lệ phí giao dịch (Ví dụ: 0.0004 = 0.04% Taker fee)
     pub commission_rate: f64,
+    /// [Phase 4.1] Chi phí trượt giá + giãn giá gộp (áp vào `BacktestBuilder::spread`, mặc định 0.0)
+    #[serde(default)]
+    pub spread: f64,
     /// Đòn bẩy giao dịch mục tiêu (Single Source of Truth thay thế `margin_rate`, mặc định 20x)
     pub trading_leverage: f64,
     /// Tỷ lệ rủi ro vốn tối đa cho mỗi lệnh (Equity Risk-Parity, mặc định 0.015 = 1.5%)
@@ -334,6 +337,7 @@ impl Default for EngineConfig {
         Self {
             initial_cash: 60.0,
             commission_rate: 0.0004,
+            spread: 0.0,
             trading_leverage: 20.0,
             risk_per_trade_pct: default_risk_per_trade_pct(),
             fractional_unit: Some(0.0001),

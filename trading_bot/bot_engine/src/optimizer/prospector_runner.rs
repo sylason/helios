@@ -57,6 +57,7 @@ impl AccountOptimizerConfig {
 fn default_max_drawdown() -> f64 { 35.0 }
 fn default_warmup_bars() -> usize { 5760 }
 fn default_min_trades() -> usize { 2 }
+fn default_enable_warmup_min_trades() -> bool { false }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct EarlyTerminationConfig {
@@ -66,6 +67,9 @@ pub struct EarlyTerminationConfig {
     pub warmup_bars: usize,
     #[serde(default = "default_min_trades")]
     pub min_trades: usize,
+    /// [Phase 4.1] Mặc định tắt `WarmupMinTrades` để không giết oan chiến lược chọn lọc / đầu kỳ sideway.
+    #[serde(default = "default_enable_warmup_min_trades")]
+    pub enable_warmup_min_trades: bool,
 }
 
 impl Default for EarlyTerminationConfig {
@@ -74,6 +78,7 @@ impl Default for EarlyTerminationConfig {
             max_drawdown_pct: default_max_drawdown(),
             warmup_bars: default_warmup_bars(),
             min_trades: default_min_trades(),
+            enable_warmup_min_trades: default_enable_warmup_min_trades(),
         }
     }
 }
@@ -94,27 +99,50 @@ fn default_slippage_rate() -> f64 { 0.0002 }
 fn default_min_daily_frequency() -> f64 { 0.40 }
 fn default_max_daily_frequency() -> f64 { 1.50 }
 fn default_dd_smoothing() -> f64 { 2.0 }
+fn default_min_statistical_trades() -> usize { 12 }
+fn default_consistency_floor() -> f64 { 0.55 }
+fn default_top_k_free_share() -> f64 { 0.55 }
+fn default_structural_floor() -> f64 { 0.45 }
 
-/// Cấu hình Hàm Mục Tiêu Di Truyền theo chuẩn t-Statistic & Dynamic Slippage Drag (Loại bỏ 100% Magic Numbers)
+/// Cấu hình Hàm Mục Tiêu Di Truyền Universal (Phase 4.1: Sample Guard + Consistency + Anti-Lottery + Unified DD)
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct FitnessConfig {
+    #[deprecated(note = "Fallback trượt giá 1 chiều khi RuntimeMarketContext chưa truyền slippage_allowance_pct")]
     #[serde(default = "default_slippage_rate")]
     pub slippage_rate: f64,       // Mặc định 0.0002 (0.02% giá)
+    #[deprecated(note = "Thay thế bởi min_statistical_trades (bỏ ép tần suất theo ngày)")]
     #[serde(default = "default_min_daily_frequency")]
-    pub min_daily_frequency: f64, // Mặc định 0.40 lệnh/ngày
+    pub min_daily_frequency: f64,
+    #[deprecated(note = "Loại bỏ trần tần suất cứng; để chi phí thật (phí + spread/slippage) tự điều tiết")]
     #[serde(default = "default_max_daily_frequency")]
-    pub max_daily_frequency: f64, // Mặc định 1.50 lệnh/ngày
+    pub max_daily_frequency: f64,
     #[serde(default = "default_dd_smoothing")]
     pub dd_smoothing: f64,        // Mặc định 2.0% (tránh chia cho số quá nhỏ khi DD = 0)
+    #[serde(default = "default_min_statistical_trades")]
+    pub min_statistical_trades: usize, // Mặc định 12 lệnh + bão hòa mượt theo N (chống WFE 3D ZeroTrades)
+    #[serde(default = "default_consistency_floor")]
+    pub consistency_floor: f64,   // Sàn phạt tối thiểu cho Sub-Window Consistency & Anti-Lottery (0.55)
+    #[serde(default = "default_top_k_free_share")]
+    pub top_k_free_share: f64,    // Vùng miễn phạt cho Top-2 lệnh thắng lớn nhất (0.55 = 55% tổng lãi ròng)
+    #[serde(default = "default_structural_floor")]
+    pub structural_floor: f64,    // Sàn ghép tổng hợp chống bẫy nhân chồng phạt (0.45)
+    #[serde(default)]
+    pub max_acceptable_drawdown_pct: Option<f64>, // None -> đồng bộ từ early_termination.max_drawdown_pct
 }
 
 impl Default for FitnessConfig {
+    #[allow(deprecated)]
     fn default() -> Self {
         Self {
             slippage_rate: default_slippage_rate(),
             min_daily_frequency: default_min_daily_frequency(),
             max_daily_frequency: default_max_daily_frequency(),
             dd_smoothing: default_dd_smoothing(),
+            min_statistical_trades: default_min_statistical_trades(),
+            consistency_floor: default_consistency_floor(),
+            top_k_free_share: default_top_k_free_share(),
+            structural_floor: default_structural_floor(),
+            max_acceptable_drawdown_pct: None,
         }
     }
 }
@@ -354,12 +382,14 @@ impl ProspectorRunner {
             .and_then(|c| c.taker_fee_rate)
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(account_cfg.commission_rate);
+        let effective_spread = Self::compute_effective_spread(market_ctx);
 
         // 2. Dựng thẳng `train_raw_cache` từ slice `&candles[..split_idx]` (Zero-Clone `Vec<Candle>`)
         // rồi move `train_raw_cache` vào luồng Blocking của Tokio để tránh nghẽn Async Event Loop.
+        let bar_ms_check = base_bar_ms;
+        let _ = bar_ms_check;
         let train_raw_cache = Self::candles_to_raw_cache(&candles[..split_idx]);
         let prospector_db_path_owned = prospector_db_path.to_string();
-        let train_window_days = (num_train_candles as f64 / bars_per_day_f64).max(1.0);
 
         let top_candidates = tokio::task::spawn_blocking(move || {
             let mut prospector_config = full_config.prospector;
@@ -371,10 +401,28 @@ impl ProspectorRunner {
             let cache_cfg = full_config.cache_config.unwrap_or_default();
             let early_term = full_config.early_termination.unwrap_or_default();
             let account = full_config.account.unwrap_or_default();
+            let effective_max_dd = fitness_cfg
+                .max_acceptable_drawdown_pct
+                .filter(|v| v.is_finite() && *v > 0.0)
+                .unwrap_or(early_term.max_drawdown_pct);
+            let mut et_rules = vec![EarlyTermination::MaxDrawdown(effective_max_dd)];
+            if early_term.enable_warmup_min_trades {
+                et_rules.push(EarlyTermination::WarmupMinTrades {
+                    after_bars: early_term.warmup_bars,
+                    min_trades: early_term.min_trades,
+                });
+            } else {
+                // [Phase 4.1-Fix] Cắt cá thể gần như chết ở nửa sau (50% nến Train) để giữ tốc độ mà 0% giết oan đầu kỳ
+                et_rules.push(EarlyTermination::WarmupMinTrades {
+                    after_bars: (num_train_candles / 2).max(1),
+                    min_trades: early_term.min_trades.max(1),
+                });
+            }
             let mut builder = BacktestBuilder::new()
                 .raw_data(train_raw_cache)
                 .cash(account.initial_cash)
                 .commission(effective_commission)
+                .spread(effective_spread)
                 .margin(effective_margin_rate)
                 .fractional_unit(account.fractional_unit)
                 .trade_on_close(true)
@@ -395,22 +443,16 @@ impl ProspectorRunner {
                     StatItem::Sqn,
                     StatItem::Expectancy,
                 ])
-                .early_termination(EarlyTermination::Any(vec![
-                    EarlyTermination::MaxDrawdown(early_term.max_drawdown_pct),
-                    EarlyTermination::WarmupMinTrades { 
-                        after_bars: early_term.warmup_bars, 
-                        min_trades: early_term.min_trades 
-                    },
-                ]))
+                .early_termination(EarlyTermination::Any(et_rules))
                 .early_termination_penalty(move |term_info| {
                     match &term_info.reason {
                         TerminationReason::MaxDrawdownExceeded { current_pct, .. } => {
                             -5000.0 - current_pct
                         }
-                        TerminationReason::WarmupStagnant { bars_checked, trades_count, .. } => {
-                            let days = (*bars_checked as f64 / bars_per_day_f64).max(1e-6);
-                            let trades_per_day = *trades_count as f64 / days;
-                            -2000.0 * (1.0 - trades_per_day)
+                        TerminationReason::WarmupStagnant { trades_count, min_required, .. } => {
+                            let req = (*min_required).max(1) as f64;
+                            let ratio = (*trades_count as f64 / req).clamp(0.0, 1.0);
+                            -2500.0 - 1000.0 * (1.0 - ratio)
                         }
                         _ => -5000.0 - (term_info.total_bars - term_info.bar_index) as f64 * 0.1,
                     }
@@ -456,12 +498,7 @@ impl ProspectorRunner {
 
             let fitness_cfg_blocking = fitness_cfg;
             let objective = move |stats: &ferro_trade::stats::Stats| {
-                Self::calculate_enhanced_fitness_for_window(
-                    stats,
-                    leverage,
-                    &fitness_cfg_blocking,
-                    train_window_days,
-                )
+                Self::calculate_universal_fitness(stats, &fitness_cfg_blocking, effective_max_dd)
             };
 
             info!("🧬 [Optimizer] Đang chạy thuật toán Di truyền (Genetic Algorithm)...");
@@ -522,6 +559,7 @@ impl ProspectorRunner {
             let mut wfe_cfg = crate::models::config::EngineConfig::default();
             wfe_cfg.initial_cash = account_cfg.initial_cash;
             wfe_cfg.commission_rate = effective_commission;
+            wfe_cfg.spread = effective_spread;
             wfe_cfg.trading_leverage = leverage;
             wfe_cfg.fractional_unit = account_cfg.fractional_unit;
             match super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context_for::<S>(
@@ -606,6 +644,7 @@ impl ProspectorRunner {
                 let mut is_cfg = crate::models::config::EngineConfig::default();
                 is_cfg.initial_cash = account_cfg.initial_cash;
                 is_cfg.commission_rate = effective_commission;
+                is_cfg.spread = effective_spread;
                 is_cfg.trading_leverage = leverage;
                 is_cfg.fractional_unit = account_cfg.fractional_unit;
                 if let Ok(is_res) = super::helios_bridge::HeliosBridge::diagnostic_backtest_with_context_for::<S>(
@@ -834,32 +873,56 @@ impl ProspectorRunner {
         val_ret / (val_dd.abs() + smooth)
     }
 
-    /// Tính toán điểm số Fitness theo hàm Mục tiêu 2 Pha Bão hòa Mũ + Guard 10 (`FitnessConfig`):
-    /// - Ưu tiên tuyệt đối phòng thủ Drawdown với `cfg.dd_smoothing` (tránh chia cho số quá nhỏ khi DD = 0).
-    /// - Phạt nặng nhất cá thể đứng ngoài né trade (N = 0 -> -1000.0).
-    /// - Kích hoạt thật `cfg.min_daily_frequency` theo số ngày cửa sổ huấn luyện `window_days`:
-    ///   tính `min_required_trades = (window_days * min_daily_frequency).max(1.0)` và phạt mượt `(N / min_required_trades)^2`
-    ///   khi `N < min_required_trades` để chống tuyệt đối bẫy "vé số ít lệnh".
-    /// - Chốt chặn tử vong khi Drawdown >= 35.0% (loại bỏ cá thể cháy tài khoản).
-    pub fn calculate_enhanced_fitness_for_window(
+    /// [Phase 4.1-Fix] Tính `effective_spread` thống nhất và công bằng 100% với `PaperTrader`:
+    /// chỉ kích hoạt khi `RuntimeMarketContext` tường minh truyền `live_spread_pct` hoặc `slippage_allowance_pct`
+    /// (`live_spread + 2 * slippage_1_chieu`, ngược lại trả `0.0` để tránh lệch pha với Paper).
+    #[inline]
+    pub fn compute_effective_spread(
+        market_ctx: Option<ferro_trade::strategy::RuntimeMarketContext>,
+    ) -> f64 {
+        let live_spread = market_ctx
+            .and_then(|c| c.live_spread_pct)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(0.0);
+        let per_side_slippage = market_ctx
+            .and_then(|c| c.slippage_allowance_pct)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(0.0);
+        (live_spread + 2.0 * per_side_slippage).max(0.0)
+    }
+
+    /// [Phase 4.1] Hàm Mục Tiêu Universal (`0ms` extra alloc):
+    /// 1. Guard NaN (-2000) & Ngồi im 0 lệnh (-1000).
+    /// 2. Chốt chặn cháy thống nhất 1 nguồn `max_acceptable_dd_pct` (-1500.., đứng dưới ngưỡng 0 lệnh).
+    /// 3. Pha dương: `(Return / (DD + smoothing)) * sample_scale * structural_factor`
+    ///    - `sample_scale`: chỉ phạt mẫu nhỏ dưới `min_statistical_trades` (không ép tần suất theo ngày).
+    ///    - `structural_factor`: tích `(sub_window_consistency * anti_lottery)` khóa sàn `structural_floor`.
+    /// 4. Pha lỗ: `-(|Return| + DD) * (1 + 0.5 * deficit_ratio)` (giữ đơn điệu tuyệt đối: lỗ ít > lỗ nhiều).
+    pub fn calculate_universal_fitness(
         stats: &ferro_trade::stats::Stats,
-        _leverage: f64,
         cfg: &FitnessConfig,
-        window_days: f64,
+        max_acceptable_dd_pct: f64,
     ) -> f64 {
         let ret = stats.return_pct;
         let dd = stats.max_drawdown_pct.abs();
         let n = stats.total_trades as f64;
         let win_rate = stats.win_rate_pct;
 
-        // 1. Chống dữ liệu rác hoặc NaN
-        if ret.is_nan() || dd.is_nan() || win_rate.is_nan() {
+        if !ret.is_finite() || !dd.is_finite() || !win_rate.is_finite() {
             return -2000.0;
         }
 
-        // 2. Chốt chặn Tử Vong: Drawdown >= 35.0% (Trừng phạt cháy tài khoản)
-        if dd >= 35.0 {
-            return ret - dd - 500.0;
+        if n <= 0.0 {
+            return -1000.0;
+        }
+
+        let dd_limit = if max_acceptable_dd_pct.is_finite() && max_acceptable_dd_pct > 0.0 {
+            max_acceptable_dd_pct
+        } else {
+            35.0
+        };
+        if dd >= dd_limit {
+            return ret - dd - 1500.0;
         }
 
         let dd_smoothing = if cfg.dd_smoothing.is_finite() && cfg.dd_smoothing > 0.0 {
@@ -867,40 +930,73 @@ impl ProspectorRunner {
         } else {
             2.0
         };
-        let effective_days = if window_days.is_finite() && window_days > 0.0 {
-            window_days
-        } else {
-            30.0
-        };
-        let min_daily_freq = if cfg.min_daily_frequency.is_finite() && cfg.min_daily_frequency > 0.0 {
-            cfg.min_daily_frequency
-        } else {
-            0.40
-        };
-        let min_required_trades = (effective_days * min_daily_freq).max(1.0);
+        let min_trades = (cfg.min_statistical_trades.max(1)) as f64;
 
-        // 3. Pha 1: Cá thể có lợi nhuận dương và có phát sinh giao dịch
-        if ret > 0.0 && n > 0.0 {
-            let n_scale = (1.0 - (-n / 4.0).exp()).max(0.0);
-            let freq_penalty = if n < min_required_trades {
-                let ratio = (n / min_required_trades).clamp(0.0, 1.0);
+        if ret > 0.0 {
+            let ramp = if n < min_trades {
+                let ratio = (n / min_trades).clamp(0.0, 1.0);
                 ratio * ratio
             } else {
                 1.0
             };
-            // [H-V3-15]: Thuần Return/DD đồng bộ 1:1 với calculate_oos_quality_score (xóa bẫy wr_bonus)
-            return (ret / (dd + dd_smoothing)) * n_scale * freq_penalty;
+            // Bão hòa mượt theo N (chống tụt sang ít lệnh gây ZeroTrades ở WFE, không nhân theo số ngày)
+            let smooth_conf = (1.0 - (-n / (min_trades * 0.5)).exp()).max(0.0);
+            let sample_scale = ramp * smooth_conf;
+
+            let consistency_floor = if cfg.consistency_floor.is_finite() {
+                cfg.consistency_floor.clamp(0.1, 1.0)
+            } else {
+                0.55
+            };
+            let consistency = if stats.custom_1.is_finite() {
+                stats.custom_1.clamp(consistency_floor, 1.0)
+            } else {
+                1.0
+            };
+
+            let free_share = if cfg.top_k_free_share.is_finite() {
+                cfg.top_k_free_share.clamp(0.1, 0.99)
+            } else {
+                0.55
+            };
+            let top2_share = if stats.custom_2.is_finite() && stats.custom_2 > 0.0 {
+                stats.custom_2
+            } else {
+                0.0
+            };
+            let anti_lottery = if top2_share <= free_share {
+                1.0
+            } else {
+                let excess = ((top2_share - free_share) / (1.0 - free_share)).clamp(0.0, 1.0);
+                (1.0 - excess * (1.0 - consistency_floor)).clamp(consistency_floor, 1.0)
+            };
+
+            let structural_floor = if cfg.structural_floor.is_finite() {
+                cfg.structural_floor.clamp(0.1, 1.0)
+            } else {
+                0.45
+            };
+            let structural_factor = (consistency * anti_lottery).clamp(structural_floor, 1.0);
+
+            return (ret / (dd + dd_smoothing)) * sample_scale * structural_factor;
         }
 
-        // 4. Pha 2: Cá thể chưa có lãi hoặc không trade
-        if n == 0.0 {
-            // Bẫy đứng ngoài né trade: Trừng phạt nặng nhất!
-            -1000.0
-        } else {
-            // Dám trade nhưng lỗ: Giữ gradient leo dốc (thua ít hơn -> điểm cao hơn)
-            let n_penalty_scale = (-n / 4.0).exp();
-            ret - dd - (50.0 * n_penalty_scale)
-        }
+        let deficit_ratio = ((min_trades - n) / min_trades).clamp(0.0, 1.0);
+        -(ret.abs() + dd) * (1.0 + 0.5 * deficit_ratio)
+    }
+
+    /// Wrapper tương thích ngược cho caller & test theo cửa sổ (ủy quyền về `calculate_universal_fitness`).
+    pub fn calculate_enhanced_fitness_for_window(
+        stats: &ferro_trade::stats::Stats,
+        _leverage: f64,
+        cfg: &FitnessConfig,
+        _window_days: f64,
+    ) -> f64 {
+        let dd_limit = cfg
+            .max_acceptable_drawdown_pct
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(35.0);
+        Self::calculate_universal_fitness(stats, cfg, dd_limit)
     }
 
     /// Wrapper tương thích ngược cho unit test và caller (mặc định cửa sổ 30 ngày)
@@ -972,7 +1068,7 @@ mod tests {
         stats_chay.max_drawdown_pct = 100.0; // Cháy tài khoản
         stats_chay.total_trades = 5;
         let fit_chay = ProspectorRunner::calculate_enhanced_fitness(&stats_chay);
-        assert!(fit_chay < -500.0, "Cá thể cháy tài khoản DD=100% phải bị chốt chặn tử vong < -500.0");
+        assert!(fit_chay < -1500.0, "Cá thể cháy tài khoản DD=100% phải bị chốt chặn tử vong < -1500.0");
     }
 
     #[test]
@@ -981,15 +1077,15 @@ mod tests {
         stats_few.return_pct = 50.0;
         stats_few.max_drawdown_pct = 5.0;
         stats_few.win_rate_pct = 60.0;
-        stats_few.total_trades = 1; // n = 1: 1 - exp(-0.25) ≈ 0.22
+        stats_few.total_trades = 1; // n = 1 < min_statistical_trades (8) -> sample_scale = (1/8)^2
 
         let mut stats_optimal = stats_few.clone();
-        stats_optimal.total_trades = 12; // n = 12: 1 - exp(-3) ≈ 0.95
+        stats_optimal.total_trades = 12; // n = 12 >= 8 -> sample_scale = 1.0
 
         let fit_few = ProspectorRunner::calculate_enhanced_fitness(&stats_few);
         let fit_optimal = ProspectorRunner::calculate_enhanced_fitness(&stats_optimal);
 
-        assert!(fit_few < fit_optimal, "Ít lệnh (N=1) phải có điểm thấp hơn nhiều so với N=12 do hàm bão hòa mũ");
+        assert!(fit_few < fit_optimal, "Ít lệnh (N=1) phải có điểm thấp hơn nhiều so với N=12 do sample_scale");
         assert!(fit_few > 0.0, "N=1 có lãi vẫn nhận điểm dương nhưng bị triệt tiêu biên độ");
     }
 
@@ -1040,6 +1136,7 @@ mod tests {
         assert_eq!(default_term.max_drawdown_pct, 35.0);
         assert_eq!(default_term.warmup_bars, 5760);
         assert_eq!(default_term.min_trades, 2);
+        assert!(!default_term.enable_warmup_min_trades, "Phase 4.1: WarmupMinTrades mặc định phải tắt");
 
         // Kiểm tra parse trực tiếp từ file cấu hình thực tế helios_optimizer_config.json
         let config_path = "../../strategies_backtests/helios/examples/helios_optimizer_config.json";
@@ -1051,6 +1148,7 @@ mod tests {
             assert_eq!(et.max_drawdown_pct, 35.0);
             assert_eq!(et.warmup_bars, 5760);
             assert_eq!(et.min_trades, 2);
+            assert!(!et.enable_warmup_min_trades, "JSON cũ không khai báo flag phải mặc định tắt WarmupMinTrades");
             assert_eq!(
                 full.prospector.prospector_strategy,
                 ferro_trade::optimizer::ProspectorStrategy::AsymmetricMultiIsland {
@@ -1356,14 +1454,12 @@ mod tests {
 
     #[test]
     fn test_guard10_fitness_config_activation_min_freq_and_dd_smoothing() {
-        // 1. Kiểm chứng kích hoạt thật `min_daily_frequency`:
-        // Cửa sổ 30 ngày, min_daily_frequency = 0.40 => min_required_trades = 12.
-        // Cá thể "vé số" 2 lệnh lãi 40% phải bị phạt mạnh hơn cá thể 14 lệnh lãi 25% cùng DD.
+        // 1. Kiểm chứng Sample Guard (`min_statistical_trades = 12` + bão hòa mượt theo N):
+        // Cá thể "vé số" 2 lệnh lãi 40% phải thua cá thể 14 lệnh lãi 25% cùng DD, bất kể cửa sổ 30D hay 180D.
         let cfg = FitnessConfig {
-            slippage_rate: 0.0002,
-            min_daily_frequency: 0.40,
-            max_daily_frequency: 1.50,
+            min_statistical_trades: 12,
             dd_smoothing: 2.0,
+            ..FitnessConfig::default()
         };
         let mut lottery = ferro_trade::stats::Stats::default();
         lottery.return_pct = 40.0;
@@ -1378,11 +1474,16 @@ mod tests {
         consistent.total_trades = 14;
 
         let fit_lottery = ProspectorRunner::calculate_enhanced_fitness_for_window(&lottery, 20.0, &cfg, 30.0);
-        let fit_consistent = ProspectorRunner::calculate_enhanced_fitness_for_window(&consistent, 20.0, &cfg, 30.0);
+        let fit_consistent_30d = ProspectorRunner::calculate_enhanced_fitness_for_window(&consistent, 20.0, &cfg, 30.0);
+        let fit_consistent_180d = ProspectorRunner::calculate_enhanced_fitness_for_window(&consistent, 20.0, &cfg, 180.0);
         assert!(
-            fit_consistent > fit_lottery,
-            "Guard 10: Cá thể ổn định 14 lệnh ({:.4}) phải thắng cá thể vé số 2 lệnh ({:.4})!",
-            fit_consistent, fit_lottery
+            fit_consistent_30d > fit_lottery,
+            "Sample Guard: Cá thể 14 lệnh ({:.4}) phải thắng cá thể vé số 2 lệnh ({:.4})!",
+            fit_consistent_30d, fit_lottery
+        );
+        assert!(
+            (fit_consistent_30d - fit_consistent_180d).abs() < 1e-12,
+            "Phase 4.1 Universal: Điểm của 14 lệnh chất lượng không được phụ thuộc số ngày cửa sổ (30D vs 180D)!"
         );
 
         // 2. Kiểm chứng kích hoạt thật `dd_smoothing`:
@@ -1446,14 +1547,9 @@ mod tests {
 
     #[test]
     fn test_h_v3_15_pure_return_over_dd_no_winrate_bias() {
-        // [H-V3-15]: Chứng minh chiến lược Trend (WR 35%, Return cao hơn) thắng điểm
-        // chiến lược farm +$0.02 (WR 75%, Return thấp hơn) khi cùng DD và số lệnh.
-        let cfg = FitnessConfig {
-            slippage_rate: 0.0002,
-            min_daily_frequency: 0.40,
-            max_daily_frequency: 1.50,
-            dd_smoothing: 2.0,
-        };
+        // [H-V3-15 + Phase 4.1]: Chiến lược Trend (WR 35%, Return cao hơn) thắng điểm
+        // chiến lược farm +$0.02 (WR 75%, Return thấp hơn) khi cùng DD và đủ mẫu (>= 8 lệnh).
+        let cfg = FitnessConfig::default();
 
         let mut trend_strat = ferro_trade::stats::Stats::default();
         trend_strat.return_pct = 24.0;
@@ -1476,12 +1572,12 @@ mod tests {
             fit_trend, fit_farm
         );
 
-        // Kiểm chứng đồng bộ 1:1 với calculate_oos_quality_score * n_scale (không còn thiên vị WR)
-        let n_scale = 1.0 - (-15.0_f64 / 4.0).exp();
-        let expected_trend = ProspectorRunner::calculate_oos_quality_score(24.0, 4.0, cfg.dd_smoothing) * n_scale;
+        // Khi đủ mẫu (>= 12), không có lỗi cấu trúc (custom_1 = NaN->1.0, custom_2 = NaN->0.0), khớp 1:1 OOS Quality Score * smooth_conf
+        let smooth_conf = 1.0 - (-15.0_f64 / (cfg.min_statistical_trades as f64 * 0.5)).exp();
+        let expected_trend = ProspectorRunner::calculate_oos_quality_score(24.0, 4.0, cfg.dd_smoothing) * smooth_conf;
         assert!(
             (fit_trend - expected_trend).abs() < 1e-12,
-            "Fitness Pha 1 phải khớp 1:1 với calculate_oos_quality_score * n_scale ({:.12} vs {:.12})",
+            "Fitness Pha 1 sạch cấu trúc phải khớp 1:1 với calculate_oos_quality_score ({:.12} vs {:.12})",
             fit_trend, expected_trend
         );
 
@@ -1495,6 +1591,82 @@ mod tests {
             "Cùng Return/DD/N nhưng khác WR (35% vs 75%) phải có cùng điểm Fitness ({:.12} vs {:.12})",
             fit_trend, fit_same_ret_high_wr
         );
+    }
+
+    #[test]
+    fn test_phase4_1_structural_anti_lottery_floor_and_loss_monotonicity() {
+        let cfg = FitnessConfig::default();
+
+        // 1. Trend-Following khỏe mạnh (Top-2 chiếm 45% <= 55% free share, consistency = 1.0) -> gần nguyên điểm
+        let mut healthy_trend = ferro_trade::stats::Stats::default();
+        healthy_trend.return_pct = 25.0;
+        healthy_trend.max_drawdown_pct = 5.0;
+        healthy_trend.total_trades = 25;
+        healthy_trend.custom_1 = 1.0;
+        healthy_trend.custom_2 = 0.45;
+
+        // 2. Trúng số 1-2 lệnh (Top-2 chiếm 95% lãi, consistency = 0.60) -> giảm nhưng không thủng sàn 0.45x
+        let mut lottery_hit = healthy_trend.clone();
+        lottery_hit.custom_1 = 0.60;
+        lottery_hit.custom_2 = 0.95;
+
+        // 3. Chiến lược rùa bò (+2%, DD 0.5%) -> dù hệ số 1.0 cũng KHÔNG ĐƯỢC thắng bộ +25% bị phạt tới sàn 0.45x
+        let mut turtle = ferro_trade::stats::Stats::default();
+        turtle.return_pct = 2.0;
+        turtle.max_drawdown_pct = 0.5;
+        turtle.total_trades = 30;
+        turtle.custom_1 = 1.0;
+        turtle.custom_2 = 0.10;
+
+        let fit_healthy = ProspectorRunner::calculate_universal_fitness(&healthy_trend, &cfg, 35.0);
+        let fit_lottery = ProspectorRunner::calculate_universal_fitness(&lottery_hit, &cfg, 35.0);
+        let fit_turtle = ProspectorRunner::calculate_universal_fitness(&turtle, &cfg, 35.0);
+
+        assert!(fit_healthy > fit_lottery, "Ổn định ({:.4}) phải thắng ăn may ({:.4})", fit_healthy, fit_lottery);
+        let sample_25 = 1.0 - (-25.0_f64 / 6.0).exp();
+        let base_25 = (25.0 / (5.0 + 2.0)) * sample_25;
+        assert!(fit_lottery >= base_25 * 0.45 - 1e-12, "Không bao giờ phạt thủng sàn structural_floor 0.45x");
+        assert!(fit_lottery > fit_turtle, "Chiến lược +25% chạm sàn 0.45x ({:.4}) vẫn phải thắng rùa bò +2% ({:.4})", fit_lottery, fit_turtle);
+
+        // 4. Pha lỗ giữ đơn điệu tuyệt đối: lỗ -0.5% (2 lệnh) > lỗ -15% (15 lệnh) > 0 lệnh (-1000) > cháy (-1500..)
+        let mut small_loss = ferro_trade::stats::Stats::default();
+        small_loss.return_pct = -0.5;
+        small_loss.max_drawdown_pct = 0.5;
+        small_loss.total_trades = 2;
+
+        let mut big_loss = ferro_trade::stats::Stats::default();
+        big_loss.return_pct = -15.0;
+        big_loss.max_drawdown_pct = 16.0;
+        big_loss.total_trades = 15;
+
+        let zero_trades = ferro_trade::stats::Stats::default();
+        let mut blown = big_loss.clone();
+        blown.max_drawdown_pct = 36.0;
+
+        let f_small = ProspectorRunner::calculate_universal_fitness(&small_loss, &cfg, 35.0);
+        let f_big = ProspectorRunner::calculate_universal_fitness(&big_loss, &cfg, 35.0);
+        let f_zero = ProspectorRunner::calculate_universal_fitness(&zero_trades, &cfg, 35.0);
+        let f_blown = ProspectorRunner::calculate_universal_fitness(&blown, &cfg, 35.0);
+
+        assert!(f_small > f_big && f_big > f_zero && f_zero > f_blown,
+            "Thứ tự bắt buộc: nhỏ ({:.2}) > lớn ({:.2}) > 0 lệnh ({:.2}) > cháy ({:.2})", f_small, f_big, f_zero, f_blown);
+    }
+
+    #[test]
+    fn test_phase4_1_effective_spread_computation_and_legacy_json() {
+        let mut ctx = ferro_trade::strategy::RuntimeMarketContext::default();
+        ctx.live_spread_pct = Some(0.0001);
+        ctx.slippage_allowance_pct = Some(0.0003);
+        let spread = ProspectorRunner::compute_effective_spread(Some(ctx));
+        assert!((spread - 0.0007).abs() < 1e-12, "live_spread (0.0001) + 2 * slip (0.0006) = 0.0007, got {}", spread);
+
+        let none_parity = ProspectorRunner::compute_effective_spread(None);
+        assert!((none_parity - 0.0).abs() < 1e-12, "Khi market_ctx không truyền spread/slippage, mặc định 0.0 khớp PaperTrader, got {}", none_parity);
+
+        let old_json = r#"{"slippage_rate": 0.0002, "min_daily_frequency": 0.40, "max_daily_frequency": 1.50, "dd_smoothing": 2.0}"#;
+        let parsed: FitnessConfig = serde_json::from_str(old_json).expect("Phải parse được JSON FitnessConfig cũ");
+        assert_eq!(parsed.min_statistical_trades, 12);
+        assert!((parsed.structural_floor - 0.45).abs() < 1e-12);
     }
 
     #[test]

@@ -637,6 +637,7 @@ impl HeliosBridge {
             .raw_data(raw_cache)
             .cash(config.initial_cash)
             .commission(config.commission_rate)
+            .spread(if config.spread.is_finite() && config.spread > 0.0 { config.spread } else { 0.0 })
             .margin(config.margin_rate())
             .fractional_unit(config.fractional_unit)
             .trade_on_close(true)

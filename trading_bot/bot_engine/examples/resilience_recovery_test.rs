@@ -174,6 +174,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_eth = EngineConfig {
         initial_cash: 60.0,
         commission_rate: 0.0004,
+        spread: 0.0,
         trading_leverage: 20.0,
         fractional_unit: Some(0.0001),
         max_live_mem_candles: 15000,
@@ -210,6 +211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let config_btc = EngineConfig {
         initial_cash: 100.0,
         commission_rate: 0.0004,
+        spread: 0.0,
         trading_leverage: 20.0,
         fractional_unit: Some(0.0001),
         max_live_mem_candles: 15000,

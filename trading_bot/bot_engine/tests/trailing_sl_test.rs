@@ -328,77 +328,89 @@ fn test_stagnant_capital_release_with_trimmed_buffer() {
 
 #[test]
 fn test_immutable_initial_sl_preserves_one_r_after_be_move() {
-    // 1. Tạo dữ liệu warmup ATR ~1.0 kết thúc quanh $2000, giá lên $2020 (+20 = 1.0R so với initial_sl 1980, nhưng = 10R nếu rơi về ATR*2!)
-    let candles_stage1 = create_mock_candles(2000.0, &[2008.0, 2015.0, 2020.0]);
-    let last_bar1 = candles_stage1.len() - 1;
+    // 1. Khi nến warmup đầy đủ (43,200 nến = 30d -> atr_sl 1h hợp lệ ~1.0):
+    //    PureATR kích hoạt ngay tại 2020 (+20 >> arm_atr * atr_sl) bất chấp 1R=20 rộng, kéo SL sát đỉnh > 2005.0.
+    let candles_full = create_mock_candles(2000.0, &[2008.0, 2015.0, 2020.0]);
+    let last_bar_full = candles_full.len() - 1;
 
     let mut strategy = HeliosStrategyV3::default();
-    strategy.update_from_dna(&get_mock_dna());
+    strategy.update_from_dna(&get_mock_dna()); // midpoint: arm_atr = 2.25, trail_ratio = 0.60 => buf = 1.35
 
-    // current_sl_price = 2005 (đã dời lên phía lãi!), initial_sl_price = 1980 (bất biến -> 1R = 20.0)
-    let pos_stage1 = LivePositionState {
+    let pos_full = LivePositionState {
         symbol: "ETHUSDT".to_string(),
         position_amt: 1.0,
         entry_price: 2000.0,
-        entry_timestamp: candles_stage1[last_bar1 - 2].timestamp,
-        live_entry_bar: last_bar1 - 2,
+        entry_timestamp: candles_full[last_bar_full - 2].timestamp,
+        live_entry_bar: last_bar_full - 2,
         initial_sl_price: Some(1980.0),
         current_sl_price: Some(2005.0),
         current_tp_price: None,
-        opening_playbook_tag: Some("TREND_PB".to_string()),
+        opening_playbook_tag: Some("MOMENTUM_IGN".to_string()),
         highest_favorable_price: 2020.0,
-        peak_timestamp: candles_stage1[last_bar1].timestamp,
+        peak_timestamp: candles_full[last_bar_full].timestamp,
     };
-
-    let actions1 = HeliosBridge::evaluate_live_tick(
-        "ETHUSDT",
-        &candles_stage1,
-        0,
-        Some(&pos_stage1),
-        &mut strategy,
-        1000.0,
-        None,
+    let actions_atr = HeliosBridge::evaluate_live_tick(
+        "ETHUSDT", &candles_full, 0, Some(&pos_full), &mut strategy, 1000.0, None,
     );
-    let moved_prematurely = actions1.iter().any(|a| matches!(a, Action::UpdateTradeSlTp { .. }));
-        assert!(
-        !moved_prematurely,
-        "Tại +1.0R (2020 vs 1980), T2-B (arm_r=2.0R) giữ nguyên SL, KHÔNG được kích hoạt dời SL nhầm theo ATR fallback!"
-    );
-
-    // 2. Giá tiến lên $2075 (+75 = +3.75R theo initial_sl = 1980, midpoint arm_r=2.00R, trail_buffer_r=1.35R)
-    //    -> target SL = 2075 - 1.35 * 20 = 2048.00 (> old_sl 2005.0 và < 2055.0, giữ > 1R=20 khoảng thở dưới đỉnh 2075)
-    let candles_stage2 = create_mock_candles(2000.0, &[2020.0, 2045.0, 2075.0]);
-    let last_bar2 = candles_stage2.len() - 1;
-    let pos_stage2 = LivePositionState {
-        symbol: "ETHUSDT".to_string(),
-        position_amt: 1.0,
-        entry_price: 2000.0,
-        entry_timestamp: candles_stage2[last_bar2 - 2].timestamp,
-        live_entry_bar: last_bar2 - 2,
-        initial_sl_price: Some(1980.0),
-        current_sl_price: Some(2005.0),
-        current_tp_price: None,
-        opening_playbook_tag: Some("TREND_PB".to_string()),
-        highest_favorable_price: 2075.0,
-        peak_timestamp: candles_stage2[last_bar2].timestamp,
-    };
-
-    let actions2 = HeliosBridge::evaluate_live_tick(
-        "ETHUSDT",
-        &candles_stage2,
-        0,
-        Some(&pos_stage2),
-        &mut strategy,
-        1000.0,
-        None,
-    );
-    let new_sl = actions2.iter().find_map(|a| match a {
+    let atr_sl_new = actions_atr.iter().find_map(|a| match a {
         Action::UpdateTradeSlTp { new_sl_price: Some(sl), .. } => Some(*sl),
         _ => None,
     });
     assert!(
+        atr_sl_new.map(|sl| sl > 2010.0 && sl < 2020.0).unwrap_or(false),
+        "Khi atr_sl(1h) đã warmup, PureATR phải kích hoạt tại 2020 và kéo SL về ~2018! Thực tế: {:?}",
+        atr_sl_new
+    );
+
+    // 2. Khi atr_sl chưa sẵn sàng (NaN / None): evaluate_trailing_stop_o1 fallback về initial_sl bất biến 1980
+    //    (1R = 20.0, bỏ qua current_sl=2005 đã dương)
+    use ferro_trade::optimizer::DnaMappable;
+    use helios::config::HeliosConfigV3;
+    use helios::risk::trailing::{evaluate_trailing_stop_o1, TrailingAction, TrailingEvalInput};
+
+    let mut cfg_fb = HeliosConfigV3::default();
+    cfg_fb.update_from_dna(&get_mock_dna()); // midpoint: arm_atr = 2.25, trail_ratio = 0.60 => buf = 1.35
+
+    let act1 = evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 2000.0,
+        initial_sl: Some(1980.0),
+        current_sl: Some(2005.0),
+        tp_price: None,
+        peak_price: 2020.0,
+        current_price: 2020.0,
+        fallback_atr: Some(f64::NAN),
+        elapsed_mins: None,
+        risk_base: &cfg_fb.risk_management.risk_base,
+        stop_cfg: &cfg_fb.risk_management.stop_management,
+    });
+    assert!(
+        matches!(act1, TrailingAction::Hold),
+        "Khi atr_sl là NaN, tại +1.0R (2020 vs 1980) phải fallback chuẩn về 1R và Hold (arm=2.25R)! Thực tế: {:?}",
+        act1
+    );
+
+    // Đỉnh lên 2075 (+3.75R >= 2.25R) -> fallback 1R=20 kéo SL về 2075 - 1.35 * 20 = 2048.00
+    let act2 = evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 2000.0,
+        initial_sl: Some(1980.0),
+        current_sl: Some(2005.0),
+        tp_price: None,
+        peak_price: 2075.0,
+        current_price: 2075.0,
+        fallback_atr: None,
+        elapsed_mins: None,
+        risk_base: &cfg_fb.risk_management.risk_base,
+        stop_cfg: &cfg_fb.risk_management.stop_management,
+    });
+    let new_sl = match act2 {
+        TrailingAction::UpdateSl { new_sl, .. } => Some(new_sl),
+        _ => None,
+    };
+    assert!(
         new_sl.map(|sl| sl > 2040.0 && sl < 2055.0).unwrap_or(false),
-        "Tại +3.75R theo 1R=20 với T2-B (trail_buffer_r=1.35R), phải dời SL khóa lãi về ~2048.00 trong (2040, 2055)! Thực tế: {:?}",
+        "Fallback 1R=20 tại +3.75R phải dời SL về ~2048.00 trong (2040, 2055)! Thực tế: {:?}",
         new_sl
     );
 }
