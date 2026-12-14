@@ -119,7 +119,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     let has_base_sl = defs.iter().any(|(name, _)| name.contains("base_sl_atr"));
     assert!(!has_base_sl, "defs KHÔNG được chứa base_sl_atr (đã đánh dấu #[dna(skip)] theo TODO-RSK-02)!");
     let has_vol_z = defs.iter().any(|(name, _)| name.contains("indicators.vol_z_score.lookback"));
-    assert!(has_vol_z, "defs phải chứa indicators.vol_z_score.lookback!");
+    assert!(!has_vol_z, "PA-D1a NoVolZ: defs KHÔNG được chứa indicators.vol_z_score.lookback (đã #[dna(skip)])!");
     let has_kc_tf = defs.iter().any(|(name, _)| name.contains("keltner.timeframe"));
     assert!(!has_kc_tf, "defs KHÔNG được chứa indicators.keltner.timeframe (đã khóa cứng theo bbands ở TASK-MAT-05)!");
     let has_macd = defs.iter().any(|(name, _)| name.contains("macd"));
@@ -135,8 +135,9 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong MacroRegimeConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong MacroRegimeConfig!");
-    // 🛡️ [V1-B + G-Clean 3]: 5 gen Float thực (step = None) trong MacroRegimeConfig
-    let expected_macro_float_genes: [(&str, f64, f64); 2] = [
+    // 🛡️ [V1-B + PA-D1a]: 3 gen Float thực (step = None) trong MacroRegimeConfig
+    let expected_macro_float_genes: [(&str, f64, f64); 3] = [
+        ("macro_regime.max_trending_chop", 42.0, 68.0),
         ("macro_regime.chaos_veto_threshold", 0.25, 0.95),
         ("macro_regime.min_natr_friction_mult", 1.00, 15.0),
     ];
@@ -359,11 +360,12 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.squeeze_threshold", 0.15, 0.85, None);
     check_range("macro_regime.ema_fast_period", 10.0, 30.0, Some(1.0));
     check_range("macro_regime.ema_slow_period", 35.0, 60.0, Some(1.0));
+    check_range("macro_regime.max_trending_chop", 42.0, 68.0, None);
     check_range("risk_management.stop_management.sl_buffer_atr", 0.10, 2.00, None);
     check_range("risk_management.stop_management.arm_r", 1.00, 3.00, None);
     check_range("risk_management.stop_management.trail_ratio", 0.35, 0.85, None);
     // TODO(Exp-ZOff): max_stagnant_hold_mins tạm #[dna(skip)] khi cô lập G1+
-    check_range("indicators.vol_z_score.lookback", 15.0, 300.0, Some(15.0));
+    check_range("indicators.bbands_momentum.period", 6.0, 60.0, Some(2.0));
     check_range("indicators.atr_sl.period", 8.0, 60.0, Some(2.0));
     check_range("indicators.atr_signal.period", 8.0, 60.0, Some(2.0));
     check_range("indicators.micro_chaos.period", 5.0, 20.0, Some(1.0));
@@ -380,7 +382,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
         }
     };
     check_options("indicators.macro_timeframe", &["15m", "30m", "1h", "2h", "4h"]);
-    check_options("indicators.bbands_momentum.timeframe", &["1m", "3m", "5m", "10m", "15m", "30m"]);
+    check_options("indicators.bbands_momentum.timeframe", &["1m", "3m", "5m", "10m", "15m", "30m", "1h"]);
 
     // Thử cập nhật với vector toàn 0.0 (giả sử GA sinh số 0)
     let zeros = vec![0.0; width];

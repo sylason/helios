@@ -487,3 +487,29 @@ fn test_prepare_entry_order_tp_a_fail_closed_and_telemetry_card_precision() {
         EntryPreparationResult::Rejected(EntryRejectReason::InvalidInputs)
     ));
 }
+
+#[test]
+fn test_calculate_position_size_with_atr_max_1r_1_5_atr_parity() {
+    // Equity = 60 USD, Risk = 1.5% (0.90 USD), Friction = 0.10%, Entry = 100.0
+    // SL cách 0.5% (sl_price = 99.5), nhưng ATR_ref = 1.0 -> 1.5 * atr_dist_pct = 1.5% > 0.5%!
+    // Total risk dist = 1.5% + 0.10% = 1.60% -> Notional = 0.90 / 0.016 = 56.25 USD (không nổ lên 0.90/0.006 = 150 USD!).
+    let mut rb = base_risk(50.0, 0.0065);
+    rb.max_margin_pct = 0.25;
+    let res = RiskManager::calculate_position_size_with_atr(60.0, 100.0, 99.5, Some(1.0), &rb);
+    match res {
+        SizingResult::Sized { target_notional, .. } => {
+            assert!((target_notional - 56.25).abs() < 1e-6, "Expected 56.25, got {}", target_notional);
+        }
+        other => panic!("Expected Sized, got {:?}", other),
+    }
+
+    // Khi SL > 1.5*ATR (SL = 2.0%, 1.5*ATR = 1.5%): dùng đúng 2.0% + 0.10% = 2.10% -> Notional = 0.90 / 0.021 = 42.857 USD
+    let res_wide = RiskManager::calculate_position_size_with_atr(60.0, 100.0, 98.0, Some(1.0), &rb);
+    match res_wide {
+        SizingResult::Sized { target_notional, .. } => {
+            let exp = 0.90 / 0.021;
+            assert!((target_notional - exp).abs() < 1e-6, "Expected {}, got {}", exp, target_notional);
+        }
+        other => panic!("Expected Sized, got {:?}", other),
+    }
+}

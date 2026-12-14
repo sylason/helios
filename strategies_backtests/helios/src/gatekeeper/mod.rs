@@ -144,12 +144,12 @@ impl PreparedGateThresholds {
 /// Hàm đánh giá lõi dùng chung 100% giữa `PrecomputedGateSeries` (chuỗi `0..len` tại `init()`)
 /// và `RegimeGatekeeper` (unit test đơn lẻ):
 ///
-/// 4 cổng tuần tự (V2 Dual-EMA Alignment):
-/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `natr, chaos` + 4 đường `Dual-EMA`.
+/// 4 cổng tuần tự (PA-D1a SingleEMA + Choppiness):
+/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `natr, chaos, chop_macro` + `SingleEMA`.
 ///    (KHÔNG kiểm tra `sensors.atr_sl` ở Gatekeeper — `atr_sl` thuộc độc quyền Tầng Risk theo Plan V1-D).
 /// 2. `MacroFlatline`: `NATR_macro < required_min` (kèm Hysteresis phục hồi `+10%`).
 /// 3. `ChaosWhipsaw`: `chaos_index >= t_enter` (Schmitt Trigger `t_exit = t_enter - delta`; `FlashCrashBreaker` giữ tắt).
-/// 4. `Dual-EMA Alignment`: `ef_m > es_m && ef_a > es_a` -> `Trending Bullish`; `ef_m < es_m && ef_a < es_a` -> `Trending Bearish`; ngược lại -> `Neutral`.
+/// 4. `SingleEMA + Choppiness(14)`: `chop <= max_trending_chop` && `ef_m > es_m` -> `Trending Bullish`; `ef_m < es_m` -> `Trending Bearish`; ngược lại -> `Neutral`.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_bar(
     i: usize,
@@ -172,8 +172,7 @@ fn evaluate_bar(
     let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(f64::NAN);
     let ef_m = sensors.ema_fast_macro.get(i).copied().unwrap_or(f64::NAN);
     let es_m = sensors.ema_slow_macro.get(i).copied().unwrap_or(f64::NAN);
-    let ef_a = sensors.ema_fast_anchor.get(i).copied().unwrap_or(f64::NAN);
-    let es_a = sensors.ema_slow_anchor.get(i).copied().unwrap_or(f64::NAN);
+    let chop_m = sensors.chop_macro.get(i).copied().unwrap_or(f64::NAN);
 
     // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn natr, chaos, và 4 đường Dual-EMA
     let ohlc_valid = current_open.is_finite()
@@ -199,10 +198,8 @@ fn evaluate_bar(
         && ef_m > 0.0
         && es_m.is_finite()
         && es_m > 0.0
-        && ef_a.is_finite()
-        && ef_a > 0.0
-        && es_a.is_finite()
-        && es_a > 0.0;
+        && chop_m.is_finite()
+        && (0.0..=100.0).contains(&chop_m);
 
     if !(ohlc_valid && sensors_valid) {
         // Bảo toàn trạng thái Hysteresis cũ khi gặp 1 nến NaN / đứt dữ liệu
@@ -269,13 +266,17 @@ fn evaluate_bar(
         );
     }
 
-    // 4. Cổng Dual-EMA Alignment (đồng thuận 2 khung Vĩ mô -> Trending Bullish/Bearish, ngược lại Neutral)
-    let ema_up = ef_m > es_m && ef_a > es_a;
-    let ema_dn = ef_m < es_m && ef_a < es_a;
-    let (regime, trend_direction) = if ema_up {
+    // 4. Cổng SingleEMA + Choppiness (chop <= max_trending_chop và EMA nhanh/chậm phân kỳ -> Trending Bullish/Bearish, ngược lại Neutral)
+    let max_chop = if config.macro_regime.max_trending_chop.is_finite() {
+        config.macro_regime.max_trending_chop.clamp(42.0, 68.0)
+    } else {
+        54.0
+    };
+    let is_chop_trending = chop_m <= max_chop;
+    let (regime, trend_direction) = if is_chop_trending && ef_m > es_m {
         state.trending_active = true;
         (MarketRegime::Trending, TrendDirection::Bullish)
-    } else if ema_dn {
+    } else if is_chop_trending && ef_m < es_m {
         state.trending_active = true;
         (MarketRegime::Trending, TrendDirection::Bearish)
     } else {

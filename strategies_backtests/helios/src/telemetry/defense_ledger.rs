@@ -49,6 +49,7 @@ pub struct ScannerFunnelStats {
 pub struct MomentumFunnelBreakdown {
     pub invalid_or_warmup: usize,
     pub no_direction_or_neutral: usize,
+    pub waiting_micro_bar_close: usize,
     pub no_squeeze: usize,
     pub no_rising_edge: usize,
     pub overextended: usize,
@@ -62,6 +63,7 @@ impl MomentumFunnelBreakdown {
     pub fn total(&self) -> usize {
         self.invalid_or_warmup
             + self.no_direction_or_neutral
+            + self.waiting_micro_bar_close
             + self.no_squeeze
             + self.no_rising_edge
             + self.overextended
@@ -783,6 +785,7 @@ impl DefenseLedger {
         match drop {
             MomentumGateDrop::InvalidOrWarmup => self.momentum_funnel.invalid_or_warmup += 1,
             MomentumGateDrop::NoDirectionOrNeutral => self.momentum_funnel.no_direction_or_neutral += 1,
+            MomentumGateDrop::WaitingMicroBarClose => self.momentum_funnel.waiting_micro_bar_close += 1,
             MomentumGateDrop::NoSqueeze => self.momentum_funnel.no_squeeze += 1,
             MomentumGateDrop::NoRisingEdge => self.momentum_funnel.no_rising_edge += 1,
             MomentumGateDrop::Overextended => self.momentum_funnel.overextended += 1,
@@ -921,9 +924,10 @@ impl DefenseLedger {
                 "║    MOMENTUM_IGN INTERNAL GATE FUNNEL ({:>8} ticks evaluated)                                         ║",
                 mf.total()
             ));
-            let rows: [(&str, usize); 8] = [
+            let rows: [(&str, usize); 9] = [
                 ("InvalidOrWarmup", mf.invalid_or_warmup),
                 ("NoDirectionOrNeutral", mf.no_direction_or_neutral),
+                ("WaitingMicroBarClose", mf.waiting_micro_bar_close),
                 ("NoSqueeze", mf.no_squeeze),
                 ("NoRisingEdge", mf.no_rising_edge),
                 ("Overextended", mf.overextended),
@@ -1104,6 +1108,7 @@ mod tests {
             winning_scanner: None,
             final_confidence: 0.0,
             final_sl: None,
+            final_atr_ref: None,
             final_tp: None,
             chaos_val: 0.15,
             gate_veto: None,
@@ -1547,6 +1552,7 @@ mod tests {
         ledger.on_momentum_tick(MomentumGateDrop::InvalidOrWarmup);
         ledger.on_momentum_tick(MomentumGateDrop::NoDirectionOrNeutral);
         ledger.on_momentum_tick(MomentumGateDrop::NoDirectionOrNeutral);
+        ledger.on_momentum_tick(MomentumGateDrop::WaitingMicroBarClose);
         ledger.on_momentum_tick(MomentumGateDrop::NoSqueeze);
         ledger.on_momentum_tick(MomentumGateDrop::NoRisingEdge);
         ledger.on_momentum_tick(MomentumGateDrop::Overextended);
@@ -1555,9 +1561,10 @@ mod tests {
         ledger.on_momentum_tick(MomentumGateDrop::Passed);
         ledger.on_momentum_tick(MomentumGateDrop::Passed);
 
-        assert_eq!(ledger.momentum_funnel.total(), 10);
+        assert_eq!(ledger.momentum_funnel.total(), 11);
         assert_eq!(ledger.momentum_funnel.invalid_or_warmup, 1);
         assert_eq!(ledger.momentum_funnel.no_direction_or_neutral, 2);
+        assert_eq!(ledger.momentum_funnel.waiting_micro_bar_close, 1);
         assert_eq!(ledger.momentum_funnel.no_squeeze, 1);
         assert_eq!(ledger.momentum_funnel.no_rising_edge, 1);
         assert_eq!(ledger.momentum_funnel.overextended, 1);
@@ -1566,9 +1573,10 @@ mod tests {
         assert_eq!(ledger.momentum_funnel.passed, 2);
 
         let summary = ledger.format_summary_table();
-        assert!(summary.contains("MOMENTUM_IGN INTERNAL GATE FUNNEL (      10 ticks evaluated)"), "Actual:\n{}", summary);
-        assert!(summary.contains("NoDirectionOrNeutral  :        2 ticks ( 20.0%)"), "Actual:\n{}", summary);
-        assert!(summary.contains("Passed                :        2 ticks ( 20.0%)"), "Actual:\n{}", summary);
+        assert!(summary.contains("MOMENTUM_IGN INTERNAL GATE FUNNEL (      11 ticks evaluated)"), "Actual:\n{}", summary);
+        assert!(summary.contains("NoDirectionOrNeutral  :        2 ticks ( 18.2%)"), "Actual:\n{}", summary);
+        assert!(summary.contains("WaitingMicroBarClose  :        1 ticks (  9.1%)"), "Actual:\n{}", summary);
+        assert!(summary.contains("Passed                :        2 ticks ( 18.2%)"), "Actual:\n{}", summary);
     }
 
     #[test]

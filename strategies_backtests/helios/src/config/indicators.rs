@@ -77,8 +77,8 @@ pub struct IndicatorsConfig {
     #[serde(default)]
     pub price_z_reversal: PriceZScoreParams,
 
-    /// Độ lệch chuẩn đột biến khối lượng vi mô dùng chung cho Momentum, Absorption, RangeOsc & ClimaxReversal (chạy trên khung `Base`)
-    #[dna(nest)]
+    /// Độ lệch chuẩn đột biến khối lượng vi mô (tạm `#[dna(skip)]`: PA-D1a NoVolZ bỏ nhánh VolZ khỏi MomentumIgnition)
+    #[dna(skip)]
     #[serde(default)]
     pub vol_z_score: VolZScoreParams,
 }
@@ -182,16 +182,16 @@ impl Default for BbandsParams {
     }
 }
 
-/// Cảm biến Kênh Donchian & Dải Bollinger Nến Đóng Vi Mô cho Momentum Ignition (V2 Reset)
+/// Cảm biến Kênh Donchian & Dải Bollinger Nến Đóng Vi Mô cho Momentum Ignition (PA-D1a Universal)
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct BbandsMomentumParams {
-    #[dna(min = 8.0, max = 30.0, step = 1.0)]
+    #[dna(min = 6.0, max = 60.0, step = 2.0)]
     #[serde(default = "default_bbands_mom_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
     #[dna(skip)]
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
-    #[dna(subset = "1m, 3m, 5m, 10m, 15m, 30m")]
+    #[dna(subset = "1m, 3m, 5m, 10m, 15m, 30m, 1h")]
     #[serde(default = "default_bbands_mom_timeframe")]
     pub timeframe: Timeframe,
 }

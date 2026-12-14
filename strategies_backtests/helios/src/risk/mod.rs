@@ -94,6 +94,17 @@ impl RiskManager {
     }
 
     #[inline]
+    pub fn calculate_position_size_with_atr(
+        equity: f64,
+        entry_price: f64,
+        sl_price: f64,
+        atr_ref: Option<f64>,
+        risk_base: &RiskBaseParams,
+    ) -> SizingResult {
+        sizing::calculate_position_size_with_atr(equity, entry_price, sl_price, atr_ref, risk_base)
+    }
+
+    #[inline]
     pub fn calculate_dynamic_size(
         equity: f64,
         entry_price: f64,

@@ -18,7 +18,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("=== HELIOS STRATEGY V3: DIAGNOSTIC RUN ===");
 
-    // V3 G-Clean 3 DNA_WIDTH = 22 (IndicatorsConfig 10 + Momentum 4 + RiskStopParams 3 + MacroRegime 5)
+    // V3 PA-D1a DNA_WIDTH = 17 (Indicators 7 + Momentum 2 + RiskStopParams 3 + MacroRegime 5)
+    // Ghi chú: ví dụ cũ bên dưới giữ làm mốc tham khảo, cần cập nhật vector DNA theo DnaMappable mới khi chạy.
     let rank_1_dna = vec![
         // Indicators (10): macro_tf="15m", trend.period, bb_mom.period, bb_mom.nbdev, bb_mom.tf="5m", atr_sl.period, atr_signal.period, natr.period, micro_chaos.period, vol_z.lookback
         0.0, 14.0, 20.0, 2.0, 2.0, 14.0, 14.0, 14.0, 5.0, 60.0,

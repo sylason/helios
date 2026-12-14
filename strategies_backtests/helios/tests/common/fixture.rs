@@ -4,26 +4,23 @@
 use std::sync::Arc;
 use helios::strategy::sensors::HeliosSensors;
 
-/// Helper điền sẵn 4 đường Dual-EMA giả lập hợp lệ (`Some(true)` = Bullish, `Some(false)` = Bearish, `None` = Neutral lệch pha).
+/// Helper điền sẵn `SingleEMA + Choppiness(14)` giả lập hợp lệ (`Some(true)` = Bullish, `Some(false)` = Bearish, `None` = Neutral chop cao).
 pub fn set_mock_dual_ema(s: &mut HeliosSensors, len: usize, bull: Option<bool>) {
     match bull {
         Some(true) => {
             s.ema_fast_macro = Arc::new(vec![105.0; len]);
             s.ema_slow_macro = Arc::new(vec![100.0; len]);
-            s.ema_fast_anchor = Arc::new(vec![105.0; len]);
-            s.ema_slow_anchor = Arc::new(vec![100.0; len]);
+            s.chop_macro = Arc::new(vec![40.0; len]);
         }
         Some(false) => {
             s.ema_fast_macro = Arc::new(vec![95.0; len]);
             s.ema_slow_macro = Arc::new(vec![100.0; len]);
-            s.ema_fast_anchor = Arc::new(vec![95.0; len]);
-            s.ema_slow_anchor = Arc::new(vec![100.0; len]);
+            s.chop_macro = Arc::new(vec![40.0; len]);
         }
         None => {
             s.ema_fast_macro = Arc::new(vec![105.0; len]);
             s.ema_slow_macro = Arc::new(vec![100.0; len]);
-            s.ema_fast_anchor = Arc::new(vec![95.0; len]);
-            s.ema_slow_anchor = Arc::new(vec![100.0; len]);
+            s.chop_macro = Arc::new(vec![62.0; len]);
         }
     }
 }
@@ -44,8 +41,7 @@ pub fn mock_sensors_default(len: usize, base_price: f64) -> HeliosSensors {
     s.vol_z_score = Arc::new(vec![0.0; len]);
     s.ema_fast_macro = Arc::new(vec![base_price; len]);
     s.ema_slow_macro = Arc::new(vec![base_price; len]);
-    s.ema_fast_anchor = Arc::new(vec![base_price; len]);
-    s.ema_slow_anchor = Arc::new(vec![base_price; len]);
+    s.chop_macro = Arc::new(vec![40.0; len]);
     s.donchian_prev_u = Arc::new(vec![base_price * 1.005; len]);
     s.donchian_prev_l = Arc::new(vec![base_price * 0.995; len]);
     s.mom_micro_close = Arc::new(vec![base_price; len]);

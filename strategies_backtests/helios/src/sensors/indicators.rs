@@ -88,11 +88,11 @@ pub struct HeliosSensors {
     pub z_score_reversal: Arc<Vec<f64>>,
     pub vol_z_score: Arc<Vec<f64>>,
 
-    // --- Macro Dual-EMA Alignment (đồng khung `macro_timeframe` & `step_up_anchor_tf <= T6h`) ---
+    // --- Macro SingleEMA + Choppiness (đồng khung `macro_timeframe`, MTF closed-bar) ---
     pub ema_fast_macro: Arc<Vec<f64>>,
     pub ema_slow_macro: Arc<Vec<f64>>,
-    pub ema_fast_anchor: Arc<Vec<f64>>,
-    pub ema_slow_anchor: Arc<Vec<f64>>,
+    /// Choppiness Index (14) MTF closed-bar trên `macro_timeframe` lọc thị trường đi ngang về `Neutral`
+    pub chop_macro: Arc<Vec<f64>>,
 
     // --- Macro Trend & Regime cũ (G-Clean 3, tạm cô lập Sprint 4+) ---
     /// Kaufman Efficiency Ratio đồng khung & chu kỳ với `trend` phục vụ phân loại `MacroRegime::Trending`
@@ -163,8 +163,7 @@ impl Default for HeliosSensors {
             vol_z_score: Arc::default(),
             ema_fast_macro: Arc::default(),
             ema_slow_macro: Arc::default(),
-            ema_fast_anchor: Arc::default(),
-            ema_slow_anchor: Arc::default(),
+            chop_macro: Arc::default(),
             efficiency_ratio: Arc::default(),
             trend_slope: Arc::default(),
             trend_atr: Arc::default(),

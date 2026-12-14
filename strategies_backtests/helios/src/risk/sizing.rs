@@ -3,17 +3,19 @@ use crate::risk::liquidation::effective_friction;
 use crate::risk::types::{EntryRejectReason, SizingResult};
 
 /// 📐 Định cỡ vị thế chuẩn Equity Risk-Parity (một nguồn sự thật duy nhất):
-/// 1. Kiểm soát rủi ro ví bằng `risk_per_trade_pct` (`equity * risk_per_trade_pct / (sl_dist_pct + friction)`),
-///    Fail-Closed `[H-V2-05]` khi `risk_per_trade_pct` hoặc `max_margin_pct` nằm ngoài `(0.0, 1.0)`.
+/// 1. Kiểm soát rủi ro ví bằng `risk_per_trade_pct`:
+///    `total_risk_dist = sl_dist_pct.max(1.5 * atr_dist_pct) + friction` (`RP_max(1R, 1.5*ATR)`),
+///    chống nổ size ảo ở các lệnh có SL hẹp hơn biến động ATR chuẩn; Fail-Closed `[H-V2-05]` khi ngoài `(0.0, 1.0)`.
 /// 2. Kẹp cầu chì ký quỹ `max_margin_pct` (`equity * max_margin_pct * leverage`) và các trần sàn
 ///    (`max_effective_leverage`, `max_notional_usd`).
 /// 3. Không bao giờ tự đẩy size lên `min_order_usd`: nếu `target_notional < min_order_usd - 1e-4`,
 ///    trả về `SizingResult::Rejected(EntryRejectReason::BelowMinNotional { .. })`.
 /// 4. Trả về `size_fraction` nằm trong `(0.0, 0.99]` để `ferro_trade` hiểu là tỷ lệ ký quỹ trên equity.
-pub fn calculate_position_size(
+pub fn calculate_position_size_with_atr(
     equity: f64,
     entry_price: f64,
     sl_price: f64,
+    atr_ref: Option<f64>,
     risk_base: &RiskBaseParams,
 ) -> SizingResult {
     if !(equity.is_finite()
@@ -41,8 +43,14 @@ pub fn calculate_position_size(
         return SizingResult::Rejected(EntryRejectReason::InvalidInputs);
     }
 
+    let atr_dist_pct = match atr_ref {
+        Some(atr) if atr.is_finite() && atr > 0.0 => atr / entry_price,
+        _ => 0.0,
+    };
+    let effective_risk_dist = sl_dist_pct.max(1.5 * atr_dist_pct);
+
     let friction = effective_friction(risk_base);
-    let total_risk_dist = sl_dist_pct + friction;
+    let total_risk_dist = effective_risk_dist + friction;
     if !total_risk_dist.is_finite() || total_risk_dist <= 1e-12 {
         return SizingResult::Rejected(EntryRejectReason::InvalidInputs);
     }
@@ -85,6 +93,17 @@ pub fn calculate_position_size(
     } else {
         SizingResult::Rejected(EntryRejectReason::InvalidInputs)
     }
+}
+
+/// Wrapper tương thích ngược không truyền `atr_ref` (sử dụng thuần `sl_dist_pct + friction`).
+#[inline]
+pub fn calculate_position_size(
+    equity: f64,
+    entry_price: f64,
+    sl_price: f64,
+    risk_base: &RiskBaseParams,
+) -> SizingResult {
+    calculate_position_size_with_atr(equity, entry_price, sl_price, None, risk_base)
 }
 
 /// Wrapper tiện ích trả về `size_fraction` (`0.0` nếu bị từ chối).

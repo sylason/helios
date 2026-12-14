@@ -29,6 +29,7 @@ use crate::sensors::HeliosSensors;
 pub enum MomentumGateDrop {
     InvalidOrWarmup,
     NoDirectionOrNeutral,
+    WaitingMicroBarClose,
     NoSqueeze,
     NoRisingEdge,
     Overextended,
@@ -132,7 +133,7 @@ impl MomentumIgnitionScanner {
 
         // Chỉ kích hoạt đúng tại tick vừa đóng nến `micro_tf` (bar_seq tăng bước 1:1 với lookup_table)
         if (bar_seq - prev_bar_seq).abs() <= 0.5 {
-            record_drop(&mut diag, MomentumGateDrop::NoRisingEdge);
+            record_drop(&mut diag, MomentumGateDrop::WaitingMicroBarClose);
             return None;
         }
 
@@ -187,21 +188,12 @@ impl MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // CỔNG 5: SOFT CONVEX SCORE (KHÔNG CÒN CỔNG AND CỨNG VOLZ / ORDERFLOW)
+        // CỔNG 5: SOFT CONVEX SCORE (`PA-D1a NoVolZ` + PHẠT MỀM BẤT ĐỐI XỨNG ORDERFLOW)
         // =====================================================================
         let s_sqz = crate::sensors::sat_unbounded(prior_mom_squeeze, 0.55);
         let s_brk = crate::sensors::sat_unbounded(break_dist / bb_mom_atr, 0.35);
-        let s_vol_opt = sensors
-            .vol_z_micro
-            .get(i)
-            .copied()
-            .filter(|v| v.is_finite())
-            .map(|vz| crate::sensors::sat_unbounded(vz.max(0.0) + 0.5, 1.5));
 
-        let mut raw_score = crate::sensors::convex_combine(
-            &[s_sqz, s_brk, s_vol_opt.unwrap_or(0.0)],
-            &[0.40, 0.30, if s_vol_opt.is_some() { 0.30 } else { 0.0 }],
-        );
+        let mut raw_score = crate::sensors::convex_combine(&[s_sqz, s_brk], &[0.40, 0.30]);
 
         let mut penalized_by_flow = false;
         let flow_imb = sensors.orderflow_imbalance_or(i, tick);

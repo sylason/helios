@@ -5,7 +5,7 @@ use tracing::{debug, warn};
 use crate::arbiter::{ArbiterDecision, SignalType};
 use crate::config::HeliosConfigV3;
 use crate::risk::liquidation::validate_structural_sl;
-use crate::risk::sizing::calculate_position_size;
+use crate::risk::sizing::calculate_position_size_with_atr;
 use crate::risk::types::{
     EntryPlan, EntryPreparationResult, EntryRejectReason, SizingResult, SlValidationResult,
 };
@@ -66,7 +66,7 @@ pub fn prepare_entry_order(
     }
 
     let (size_fraction, target_notional, was_capped_by_margin) =
-        match calculate_position_size(tick.equity, price, initial_sl, risk_base) {
+        match calculate_position_size_with_atr(tick.equity, price, initial_sl, decision.final_atr_ref, risk_base) {
             SizingResult::Sized {
                 size_fraction,
                 target_notional,

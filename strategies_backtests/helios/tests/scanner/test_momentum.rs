@@ -176,7 +176,7 @@ mod tests {
         );
         assert_eq!(
             MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_intrabar, &matrix, &config, &gate_bull),
-            MomentumGateDrop::NoRisingEdge
+            MomentumGateDrop::WaitingMicroBarClose
         );
     }
 

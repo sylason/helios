@@ -408,20 +408,20 @@ impl MockTickEnv {
         let eval_atr_nan_ok = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
         assert!(eval_atr_nan_ok.passed, "atr_sl = NaN không được kích hoạt DataAnomaly tại Gatekeeper!");
 
-        // Kiểm tra NaN/Inf cho Dual-EMA -> DataAnomaly
+        // Kiểm tra NaN/Inf cho SingleEMA & Choppiness -> DataAnomaly
         sensors.ema_fast_macro = Arc::new(vec![f64::NAN; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
-        sensors.ema_slow_anchor = Arc::new(vec![f64::INFINITY; 10]);
+        sensors.chop_macro = Arc::new(vec![f64::INFINITY; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
-        sensors.ema_fast_anchor = Arc::new(vec![0.0; 10]);
+        sensors.chop_macro = Arc::new(vec![105.0; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
@@ -1144,17 +1144,16 @@ impl MockTickEnv {
 
         let mut sensors = HeliosSensors::default();
         sensors.natr = Arc::new(vec![0.50, 0.50, 0.50, 0.50, 0.10, 0.50, 0.50]);
-        // Bar 0: Macro Up & Anchor Up -> Bullish
+        // Bar 0: Macro Up & Chop=40 <= 54 -> Bullish
         // Bar 1: Macro == Slow (flat) -> Neutral
-        // Bar 2: Macro Down & Anchor Down -> Bearish
-        // Bar 3: Macro Up, Anchor Down (lệch pha) -> Neutral
+        // Bar 2: Macro Down & Chop=40 <= 54 -> Bearish
+        // Bar 3: Macro Up, Chop=60 > 54 (đi ngang) -> Neutral
         // Bar 4: natr = 0.10 < 0.125 -> VolatilityFlatline
         // Bar 5: chaos = 0.85 >= 0.78 -> TurbulentChaos
-        // Bar 6: Macro Down, Anchor Up (lệch pha) -> Neutral
+        // Bar 6: Macro Down, Chop=65 > 54 (đi ngang) -> Neutral
         sensors.ema_fast_macro = Arc::new(vec![105.0, 100.0, 95.0, 105.0, 105.0, 95.0, 95.0]);
         sensors.ema_slow_macro = Arc::new(vec![100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
-        sensors.ema_fast_anchor = Arc::new(vec![105.0, 105.0, 95.0, 95.0, 105.0, 95.0, 105.0]);
-        sensors.ema_slow_anchor = Arc::new(vec![100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
+        sensors.chop_macro = Arc::new(vec![40.0, 40.0, 40.0, 60.0, 40.0, 40.0, 65.0]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = Arc::new(vec![0.20, 0.20, 0.20, 0.20, 0.20, 0.85, 0.20]);

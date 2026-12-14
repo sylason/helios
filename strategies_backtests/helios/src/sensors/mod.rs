@@ -12,20 +12,6 @@ use ferro_trade::strategy::InitContext;
 use ferro_trade::indicators::factory::{BulkIndicatorFactory, RollingHorizonIndicatorFactory};
 use crate::config::{IndicatorsConfig, MacroRegimeConfig};
 
-/// Ánh xạ tất định khung neo vĩ mô cấp trên `anchor_tf = step_up_anchor_tf(macro_tf)`:
-/// luôn thỏa `macro_tf < anchor_tf <= T6h` để vừa xác nhận đa khung vừa giữ warmup `< 40%` trên `40D`.
-#[inline]
-pub fn step_up_anchor_tf(macro_tf: Timeframe) -> Timeframe {
-    match macro_tf {
-        Timeframe::T15m => Timeframe::T1h,
-        Timeframe::T30m => Timeframe::T2h,
-        Timeframe::T1h => Timeframe::T4h,
-        Timeframe::T2h | Timeframe::T3h | Timeframe::T4h => Timeframe::T6h,
-        other if other < Timeframe::T15m => Timeframe::T1h,
-        _ => Timeframe::T6h,
-    }
-}
-
 /// [SENSOR MANAGER]
 /// Quản lý việc kiểm định chu kỳ chỉ báo (fail-fast) và nạp toàn bộ cảm biến MTF từ `InitContext`.
 /// Thuần Tầng 1 OHLCV: không trộn ma sát phí hay logic Tầng 2 (`MarketMatrixV3`).
@@ -118,19 +104,17 @@ impl SensorManager {
         }
 
         // =========================================================================
-        // TẦNG VĨ MÔ (`macro_tf` & `anchor_tf = step_up_anchor_tf(macro_tf)`)
+        // TẦNG VĨ MÔ (`macro_tf` — SingleEMA + Choppiness(14) MTF closed-bar)
         // =========================================================================
         // 1. Sàn kinh tế vĩ mô NATR chạy trực tiếp trên `macro_tf` Rolling (bỏ hardcode T15m, 0 chia `sqrt`)
         s.natr = ctx.natr_rolling(macro_tf, ind.natr.period);
 
-        // 2. Gatekeeper V2: Dual-EMA Alignment (MTF closed bars trên `macro_tf` & `anchor_tf <= T6h`)
-        let anchor_tf = step_up_anchor_tf(macro_tf);
+        // 2. Gatekeeper PA-D1a: SingleEMA + Choppiness(14) đồng pha MTF closed-bar trên `macro_tf`
         let ema_fast = macro_cfg.ema_fast_period.max(2);
         let ema_slow = macro_cfg.ema_slow_period.max(ema_fast + 2).min(60);
         s.ema_fast_macro = ctx.ema(macro_tf, "ema_fast_macro", ema_fast);
         s.ema_slow_macro = ctx.ema(macro_tf, "ema_slow_macro", ema_slow);
-        s.ema_fast_anchor = ctx.ema(anchor_tf, "ema_fast_anchor", ema_fast);
-        s.ema_slow_anchor = ctx.ema(anchor_tf, "ema_slow_anchor", ema_slow);
+        s.chop_macro = ctx.choppiness(macro_tf, "chop_macro", 14);
 
         // TODO(Sprint-4+): Tạm cô lập cảm biến ER/LinRegSlope khi Gatekeeper dùng Dual-EMA
         // và 4 scanner cũ đang tạm tắt. Mở lại khi thiết kế lại TrendPB / RangeOsc / Absorption.
@@ -218,9 +202,7 @@ impl SensorManager {
                 s.vol_z_score = ctx.log_z_score_volume(base_tf, "VolZScore", ind.vol_z_score.lookback);
             }
         }
-        if has_varying_volume {
-            s.vol_z_micro = ctx.log_z_score_volume(mom_tf, "VolZMicro", mom_p);
-        }
+        // PA-D1a NoVolZ: không khởi tạo s.vol_z_micro thừa khi MomentumIgnition bỏ nhánh VolZ.
 
         // Tách đôi độc lập thước ATR Risk (dự phòng trên `base_tf` Rolling, bỏ hardcode T15m) và thước ATR Tín Hiệu (`base_tf` Rolling)
         s.atr_sl = ctx.atr_rolling(base_tf, ind.atr_sl.period);
@@ -435,13 +417,13 @@ mod tests {
         };
         let expected_natr_1h = ctx_ref.natr_rolling(Timeframe::T1h, 12);
         let expected_ef_1h = ctx_ref.ema(Timeframe::T1h, "ema_fast_macro", 10);
-        let expected_es_4h = ctx_ref.ema(Timeframe::T4h, "ema_slow_anchor", 20);
+        let expected_chop_1h = ctx_ref.choppiness(Timeframe::T1h, "chop_macro", 14);
         let expected_atr_sl_1m = ctx_ref.atr_rolling(Timeframe::T1m, 8);
         let (exp_dc_u, _, _, _) = ctx_ref.donchian_closed(Timeframe::T30m, "dc_mom", 10);
 
         assert!(Arc::ptr_eq(&sensors.natr, &expected_natr_1h));
         assert!(Arc::ptr_eq(&sensors.ema_fast_macro, &expected_ef_1h));
-        assert!(Arc::ptr_eq(&sensors.ema_slow_anchor, &expected_es_4h));
+        assert!(Arc::ptr_eq(&sensors.chop_macro, &expected_chop_1h));
         assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_1m));
         assert!(Arc::ptr_eq(&sensors.donchian_prev_u, &exp_dc_u));
         assert!(sensors.trend_slope.is_empty(), "LinRegSlope đang tạm cô lập Sprint 4+");

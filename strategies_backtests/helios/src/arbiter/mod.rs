@@ -197,6 +197,7 @@ impl HeliosArbiter {
                 winning_scanner: None,
                 final_confidence: 0.0,
                 final_sl: None,
+                final_atr_ref: None,
                 final_tp: None,
                 chaos_val: gate_eval.current_chaos,
                 gate_veto: gate_eval.veto_reason,
@@ -229,6 +230,7 @@ impl HeliosArbiter {
                 winning_scanner: None,
                 final_confidence: 0.0,
                 final_sl: None,
+                final_atr_ref: None,
                 final_tp: None,
                 chaos_val: gate_eval.current_chaos,
                 gate_veto: None,
@@ -253,7 +255,7 @@ impl HeliosArbiter {
             Vec::new()
         };
         let mut approved_proposals: SmallVec<[(Proposal, f64); 5]> = SmallVec::new();
-        let mut resolved_sls: SmallVec<[(ScannerId, f64); 5]> = SmallVec::new();
+        let mut resolved_sls: SmallVec<[(ScannerId, f64, f64); 5]> = SmallVec::new();
 
         // 1. LỌC ELIGIBILITY TRƯỚC KHI QUÉT & CHẤM ĐIỂM TỰ TIN O(1) CHO CÁC PROPOSALS (TASK-FORENSIC-08)
         for scanner in &self.scanners {
@@ -436,7 +438,7 @@ impl HeliosArbiter {
                 }
             }
 
-            resolved_sls.push((id, resolved_sl.sl_price));
+            resolved_sls.push((id, resolved_sl.sl_price, effective_atr_sl));
             if capture_ledger {
                 approved_proposals.push((proposal.clone(), confidence));
                 scanned_info.push((id, Some(proposal), confidence, true, None, String::new()));
@@ -511,6 +513,7 @@ impl HeliosArbiter {
                 winning_scanner: None,
                 final_confidence: 0.0,
                 final_sl: None,
+                final_atr_ref: None,
                 final_tp: None,
                 chaos_val,
                 gate_veto: None,
@@ -524,10 +527,11 @@ impl HeliosArbiter {
         let winner = Self::resolve_conflicts(approved_proposals, conflict_margin);
 
         if let Some((ref proposal, confidence)) = winner {
-            let resolved_sl_price = resolved_sls
+            let resolved_match = resolved_sls
                 .iter()
-                .find(|(sid, _)| *sid == proposal.scanner_id)
-                .map(|(_, sl)| *sl);
+                .find(|(sid, _, _)| *sid == proposal.scanner_id);
+            let resolved_sl_price = resolved_match.map(|(_, sl, _)| *sl);
+            let resolved_atr_ref = resolved_match.map(|(_, _, atr)| *atr);
             if debug_mode {
                 info!(
                     "   => [ARBITER RESULT] ✅ APPROVED! Winner: {} ({:?}) | Final Conf: {:.3} | SL: {:?} (Anchor: {:?}) | TP: {:?}",
@@ -597,6 +601,7 @@ impl HeliosArbiter {
                 winning_scanner: Some(proposal.scanner_id),
                 final_confidence: confidence,
                 final_sl: resolved_sl_price,
+                final_atr_ref: resolved_atr_ref,
                 final_tp: proposal.suggested_tp,
                 chaos_val,
                 gate_veto: None,
@@ -641,6 +646,7 @@ impl HeliosArbiter {
                 winning_scanner: None,
                 final_confidence: 0.0,
                 final_sl: None,
+                final_atr_ref: None,
                 final_tp: None,
                 chaos_val,
                 gate_veto: None,

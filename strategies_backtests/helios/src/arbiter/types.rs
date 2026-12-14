@@ -59,6 +59,8 @@ pub struct ArbiterDecision {
     pub winning_scanner: Option<ScannerId>,
     pub final_confidence: f64,
     pub final_sl: Option<f64>,
+    /// Thước ATR tham chiếu đúng khung của proposal thắng (`effective_atr_sl`), dùng cho `RP_max(1R, 1.5*ATR)`.
+    pub final_atr_ref: Option<f64>,
     pub final_tp: Option<f64>,
     pub chaos_val: f64,
     pub gate_veto: Option<GateVetoReason>,
