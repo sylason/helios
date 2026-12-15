@@ -208,7 +208,7 @@ impl ProspectorRunner {
         seed_dna: Option<Vec<f64>>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, None, None
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, None, None, None
         ).await
     }
 
@@ -226,7 +226,7 @@ impl ProspectorRunner {
         validation_span_bars: Option<usize>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, None
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, None, None
         ).await
     }
 
@@ -245,7 +245,7 @@ impl ProspectorRunner {
         market_ctx: Option<RuntimeMarketContext>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx, None
         ).await
     }
 
@@ -268,7 +268,43 @@ impl ProspectorRunner {
         S: ferro_trade::strategy::Strategy + Clone + Send + Sync + std::fmt::Debug + 'static,
     {
         Self::run_optimization_cycle_range_internal::<S>(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, seed_dna, validation_span_bars, market_ctx, None
+        ).await
+    }
+
+    /// Phiên bản generic theo kiểu `S: Strategy` cho phép ghi đè `initial_cash` theo từng thị trường/case
+    /// (VD: Crypto Futures `$60`, Forex cTrader `$5,000`) nhằm bảo toàn đồng nhất Sizing giữa GA, WFE Gate và PaperTrader.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn run_optimization_cycle_range_for_strategy_with_cash<S>(
+        symbol: &str,
+        strategy_id: &str,
+        db: Arc<SqliteStore>,
+        config_path: &str,
+        prospector_db_path: &str,
+        dna_tx: Option<tokio::sync::watch::Sender<crate::models::models::DnaChannelState>>,
+        start_time: i64,
+        end_time: i64,
+        seed_dna: Option<Vec<f64>>,
+        validation_span_bars: Option<usize>,
+        market_ctx: Option<RuntimeMarketContext>,
+        initial_cash_override: Option<f64>,
+    ) -> Result<(), String>
+    where
+        S: ferro_trade::strategy::Strategy + Clone + Send + Sync + std::fmt::Debug + 'static,
+    {
+        Self::run_optimization_cycle_range_internal::<S>(
+            symbol,
+            strategy_id,
+            db,
+            config_path,
+            prospector_db_path,
+            dna_tx,
+            start_time,
+            end_time,
+            seed_dna,
+            validation_span_bars,
+            market_ctx,
+            initial_cash_override,
         ).await
     }
 
@@ -284,7 +320,7 @@ impl ProspectorRunner {
         end_time: i64,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, None, None
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, None, None, None
         ).await
     }
 
@@ -301,10 +337,11 @@ impl ProspectorRunner {
         validation_span_bars: Option<usize>,
     ) -> Result<(), String> {
         Self::run_optimization_cycle_range_internal::<HeliosStrategyV3>(
-            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, validation_span_bars, None
+            symbol, strategy_id, db, config_path, prospector_db_path, dna_tx, start_time, end_time, None, validation_span_bars, None, None
         ).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_optimization_cycle_range_internal<S>(
         symbol: &str,
         strategy_id: &str,
@@ -317,6 +354,7 @@ impl ProspectorRunner {
         seed_dna: Option<Vec<f64>>,
         validation_span_bars: Option<usize>,
         market_ctx: Option<RuntimeMarketContext>,
+        initial_cash_override: Option<f64>,
     ) -> Result<(), String>
     where
         S: ferro_trade::strategy::Strategy + Clone + Send + Sync + std::fmt::Debug + 'static,
@@ -382,6 +420,7 @@ impl ProspectorRunner {
             .and_then(|c| c.taker_fee_rate)
             .filter(|v| v.is_finite() && *v >= 0.0)
             .unwrap_or(account_cfg.commission_rate);
+        let effective_initial_cash = Self::resolve_effective_initial_cash(account_cfg.initial_cash, initial_cash_override);
         let effective_spread = Self::compute_effective_spread(market_ctx);
 
         // 2. Dựng thẳng `train_raw_cache` từ slice `&candles[..split_idx]` (Zero-Clone `Vec<Candle>`)
@@ -420,7 +459,7 @@ impl ProspectorRunner {
             }
             let mut builder = BacktestBuilder::new()
                 .raw_data(train_raw_cache)
-                .cash(account.initial_cash)
+                .cash(effective_initial_cash)
                 .commission(effective_commission)
                 .spread(effective_spread)
                 .margin(effective_margin_rate)
@@ -557,7 +596,7 @@ impl ProspectorRunner {
 
             let eval_start_bar = validation_slice.len().saturating_sub(val_span_bars);
             let mut wfe_cfg = crate::models::config::EngineConfig::default();
-            wfe_cfg.initial_cash = account_cfg.initial_cash;
+            wfe_cfg.initial_cash = effective_initial_cash;
             wfe_cfg.commission_rate = effective_commission;
             wfe_cfg.spread = effective_spread;
             wfe_cfg.trading_leverage = leverage;
@@ -642,7 +681,7 @@ impl ProspectorRunner {
             if let Some(dna) = champion.dna {
                 // 📊 [TELEMETRY]: In-Sample Playbook Breakdown của riêng 1 Winner được duyệt (1 lần / chu kỳ, 0-cost trong GA)
                 let mut is_cfg = crate::models::config::EngineConfig::default();
-                is_cfg.initial_cash = account_cfg.initial_cash;
+                is_cfg.initial_cash = effective_initial_cash;
                 is_cfg.commission_rate = effective_commission;
                 is_cfg.spread = effective_spread;
                 is_cfg.trading_leverage = leverage;
@@ -871,6 +910,15 @@ impl ProspectorRunner {
             2.0
         };
         val_ret / (val_dd.abs() + smooth)
+    }
+
+    /// Giải quyết vốn khởi tạo thực tế: ưu tiên `override_cash` hợp lệ (`> 0` & hữu hạn),
+    /// ngược lại dùng `config_cash` từ `helios_optimizer_config.json`.
+    #[inline]
+    pub fn resolve_effective_initial_cash(config_cash: f64, override_cash: Option<f64>) -> f64 {
+        override_cash
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(config_cash)
     }
 
     /// [Phase 4.1-Fix] Tính `effective_spread` thống nhất và công bằng 100% với `PaperTrader`:
@@ -1724,5 +1772,14 @@ mod tests {
 
         // Dữ liệu ngắn (< val_span + 1 ngày) -> None (bỏ qua WFE an toàn)
         assert_eq!(ProspectorRunner::compute_wfe_split_idx(val_span + 100, val_span, bars_per_day), None);
+    }
+
+    #[test]
+    fn test_resolve_effective_initial_cash_uses_valid_override_and_fallbacks() {
+        assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(5000.0)) - 5000.0).abs() < 1e-12);
+        assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, None) - 60.0).abs() < 1e-12);
+        assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(0.0)) - 60.0).abs() < 1e-12);
+        assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(-100.0)) - 60.0).abs() < 1e-12);
+        assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(f64::NAN)) - 60.0).abs() < 1e-12);
     }
 }

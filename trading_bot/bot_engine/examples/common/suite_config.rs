@@ -12,8 +12,8 @@ use bot_engine::execution::paper_trader::{ExitReason, PaperTradeRecord, Position
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MarketKind {
-    #[serde(alias = "binance_futures")]
-    Futures,
+    #[serde(rename = "crypto_futures", alias = "futures", alias = "binance_futures")]
+    CryptoFutures,
     #[serde(alias = "forex")]
     ForexCtrader,
     #[serde(alias = "stocks")]
@@ -23,14 +23,26 @@ pub enum MarketKind {
 impl MarketKind {
     pub fn folder_slug(self) -> &'static str {
         match self {
-            Self::Futures => "futures",
+            Self::CryptoFutures => "crypto_futures",
             Self::ForexCtrader => "forex_ctrader",
             Self::Stock => "stock",
         }
     }
 
     pub fn is_supported(self) -> bool {
-        matches!(self, Self::Futures)
+        matches!(self, Self::CryptoFutures | Self::ForexCtrader)
+    }
+
+    pub fn parse_cli_token(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "crypto_futures" | "futures" | "binance_futures" | "crypto" => Ok(Self::CryptoFutures),
+            "forex_ctrader" | "forex" | "fx" | "ctrader" => Ok(Self::ForexCtrader),
+            "stock" | "stocks" => Ok(Self::Stock),
+            other => Err(format!(
+                "--market khong hop le: '{}' (ho tro: crypto_futures, forex_ctrader)",
+                other
+            )),
+        }
     }
 }
 
@@ -139,9 +151,38 @@ pub struct SuiteCaseConfig {
     pub regimes: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MarketSuiteDefaults {
+    pub strategy_id: Option<String>,
+    pub total_fetch_days: Option<i64>,
+    pub train_window_days: Option<i64>,
+    pub validation_span_days: Option<i64>,
+    pub reopt_interval_mins: Option<i64>,
+    pub backtest_interval_mins: Option<i64>,
+    pub mode: Option<SuiteMode>,
+    pub enable_diag_eval: Option<bool>,
+    pub enable_paper_trade: Option<bool>,
+    pub initial_cash: Option<f64>,
+    pub leverage: Option<f64>,
+    pub risk_per_trade_pct: Option<f64>,
+    pub max_capital_fraction: Option<f64>,
+    pub commission_rate: Option<f64>,
+    pub fractional_unit: Option<f64>,
+    pub buffer_padding_bars: Option<usize>,
+    pub weight_limit: Option<u32>,
+    pub channel_capacity: Option<usize>,
+    pub scanners: Option<String>,
+    pub regimes: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SuiteConfigFile {
     pub suite_name: String,
+    #[serde(default)]
+    pub market_enabled: HashMap<MarketKind, bool>,
+    #[serde(default)]
+    pub market_defaults: HashMap<MarketKind, MarketSuiteDefaults>,
     #[serde(default)]
     pub defaults: SuiteDefaults,
     pub cases: Vec<SuiteCaseConfig>,
@@ -186,7 +227,7 @@ impl ResolvedCaseConfig {
             id: None,
             folder_name: "ETHUSDT".to_string(),
             storage_stem: d.strategy_id.clone(),
-            market: MarketKind::Futures,
+            market: MarketKind::CryptoFutures,
             symbol: "ETHUSDT".to_string(),
             notes: Some("Standalone single case".to_string()),
             strategy_id: d.strategy_id,
@@ -310,6 +351,7 @@ pub struct SuiteCliOverrides {
     pub enable_diag_eval: Option<bool>,
     pub scanners: Option<String>,
     pub regimes: Option<String>,
+    pub only_markets: Option<Vec<MarketKind>>,
     pub only_symbols: Option<Vec<String>>,
 }
 
@@ -350,6 +392,13 @@ pub fn resolve_enabled_cases(
     let mut filtered: Vec<(usize, &SuiteCaseConfig)> = Vec::new();
     for (idx, c) in suite.cases.iter().enumerate() {
         if !c.enabled {
+            continue;
+        }
+        if let Some(ref allow_markets) = overrides.only_markets {
+            if !allow_markets.contains(&c.market) {
+                continue;
+            }
+        } else if !suite.market_enabled.get(&c.market).copied().unwrap_or(true) {
             continue;
         }
         let sym_upper = c.symbol.trim().to_ascii_uppercase();
@@ -401,6 +450,7 @@ pub fn resolve_enabled_cases(
             folder_name
         );
 
+        let md = suite.market_defaults.get(&c.market);
         let item = ResolvedCaseConfig {
             case_index,
             id: c.id.clone(),
@@ -409,39 +459,93 @@ pub fn resolve_enabled_cases(
             market: c.market,
             symbol,
             notes: c.notes.clone(),
-            strategy_id: c.strategy_id.clone().unwrap_or_else(|| d.strategy_id.clone()),
-            total_fetch_days: c.total_fetch_days.unwrap_or(d.total_fetch_days),
-            train_window_days: c.train_window_days.unwrap_or(d.train_window_days),
-            validation_span_days: c.validation_span_days.unwrap_or(d.validation_span_days),
+            strategy_id: c
+                .strategy_id
+                .clone()
+                .or_else(|| md.and_then(|m| m.strategy_id.clone()))
+                .unwrap_or_else(|| d.strategy_id.clone()),
+            total_fetch_days: c
+                .total_fetch_days
+                .or_else(|| md.and_then(|m| m.total_fetch_days))
+                .unwrap_or(d.total_fetch_days),
+            train_window_days: c
+                .train_window_days
+                .or_else(|| md.and_then(|m| m.train_window_days))
+                .unwrap_or(d.train_window_days),
+            validation_span_days: c
+                .validation_span_days
+                .or_else(|| md.and_then(|m| m.validation_span_days))
+                .unwrap_or(d.validation_span_days),
             reopt_interval_mins: overrides
                 .reopt_interval_mins
                 .or(c.reopt_interval_mins)
+                .or_else(|| md.and_then(|m| m.reopt_interval_mins))
                 .unwrap_or(d.reopt_interval_mins),
-            backtest_interval_mins: c.backtest_interval_mins.unwrap_or(d.backtest_interval_mins),
-            mode: overrides.mode.or(c.mode).unwrap_or(d.mode),
+            backtest_interval_mins: c
+                .backtest_interval_mins
+                .or_else(|| md.and_then(|m| m.backtest_interval_mins))
+                .unwrap_or(d.backtest_interval_mins),
+            mode: overrides
+                .mode
+                .or(c.mode)
+                .or_else(|| md.and_then(|m| m.mode))
+                .unwrap_or(d.mode),
             enable_diag_eval: overrides
                 .enable_diag_eval
                 .or(c.enable_diag_eval)
+                .or_else(|| md.and_then(|m| m.enable_diag_eval))
                 .unwrap_or(d.enable_diag_eval),
-            enable_paper_trade: c.enable_paper_trade.unwrap_or(d.enable_paper_trade),
-            initial_cash: c.initial_cash.unwrap_or(d.initial_cash),
-            leverage: c.leverage.unwrap_or(d.leverage),
-            risk_per_trade_pct: c.risk_per_trade_pct.unwrap_or(d.risk_per_trade_pct),
-            max_capital_fraction: c.max_capital_fraction.unwrap_or(d.max_capital_fraction),
-            commission_rate: c.commission_rate.unwrap_or(d.commission_rate),
-            fractional_unit: c.fractional_unit.unwrap_or(d.fractional_unit),
-            buffer_padding_bars: c.buffer_padding_bars.unwrap_or(d.buffer_padding_bars),
-            weight_limit: c.weight_limit.unwrap_or(d.weight_limit),
-            channel_capacity: c.channel_capacity.unwrap_or(d.channel_capacity),
+            enable_paper_trade: c
+                .enable_paper_trade
+                .or_else(|| md.and_then(|m| m.enable_paper_trade))
+                .unwrap_or(d.enable_paper_trade),
+            initial_cash: c
+                .initial_cash
+                .or_else(|| md.and_then(|m| m.initial_cash))
+                .unwrap_or(d.initial_cash),
+            leverage: c
+                .leverage
+                .or_else(|| md.and_then(|m| m.leverage))
+                .unwrap_or(d.leverage),
+            risk_per_trade_pct: c
+                .risk_per_trade_pct
+                .or_else(|| md.and_then(|m| m.risk_per_trade_pct))
+                .unwrap_or(d.risk_per_trade_pct),
+            max_capital_fraction: c
+                .max_capital_fraction
+                .or_else(|| md.and_then(|m| m.max_capital_fraction))
+                .unwrap_or(d.max_capital_fraction),
+            commission_rate: c
+                .commission_rate
+                .or_else(|| md.and_then(|m| m.commission_rate))
+                .unwrap_or(d.commission_rate),
+            fractional_unit: c
+                .fractional_unit
+                .or_else(|| md.and_then(|m| m.fractional_unit))
+                .unwrap_or(d.fractional_unit),
+            buffer_padding_bars: c
+                .buffer_padding_bars
+                .or_else(|| md.and_then(|m| m.buffer_padding_bars))
+                .unwrap_or(d.buffer_padding_bars),
+            weight_limit: c
+                .weight_limit
+                .or_else(|| md.and_then(|m| m.weight_limit))
+                .unwrap_or(d.weight_limit),
+            channel_capacity: c
+                .channel_capacity
+                .or_else(|| md.and_then(|m| m.channel_capacity))
+                .unwrap_or(d.channel_capacity),
             scanners: overrides
                 .scanners
                 .clone()
                 .or_else(|| c.scanners.clone())
+                .or_else(|| md.and_then(|m| m.scanners.clone()))
                 .unwrap_or_else(|| d.scanners.clone()),
             regimes: overrides
                 .regimes
                 .clone()
                 .or_else(|| c.regimes.clone())
+                .or_else(|| md.and_then(|m| m.regimes.clone()))
                 .unwrap_or_else(|| d.regimes.clone()),
         };
 

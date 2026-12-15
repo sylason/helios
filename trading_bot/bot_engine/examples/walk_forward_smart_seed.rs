@@ -39,6 +39,8 @@ use helios::config::HeliosConfigV3;
 use helios::strategy::HeliosStrategyV3;
 use helios::telemetry::{format_active_dna_log_lines, resolve_active_dna_fields, ActiveDnaField};
 
+#[path = "common/ctrader_client.rs"]
+mod ctrader_client;
 #[path = "common/mod.rs"]
 mod common;
 #[path = "common/suite_config.rs"]
@@ -47,7 +49,7 @@ mod suite_config;
 use suite_config::{
     build_case_summary_report, build_failed_case_report, format_suite_scorecard_lines,
     resolve_enabled_cases, resolve_example_path, resolve_examples_root, CaseSummaryReport,
-    ResolvedCaseConfig, SuiteCliOverrides, SuiteConfigFile, SuiteMode,
+    MarketKind, ResolvedCaseConfig, SuiteCliOverrides, SuiteConfigFile, SuiteMode,
 };
 
 const DEFAULT_SUITE_REL_PATH: &str = "examples/suites/suite_quick.json";
@@ -196,12 +198,35 @@ fn parse_bool_flag(raw: &str) -> Option<bool> {
     }
 }
 
+fn parse_markets_list(raw: &str) -> Result<Vec<MarketKind>, String> {
+    let mut markets = Vec::new();
+    for part in raw.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mk = MarketKind::parse_cli_token(trimmed)?;
+        if !markets.contains(&mk) {
+            markets.push(mk);
+        }
+    }
+    if markets.is_empty() {
+        return Err("--market không được rỗng".to_string());
+    }
+    Ok(markets)
+}
+
 fn parse_cli_launch_command_from<I, S>(args_iter: I) -> Result<CliLaunchCommand, String>
 where
     I: IntoIterator<Item = S>,
     S: Into<String>,
 {
     let mut overrides = SuiteCliOverrides::default();
+    if let Ok(raw) = std::env::var("WF_MARKETS") {
+        if !raw.trim().is_empty() {
+            overrides.only_markets = Some(parse_markets_list(&raw)?);
+        }
+    }
     if let Ok(raw) = std::env::var("REOPT_INTERVAL_MINS") {
         if let Ok(parsed) = raw.trim().parse::<i64>() {
             if parsed > 0 {
@@ -290,6 +315,12 @@ where
             }
         } else if let Some(val) = arg.strip_prefix("--only=") {
             overrides.only_symbols = Some(val.split(',').map(|s| s.trim().to_string()).collect());
+        } else if arg == "--market" || arg == "--markets" {
+            if let Some(val) = args.next() {
+                overrides.only_markets = Some(parse_markets_list(&val)?);
+            }
+        } else if let Some(val) = arg.strip_prefix("--market=").or_else(|| arg.strip_prefix("--markets=")) {
+            overrides.only_markets = Some(parse_markets_list(val)?);
         } else if arg == "--scanners" {
             if let Some(val) = args.next() {
                 overrides.scanners = Some(val);
@@ -330,6 +361,16 @@ where
 
     if single_mode {
         let mut cfg = ResolvedCaseConfig::standalone_default();
+        if let Some(first_mkt) = overrides.only_markets.as_ref().and_then(|v| v.first()).copied() {
+            cfg.market = first_mkt;
+            if first_mkt == MarketKind::ForexCtrader {
+                cfg.symbol = "EURUSD".to_string();
+                cfg.folder_name = "EURUSD".to_string();
+                cfg.initial_cash = 5000.0;
+                cfg.commission_rate = 0.000035;
+                cfg.fractional_unit = 0.01;
+            }
+        }
         if let Some(m) = overrides.mode {
             cfg.mode = m;
         }
@@ -735,7 +776,7 @@ async fn run_fast_chunked_oos(
                 None
             };
 
-            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_for_strategy::<IsolatedHeliosStrategy>(
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_for_strategy_with_cash::<IsolatedHeliosStrategy>(
                 &cfg.symbol,
                 &cfg.strategy_id,
                 db_store.clone(),
@@ -747,6 +788,7 @@ async fn run_fast_chunked_oos(
                 rank1_seed_dna,
                 Some(validation_span_bars),
                 Some(shared_market_ctx),
+                Some(cfg.initial_cash),
             )
             .await
             {
@@ -1000,7 +1042,7 @@ async fn run_parity_actor_oos(
                 None
             };
 
-            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_for_strategy::<IsolatedHeliosStrategy>(
+            if let Err(e) = ProspectorRunner::run_optimization_cycle_range_for_strategy_with_cash::<IsolatedHeliosStrategy>(
                 &cfg.symbol,
                 &cfg.strategy_id,
                 db_store.clone(),
@@ -1012,6 +1054,7 @@ async fn run_parity_actor_oos(
                 rank1_seed_dna,
                 Some(validation_span_bars),
                 Some(shared_market_ctx),
+                Some(cfg.initial_cash),
             )
             .await
             {
@@ -1100,15 +1143,9 @@ async fn run_single_case(
         cfg.backtest_interval_mins, cfg.enable_diag_eval
     );
     info!(
-        "   💰 [ACCOUNT] Initial Cash: ${:.2} | Leverage: {:.0}x | Comm: {:.4}",
+        "   💰 [ACCOUNT] Initial Cash: ${:.2} | Leverage: {:.0}x | Comm: {:.6}",
         cfg.initial_cash, cfg.leverage, cfg.commission_rate
     );
-    if (cfg.initial_cash - 60.0).abs() > 1e-6 {
-        warn!(
-            "⚠️ [PARITY WARNING] Case {} đặt initial_cash={:.2}, nhưng ProspectorRunner hiện đọc initial_cash từ helios_optimizer_config.json (60.0).",
-            cfg.symbol, cfg.initial_cash
-        );
-    }
     info!(
         "   🧠 [MEMORY] Max Live Candles: {} (Đảm bảo 50+ nến MTF 4h)",
         train_window_bars
@@ -1123,11 +1160,57 @@ async fn run_single_case(
     let db_file_path = storage_dir.join(format!("{}.db", cfg.storage_stem));
     let (db_store, monitor) = common::setup_sqlite_and_monitor_at(&db_file_path, cfg.weight_limit)?;
 
-    // 3. Nạp dữ liệu lịch sử N ngày
-    info!("📥 [Data Ingestion] Đang đồng bộ dữ liệu {} ngày cho {} từ Binance...", cfg.total_fetch_days, cfg.symbol);
-    let syncer = InitialSync::new(db_store.clone(), monitor);
-    let _ = syncer.ensure_history(&cfg.symbol, cfg.total_fetch_days).await;
-    let _ = syncer.fill_gap(&cfg.symbol, cfg.total_fetch_days).await;
+    // 3. Nạp dữ liệu lịch sử N ngày & AssetSpec theo từng Market (Binance Crypto Futures vs Spotware cTrader Forex)
+    let asset_spec = match cfg.market {
+        MarketKind::CryptoFutures => {
+            info!(
+                "📥 [Data Ingestion] Đang đồng bộ dữ liệu {} ngày cho {} từ Binance...",
+                cfg.total_fetch_days, cfg.symbol
+            );
+            let syncer = InitialSync::new(db_store.clone(), monitor);
+            let _ = syncer.ensure_history(&cfg.symbol, cfg.total_fetch_days).await;
+            let _ = syncer.fill_gap(&cfg.symbol, cfg.total_fetch_days).await;
+            syncer.fetch_asset_spec(&cfg.symbol).await.map_err(|e| {
+                error!("❌ [FAIL-CLOSED] Không thể tải AssetSpec cho {} từ Binance: {}", cfg.symbol, e);
+                e
+            })?
+        }
+        MarketKind::ForexCtrader => {
+            info!(
+                "📥 [Data Ingestion] Đang đồng bộ dữ liệu {} ngày cho {} từ cTrader Open API...",
+                cfg.total_fetch_days, cfg.symbol
+            );
+            let ctrader_cfg = ctrader_client::CtraderConfig::from_env().map_err(|e| {
+                error!("❌ [FAIL-CLOSED] Thiếu cấu hình cTrader: {}", e);
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, e)
+            })?;
+            let mut fx_client = ctrader_client::CtraderHistoricalClient::connect_and_auth(ctrader_cfg)
+                .await
+                .map_err(|e| {
+                    error!("❌ [FAIL-CLOSED] Lỗi kết nối/xác thực cTrader: {}", e);
+                    std::io::Error::other(e)
+                })?;
+            fx_client
+                .sync_forex_case(
+                    db_store.as_ref(),
+                    &cfg.symbol,
+                    cfg.total_fetch_days,
+                    cfg.commission_rate,
+                )
+                .await
+                .map_err(|e| {
+                    error!("❌ [FAIL-CLOSED] Lỗi tải lịch sử/AssetSpec Forex cho {}: {}", cfg.symbol, e);
+                    std::io::Error::other(e)
+                })?
+        }
+        MarketKind::Stock => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                format!("Market '{}' chưa được hỗ trợ trong walk_forward_smart_seed", cfg.market.folder_slug()),
+            )
+            .into());
+        }
+    };
 
     // 4. Lấy toàn bộ dải nến lịch sử vào RAM 1 lần duy nhất
     let candles = db_store.get_candles_by_range(&cfg.symbol, 0, i64::MAX).await?;
@@ -1152,11 +1235,7 @@ async fn run_single_case(
         .to_string();
     info!("📊 [Data Summary] Tổng số nến: {} | Từ {} -> Đến {}", candles.len(), start_date_str, end_date_str);
 
-    // 5. TẢI ASSETSPEC TỪ SÀN & DỰNG 1 RUNTIME CONTEXT DUY NHẤT (Fail-Closed)
-    let asset_spec = syncer.fetch_asset_spec(&cfg.symbol).await.map_err(|e| {
-        error!("❌ [FAIL-CLOSED] Không thể tải AssetSpec cho {} từ Binance: {}", cfg.symbol, e);
-        e
-    })?;
+    // 5. DỰNG 1 RUNTIME CONTEXT DUY NHẤT TỪ ASSETSPEC (Fail-Closed)
     let ref_price = candles.last().map(|c| c.close).unwrap_or(0.0);
     let dynamic_min_order_usd =
         asset_spec.min_effective_order_usd(ref_price, cfg.leverage, Some(cfg.commission_rate));
@@ -1215,7 +1294,7 @@ async fn run_single_case(
     let config_path = common::resolve_strategy_config_path("helios");
     let (dna_tx, dna_rx) = tokio::sync::watch::channel(DnaChannelState::Pending);
 
-    ProspectorRunner::run_optimization_cycle_range_for_strategy::<IsolatedHeliosStrategy>(
+    ProspectorRunner::run_optimization_cycle_range_for_strategy_with_cash::<IsolatedHeliosStrategy>(
         &cfg.symbol,
         &cfg.strategy_id,
         db_store.clone(),
@@ -1227,6 +1306,7 @@ async fn run_single_case(
         None,
         Some(validation_span_bars),
         Some(shared_market_ctx),
+        Some(cfg.initial_cash),
     )
     .await?;
 
@@ -1579,15 +1659,34 @@ mod tests {
             let cfg: SuiteConfigFile = serde_json::from_str(&raw).unwrap();
             let cases = resolve_enabled_cases(&cfg, "run_test", &SuiteCliOverrides::default()).unwrap();
 
-            assert_eq!(cases.len(), 3, "{}: phải bật đúng 3 asset (bỏ qua forex disabled)", rel);
+            assert_eq!(cases.len(), 3, "{}: mặc định chỉ bật 3 crypto_futures (forex_ctrader tắt trong market_enabled)", rel);
             assert_eq!(cases[0].symbol, "ETHUSDT");
             assert_eq!(cases[1].symbol, "ADAUSDT");
             assert_eq!(cases[2].symbol, "WIFUSDT");
+            assert_eq!(cases[0].market, MarketKind::CryptoFutures);
             assert_eq!(cases[0].folder_name, "ETHUSDT");
             assert_eq!(cases[1].folder_name, "ADAUSDT");
             assert_eq!(cases[2].folder_name, "WIFUSDT");
             assert_eq!(cases[0].train_window_days, 40);
             assert_eq!(cases[0].train_window_bars(), 40 * 24 * 60);
+
+            // Bật riêng Forex qua CLI --market forex -> trả đủ EURUSD, GBPUSD, GBPJPY với market_defaults ($5,000, 20x)
+            let fx_overrides = SuiteCliOverrides {
+                only_markets: Some(vec![MarketKind::ForexCtrader]),
+                ..Default::default()
+            };
+            let fx_cases = resolve_enabled_cases(&cfg, "run_fx", &fx_overrides).unwrap();
+            assert_eq!(fx_cases.len(), 3, "{}: phải bật đúng 3 cặp Forex Thượng-Trung-Hạ", rel);
+            assert_eq!(fx_cases[0].symbol, "EURUSD");
+            assert_eq!(fx_cases[1].symbol, "GBPUSD");
+            assert_eq!(fx_cases[2].symbol, "GBPJPY");
+            for fc in &fx_cases {
+                assert_eq!(fc.market, MarketKind::ForexCtrader);
+                assert!((fc.initial_cash - 5000.0).abs() < 1e-12);
+                assert!((fc.leverage - 20.0).abs() < 1e-12);
+                assert!((fc.commission_rate - 0.000035).abs() < 1e-12);
+                assert!((fc.fractional_unit - 0.01).abs() < 1e-12);
+            }
         }
     }
 
@@ -1601,13 +1700,15 @@ mod tests {
                 "leverage": 20.0
             },
             "cases": [
-                { "enabled": true, "id": "lev20", "market": "futures", "symbol": "ethusdt" },
+                { "enabled": true, "id": "lev20", "market": "crypto_futures", "symbol": "ethusdt" },
                 { "enabled": true, "id": "lev50", "market": "futures", "symbol": "ETHUSDT", "leverage": 50.0, "mode": "parity_actor" }
             ]
         }"#;
         let parsed: SuiteConfigFile = serde_json::from_str(json).unwrap();
         let resolved = resolve_enabled_cases(&parsed, "run_dup", &SuiteCliOverrides::default()).unwrap();
         assert_eq!(resolved.len(), 2);
+        assert_eq!(resolved[0].market, MarketKind::CryptoFutures);
+        assert_eq!(resolved[1].market, MarketKind::CryptoFutures);
         assert_eq!(resolved[0].folder_name, "ETHUSDT__lev20");
         assert_eq!(resolved[1].folder_name, "ETHUSDT__lev50");
         assert!((resolved[0].leverage - 20.0).abs() < 1e-12);
@@ -1619,15 +1720,15 @@ mod tests {
     #[test]
     fn test_unsupported_enabled_market_fails_closed() {
         let json = r#"{
-            "suite_name": "fx_test",
+            "suite_name": "stock_test",
             "defaults": { "total_fetch_days": 50, "train_window_days": 40 },
             "cases": [
-                { "enabled": true, "market": "forex_ctrader", "symbol": "EURUSD" }
+                { "enabled": true, "market": "stock", "symbol": "AAPL" }
             ]
         }"#;
         let parsed: SuiteConfigFile = serde_json::from_str(json).unwrap();
-        let err = resolve_enabled_cases(&parsed, "run_fx", &SuiteCliOverrides::default()).unwrap_err();
-        assert!(err.contains("forex_ctrader"), "Phải Fail-Closed báo rõ market chưa hỗ trợ: {}", err);
+        let err = resolve_enabled_cases(&parsed, "run_stock", &SuiteCliOverrides::default()).unwrap_err();
+        assert!(err.contains("stock"), "Phải Fail-Closed báo rõ market chưa hỗ trợ: {}", err);
     }
 
     #[test]
@@ -1636,7 +1737,7 @@ mod tests {
             "--worker-case",
             "tmp/case.json",
             "--log-dir",
-            "logs/run_1/futures/ETHUSDT",
+            "logs/run_1/crypto_futures/ETHUSDT",
         ])
         .unwrap();
         assert!(matches!(worker_cmd, CliLaunchCommand::Worker { .. }));
@@ -1644,8 +1745,10 @@ mod tests {
         let suite_cmd = parse_cli_launch_command_from([
             "--suite",
             "examples/suites/suite_full.json",
+            "--market",
+            "crypto_futures,forex",
             "--only",
-            "ETHUSDT,WIFUSDT",
+            "ETHUSDT,EURUSD,GBPJPY",
             "--dry-run",
         ])
         .unwrap();
@@ -1653,8 +1756,12 @@ mod tests {
             CliLaunchCommand::Suite { overrides, dry_run, .. } => {
                 assert!(dry_run);
                 assert_eq!(
+                    overrides.only_markets,
+                    Some(vec![MarketKind::CryptoFutures, MarketKind::ForexCtrader])
+                );
+                assert_eq!(
                     overrides.only_symbols,
-                    Some(vec!["ETHUSDT".to_string(), "WIFUSDT".to_string()])
+                    Some(vec!["ETHUSDT".to_string(), "EURUSD".to_string(), "GBPJPY".to_string()])
                 );
             }
             other => panic!("Expected Suite cmd, got {:?}", other),

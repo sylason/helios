@@ -161,6 +161,34 @@ impl PaperTrader {
         });
     }
 
+    /// Quy đổi `1 đơn vị vị thế (coin / lot) * chênh lệch giá` sang tiền tệ ví tài khoản (USD).
+    /// Crypto: `contract_size = 1.0, quote_to_account_rate = 1.0`.
+    /// Forex/CFD (`EURUSD`, `GBPJPY`): `contract_size = 100_000.0, quote_to_account_rate = tỷ giá quote -> USD`.
+    #[inline]
+    fn position_value_multiplier(&self) -> f64 {
+        let cs = self.asset_spec.contract_size;
+        let rate = self.asset_spec.quote_to_account_rate;
+        if cs.is_finite() && cs > 0.0 && rate.is_finite() && rate > 0.0 {
+            let mult = cs * rate;
+            if mult.is_finite() && mult > 0.0 {
+                return mult;
+            }
+        }
+        0.0
+    }
+
+    /// Giá trị danh nghĩa (notional) theo tiền tệ ví tài khoản tại mức giá `price`.
+    #[inline]
+    fn position_notional_at(&self, price: f64) -> f64 {
+        price * self.position_size * self.position_value_multiplier()
+    }
+
+    /// Ký quỹ (margin) ban đầu theo tiền tệ ví tài khoản tại `entry_price`.
+    #[inline]
+    fn position_margin_used(&self) -> f64 {
+        self.position_notional_at(self.entry_price) / self.leverage.max(1.0)
+    }
+
     /// Cập nhật PnL nếu có vị thế đang mở (Unrealized PnL)
     pub fn get_unrealized_pnl(&self, current_price: f64) -> f64 {
         if self.position_type == PositionType::None {
@@ -173,7 +201,7 @@ impl PaperTrader {
             self.entry_price - current_price
         };
 
-        price_diff * self.position_size
+        price_diff * self.position_size * self.position_value_multiplier()
     }
 
     /// Tính toán vốn hiện tại (Bao gồm Unrealized PnL)
@@ -258,7 +286,7 @@ impl PaperTrader {
         }
 
         let pnl = self.get_unrealized_pnl(current_price);
-        let exit_value = current_price * self.position_size;
+        let exit_value = self.position_notional_at(current_price);
         let exit_commission = exit_value * self.commission_rate;
         let old_position = self.position_type.clone();
         
@@ -267,7 +295,7 @@ impl PaperTrader {
         let total_commission = self.entry_commission + exit_commission;
         let net_pnl_trade = pnl - total_commission; // Net PnL hoàn chỉnh cả 2 chiều để lưu record
 
-        let margin_used = (self.entry_price * self.position_size) / self.leverage;
+        let margin_used = self.position_margin_used();
         let pnl_pct = if margin_used > 0.0 { (net_pnl_trade / margin_used) * 100.0 } else { 0.0 };
 
         // Cập nhật Equity & Thống kê tích lũy toàn bộ thời gian
@@ -416,7 +444,7 @@ impl PaperTrader {
             return;
         }
         let u_pnl = self.get_unrealized_pnl(current_price);
-        let margin_used = (self.entry_price * self.position_size) / self.leverage;
+        let margin_used = self.position_margin_used();
         let u_pnl_pct = if margin_used > 0.0 { (u_pnl / margin_used) * 100.0 } else { 0.0 };
         let pos_str = match self.position_type {
             PositionType::Long => "LONG ",
@@ -614,7 +642,7 @@ impl PaperTrader {
             }
         };
 
-        let trade_value = prep.qty * prep.exec_price * self.asset_spec.contract_size * self.asset_spec.quote_to_account_rate;
+        let trade_value = prep.qty * prep.exec_price * self.position_value_multiplier();
         let commission = trade_value * self.commission_rate;
         self.entry_commission = commission;
         
@@ -650,7 +678,7 @@ impl PaperTrader {
             .map(helios::telemetry::format_adaptive_price)
             .unwrap_or_else(|| "None".to_string());
         let tag_display = self.opening_playbook_tag.as_deref().unwrap_or("NORMAL");
-        let margin_used = trade_value / self.leverage.max(1.0);
+        let margin_used = self.position_margin_used();
         let margin_pct = if self.equity > 0.0 {
             (margin_used / self.equity) * 100.0
         } else {
@@ -1657,6 +1685,123 @@ mod tests {
         // Nếu mở ở bar 10 và đóng ở bar 737 (cách 727 bars) nhưng exit_bar nhỏ hơn không thể tạo bar_diff đúng:
         // vẫn phải ra đúng 2,198 theo duration! Và nếu timestamp bằng nhau (mock unit test không dùng ts), fallback bar_diff.
         assert_eq!(trader.compute_bars_held(trader.entry_timestamp, 705), 5);
+    }
+
+    #[test]
+    fn test_paper_trader_forex_eurusd_contract_size_pnl_commission_roe() {
+        use crate::models::asset_key::{AssetKey, ConnectorType, MarketType};
+        use crate::models::asset_spec::TradingStatus;
+
+        let spec = AssetSpec {
+            asset_key: AssetKey::new("demo", ConnectorType::CTraderOpenApi, MarketType::ForexCfd, "demo_fx", "EURUSD"),
+            status: TradingStatus::Trading,
+            tick_size: 0.00001,
+            step_size: 0.01,
+            min_qty: 0.01,
+            max_qty: 100.0,
+            min_notional: 0.0,
+            contract_size: 100_000.0,
+            quote_to_account_rate: 1.0,
+            price_precision: 5,
+            qty_precision: 2,
+            is_exchange_synced: true,
+            ..Default::default()
+        };
+        let mut trader = PaperTrader::new_with_spec("EURUSD".to_string(), 5000.0, 0.000035, spec);
+        trader.leverage = 20.0;
+
+        // Budget margin 10% ($500) @ 20x -> ~10,000 USD notional -> 0.09 lot @ 1.10000 (= $9,900)
+        let outcome = trader
+            .process_action(
+                Action::Buy { size: 0.1, limit: None, stop: None, policy: None, tag: None },
+                1.10000,
+                1_765_000_000_000,
+                0,
+                None,
+            )
+            .unwrap();
+        assert_eq!(outcome, OrderExecutionOutcome::Executed);
+        assert!((trader.position_size - 0.09).abs() < 1e-8);
+
+        let entry_comm = 0.09 * 1.10000 * 100_000.0 * 0.000035;
+        assert!((trader.entry_commission - entry_comm).abs() < 1e-8);
+        assert!((trader.position_margin_used() - (9900.0 / 20.0)).abs() < 1e-8);
+
+        // +50 pips (+0.00500): uPnL phải là 0.005 * 0.09 * 100_000 = +45.00 USD (không phải 0.00045 USD)
+        let upnl = trader.get_unrealized_pnl(1.10500);
+        assert!((upnl - 45.0).abs() < 1e-6, "Expected +45.0 USD, got {}", upnl);
+
+        let _ = trader
+            .process_action(Action::CloseLongs { portion: 1.0 }, 1.10500, 1_765_000_300_000, 5, None)
+            .unwrap();
+        assert_eq!(trader.position_type, PositionType::None);
+
+        let exit_comm = 0.09 * 1.10500 * 100_000.0 * 0.000035;
+        let expected_net = 45.0 - entry_comm - exit_comm;
+        let expected_roe = (expected_net / (9900.0 / 20.0)) * 100.0;
+        let rec = &trader.closed_trades[0];
+        assert!((rec.net_pnl - expected_net).abs() < 1e-6);
+        assert!((rec.pnl_pct - expected_roe).abs() < 1e-6);
+        assert!((trader.equity - (5000.0 + expected_net)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_paper_trader_forex_gbpjpy_cross_quote_conversion() {
+        use crate::models::asset_key::{AssetKey, ConnectorType, MarketType};
+        use crate::models::asset_spec::TradingStatus;
+
+        let jpy_to_usd = 1.0 / 150.0;
+        let spec = AssetSpec {
+            asset_key: AssetKey::new("demo", ConnectorType::CTraderOpenApi, MarketType::ForexCfd, "demo_fx", "GBPJPY"),
+            status: TradingStatus::Trading,
+            tick_size: 0.001,
+            step_size: 0.01,
+            min_qty: 0.01,
+            max_qty: 100.0,
+            min_notional: 0.0,
+            contract_size: 100_000.0,
+            quote_to_account_rate: jpy_to_usd,
+            price_precision: 3,
+            qty_precision: 2,
+            is_exchange_synced: true,
+            ..Default::default()
+        };
+        let mut trader = PaperTrader::new_with_spec("GBPJPY".to_string(), 5000.0, 0.0004, spec);
+        trader.leverage = 20.0;
+
+        // 1 lot @ 195.0 JPY = 195 * 100_000 / 150 = $130,000 -> ~$10,000 budget => 0.07 lot ($9,100)
+        let outcome = trader
+            .process_action(
+                Action::Sell { size: 0.1, limit: None, stop: None, policy: None, tag: None },
+                195.000,
+                1_765_000_000_000,
+                0,
+                None,
+            )
+            .unwrap();
+        assert_eq!(outcome, OrderExecutionOutcome::Executed);
+        assert!((trader.position_size - 0.07).abs() < 1e-8);
+
+        let entry_notional = 0.07 * 195.000 * 100_000.0 * jpy_to_usd; // $9,100
+        let entry_comm = entry_notional * 0.0004; // $3.64
+        assert!((trader.entry_commission - entry_comm).abs() < 1e-6);
+
+        // Short giảm 1.000 JPY (195 -> 194): PnL = 1.0 * 0.07 * 100_000 / 150 = +46.666667 USD
+        let upnl = trader.get_unrealized_pnl(194.000);
+        let expected_gross = 1.0 * 0.07 * 100_000.0 * jpy_to_usd;
+        assert!((upnl - expected_gross).abs() < 1e-6, "Expected +46.6667 USD, got {}", upnl);
+
+        let _ = trader
+            .process_action(Action::CloseShorts { portion: 1.0 }, 194.000, 1_765_000_300_000, 5, None)
+            .unwrap();
+
+        let exit_comm = (0.07 * 194.000 * 100_000.0 * jpy_to_usd) * 0.0004;
+        let expected_net = expected_gross - entry_comm - exit_comm;
+        let expected_roe = (expected_net / (entry_notional / 20.0)) * 100.0;
+        let rec = &trader.closed_trades[0];
+        assert!((rec.net_pnl - expected_net).abs() < 1e-6);
+        assert!((rec.pnl_pct - expected_roe).abs() < 1e-6);
+        assert!((trader.equity - (5000.0 + expected_net)).abs() < 1e-6);
     }
 }
 

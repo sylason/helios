@@ -1,5 +1,17 @@
 {
   "suite_name": "universal_quick_45d",
+  "market_enabled": {
+    "crypto_futures": true,
+    "forex_ctrader": false
+  },
+  "market_defaults": {
+    "forex_ctrader": {
+      "initial_cash": 5000.0,
+      "leverage": 20.0,
+      "commission_rate": 0.000035,
+      "fractional_unit": 0.01
+    }
+  },
   "defaults": {
     "strategy_id": "walk_forward_smart_seed",
     "total_fetch_days": 53,
@@ -25,27 +37,39 @@
   "cases": [
     {
       "enabled": true,
-      "market": "futures",
+      "market": "crypto_futures",
       "symbol": "ETHUSDT",
-      "notes": "Tier 1 - High Liquidity (~5.84B USD / 24h, MinNotional 20 USDT)"
+      "notes": "Crypto Thuong - High Liquidity (~5.84B USD / 24h, MinNotional 20 USDT)"
     },
     {
       "enabled": true,
-      "market": "futures",
+      "market": "crypto_futures",
       "symbol": "ADAUSDT",
-      "notes": "Tier 2 - Mid Liquidity (~72.2M USD / 24h, MinNotional 5 USDT)"
+      "notes": "Crypto Trung - Mid Liquidity (~72.2M USD / 24h, MinNotional 5 USDT)"
     },
     {
       "enabled": true,
-      "market": "futures",
+      "market": "crypto_futures",
       "symbol": "WIFUSDT",
-      "notes": "Tier 3 - Low Liquidity Memecoin (~7.39M USD / 24h, ~58 trades/m, MinNotional 5 USDT)"
+      "notes": "Crypto Ha - Low Liquidity Memecoin (~7.39M USD / 24h, MinNotional 5 USDT)"
     },
     {
-      "enabled": false,
+      "enabled": true,
       "market": "forex_ctrader",
       "symbol": "EURUSD",
-      "notes": "Placeholder Forex thanh khoan cao (cho adapter cTrader)"
+      "notes": "Forex Thuong - Major thanh khoan cao nhat, quote=USD"
+    },
+    {
+      "enabled": true,
+      "market": "forex_ctrader",
+      "symbol": "GBPUSD",
+      "notes": "Forex Trung - Major bien do manh hon EURUSD, quote=USD"
+    },
+    {
+      "enabled": true,
+      "market": "forex_ctrader",
+      "symbol": "GBPJPY",
+      "notes": "Forex Ha - Cross pair bien dong cao, quote=JPY (quy doi qua USDJPY)"
     }
   ]
 }
