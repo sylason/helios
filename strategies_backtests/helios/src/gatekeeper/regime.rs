@@ -38,69 +38,142 @@ pub fn resolve_directional_force(
     }
 }
 
-/// Phân loại `Trending` vs `MarketRegime::Neutral` + `TrendDirection` cho `Gatekeeper G-Clean 3` (Vòng 1, không có `RangeBound`):
-/// - Vào `Trending`: `er >= min_er && dir_force.abs() >= min_dir_force`.
-/// - Giữ `Trending` khi `*is_in_trending == true`:
-///   `er >= (1.0 - hyst_pct) * min_er && dir_force.abs() >= (1.0 - hyst_pct) * min_dir_force`
-///   với `hyst_pct = cfg.trend_hysteresis_pct.clamp(0.0, 0.35)`.
-/// - Hướng vĩ mô `TrendDirection` (`Neutral Deadband`):
-///   - Đạt ngưỡng + `dir_force > 0.0` -> `(MarketRegime::Trending, TrendDirection::Bullish)`.
-///   - Đạt ngưỡng + `dir_force < 0.0` -> `(MarketRegime::Trending, TrendDirection::Bearish)`.
-///   - Mọi trường hợp khác (bao gồm `dir_force == 0.0` hoặc trong Deadband) -> `(MarketRegime::Neutral, TrendDirection::Neutral)`.
-#[inline]
-pub fn classify_trending_or_neutral_with_state(
-    er: f64,
-    dir_force: f64,
-    cfg: &MacroRegimeConfig,
-    is_in_trending: &mut bool,
-) -> (MarketRegime, TrendDirection) {
-    if !er.is_finite() || er < 0.0 || !dir_force.is_finite() {
-        return (MarketRegime::DataAnomaly, TrendDirection::Neutral);
-    }
+/// Trạng thái máy hữu hạn 3 vùng (`Trending` / `RangeBound` / `Neutral`) kèm bộ đếm giữ pha `dwell_bars`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DwellRegimeState {
+    pub regime: MarketRegime,
+    pub dwell_bars: usize,
+}
 
-    // Sanitize ngưỡng config chống NaN/ngoài biên làm tê liệt phân loại
-    let min_er = if cfg.min_trending_er.is_finite() {
-        cfg.min_trending_er.clamp(0.0, 1.0)
-    } else {
-        0.35
-    };
-    let min_dir_force = if cfg.min_dir_force.is_finite() {
-        cfg.min_dir_force.clamp(0.0, 1.0)
-    } else {
-        0.20
-    };
-    let hyst_pct = if cfg.trend_hysteresis_pct.is_finite() {
-        cfg.trend_hysteresis_pct.clamp(0.0, 0.35)
-    } else {
-        0.15
-    };
-
-    let (eff_er, eff_dir_force) = if *is_in_trending {
-        let scale = 1.0 - hyst_pct;
-        (min_er * scale, min_dir_force * scale)
-    } else {
-        (min_er, min_dir_force)
-    };
-
-    if er >= eff_er && dir_force.abs() >= eff_dir_force {
-        if dir_force > 0.0 {
-            *is_in_trending = true;
-            (MarketRegime::Trending, TrendDirection::Bullish)
-        } else if dir_force < 0.0 {
-            *is_in_trending = true;
-            (MarketRegime::Trending, TrendDirection::Bearish)
-        } else {
-            *is_in_trending = false;
-            (MarketRegime::Neutral, TrendDirection::Neutral)
+impl Default for DwellRegimeState {
+    fn default() -> Self {
+        Self {
+            regime: MarketRegime::Neutral,
+            dwell_bars: 0,
         }
-    } else {
-        *is_in_trending = false;
-        (MarketRegime::Neutral, TrendDirection::Neutral)
     }
 }
 
-/// Phân loại chế độ thị trường vĩ mô khách quan (`G-Clean 3`: `Trending` vs `Neutral`, không `RangeBound` ở Vòng 1).
-/// Wrapper không trạng thái dùng cho unit test đơn lẻ; chuỗi liên hoàn dùng `PrecomputedGateSeries` để giữ Hysteresis.
+/// Phân loại 3 chế độ `G1_ER_Slope` + `3-State Dwell Hysteresis` từ `er` (có dấu `[-1, +1]`) và `slope_norm = (ef - es) / atr_mac`:
+/// - `Trending` entry: `same_sign && |er| >= min_trending_er && |slope_norm| >= min_dir_force`
+/// - `Trending` exit: `!same_sign || |er| < 0.60 * min_trending_er || |slope_norm| < 0.50 * min_dir_force`
+/// - `RangeBound` entry: `|er| <= er_r && |slope_norm| <= sl_r` với `er_r = ratio * min_er`, `sl_r = ratio * min_sl`
+/// - `RangeBound` exit: `|er| > 1.40 * er_r || |slope_norm| > 1.35 * sl_r`
+/// - Dải trung gian -> `MarketRegime::Neutral`.
+/// - Cổng giữ tối thiểu `min_dwell_bars` chống lật pha liên tục.
+/// - Nếu thiếu/NaN -> reset về `(MarketRegime::Neutral, TrendDirection::Neutral)`.
+#[inline]
+pub fn classify_g1_er_slope_from_slope_norm_with_dwell(
+    er: f64,
+    slope_norm: f64,
+    cfg: &MacroRegimeConfig,
+    state: &mut DwellRegimeState,
+    min_dwell_bars: usize,
+) -> (MarketRegime, TrendDirection) {
+    if !er.is_finite() || !slope_norm.is_finite() {
+        *state = DwellRegimeState::default();
+        return (MarketRegime::Neutral, TrendDirection::Neutral);
+    }
+
+    let min_er = if cfg.min_trending_er.is_finite() {
+        cfg.min_trending_er.clamp(0.01, 1.0)
+    } else {
+        0.20
+    };
+    let min_sl = if cfg.min_dir_force.is_finite() {
+        cfg.min_dir_force.clamp(0.01, 5.0)
+    } else {
+        0.45
+    };
+    let ratio = if cfg.range_threshold_ratio.is_finite() {
+        cfg.range_threshold_ratio.clamp(0.10, 0.95)
+    } else {
+        0.60
+    };
+
+    let er_r = ratio * min_er;
+    let sl_r = ratio * min_sl;
+    let same_sign = (er * slope_norm) > 0.0;
+    let abs_er = er.abs();
+    let abs_sl = slope_norm.abs();
+
+    let enter_trend = same_sign && abs_er >= min_er && abs_sl >= min_sl;
+    let exit_trend = !same_sign || abs_er < 0.60 * min_er || abs_sl < 0.50 * min_sl;
+    let enter_range = abs_er <= er_r && abs_sl <= sl_r;
+    let exit_range = abs_er > 1.40 * er_r || abs_sl > 1.35 * sl_r;
+
+    let min_dwell = min_dwell_bars.max(1);
+    state.dwell_bars = state.dwell_bars.saturating_add(1);
+
+    match state.regime {
+        MarketRegime::Trending => {
+            if state.dwell_bars >= min_dwell && exit_trend {
+                state.regime = if enter_range {
+                    MarketRegime::RangeBound
+                } else {
+                    MarketRegime::Neutral
+                };
+                state.dwell_bars = 0;
+            }
+        }
+        MarketRegime::RangeBound => {
+            if state.dwell_bars >= min_dwell && exit_range {
+                state.regime = if enter_trend {
+                    MarketRegime::Trending
+                } else {
+                    MarketRegime::Neutral
+                };
+                state.dwell_bars = 0;
+            }
+        }
+        _ => {
+            if state.dwell_bars >= min_dwell {
+                if enter_trend && !enter_range {
+                    state.regime = MarketRegime::Trending;
+                    state.dwell_bars = 0;
+                } else if enter_range && !enter_trend {
+                    state.regime = MarketRegime::RangeBound;
+                    state.dwell_bars = 0;
+                }
+            }
+        }
+    }
+
+    let trend_direction = if state.regime == MarketRegime::Trending {
+        if slope_norm >= 0.0 {
+            TrendDirection::Bullish
+        } else {
+            TrendDirection::Bearish
+        }
+    } else {
+        TrendDirection::Neutral
+    };
+
+    (state.regime, trend_direction)
+}
+
+/// Wrapper trực tiếp từ `(er, ef, es, atr_mac)` cho `G1_ER_Slope` + `3-State Dwell Hysteresis`.
+/// Nếu `atr_mac <= 0.0` hoặc có giá trị thiếu/NaN -> trả `(MarketRegime::Neutral, TrendDirection::Neutral)`.
+#[inline]
+pub fn classify_g1_er_slope_with_dwell(
+    er: f64,
+    ef: f64,
+    es: f64,
+    atr_mac: f64,
+    cfg: &MacroRegimeConfig,
+    state: &mut DwellRegimeState,
+    min_dwell_bars: usize,
+) -> (MarketRegime, TrendDirection) {
+    if !er.is_finite() || !ef.is_finite() || !es.is_finite() || !atr_mac.is_finite() || atr_mac <= 0.0 {
+        *state = DwellRegimeState::default();
+        return (MarketRegime::Neutral, TrendDirection::Neutral);
+    }
+    let slope_norm = (ef - es) / atr_mac;
+    classify_g1_er_slope_from_slope_norm_with_dwell(er, slope_norm, cfg, state, min_dwell_bars)
+}
+
+/// Phân loại chế độ thị trường vĩ mô khách quan (`G1_ER_Slope`: `Trending` / `RangeBound` / `Neutral`).
+/// Wrapper không trạng thái (`min_dwell = 1`) dùng cho unit test đơn lẻ; chuỗi liên hoàn dùng `PrecomputedGateSeries` để giữ Dwell Hysteresis.
 pub fn classify_macro_regime(
     tick: &TickContext,
     sensors: &HeliosSensors,
@@ -118,21 +191,44 @@ pub fn classify_macro_regime(
     }
 
     let i = tick.i;
-    let Some(er) = sensors.efficiency_ratio.get(i).copied() else {
+    let Some(er) = sensors.efficiency_ratio.get(i).copied().filter(|v| v.is_finite()) else {
         return MarketRegime::DataAnomaly;
     };
 
-    let Some(dir_force) = resolve_directional_force(i, sensors, matrix) else {
+    let slope_norm = if !sensors.trend_slope.is_empty() || !sensors.trend_atr.is_empty() {
+        let Some(atr) = sensors.trend_atr.get(i).copied().filter(|v| v.is_finite() && *v >= 0.0) else {
+            return MarketRegime::DataAnomaly;
+        };
+        let slope = if !sensors.trend_slope.is_empty() {
+            let Some(s) = sensors.trend_slope.get(i).copied().filter(|v| v.is_finite()) else {
+                return MarketRegime::DataAnomaly;
+            };
+            s
+        } else if let (Some(&ef), Some(&es)) = (sensors.ema_fast_macro.get(i), sensors.ema_slow_macro.get(i)) {
+            if ef.is_finite() && es.is_finite() {
+                ef - es
+            } else {
+                return MarketRegime::DataAnomaly;
+            }
+        } else {
+            return MarketRegime::DataAnomaly;
+        };
+        if atr == 0.0 {
+            return MarketRegime::Neutral;
+        }
+        slope / atr
+    } else if !matrix.directional_force.is_empty() {
+        let Some(df) = matrix.directional_force.get(i).copied().filter(|v| v.is_finite()) else {
+            return MarketRegime::DataAnomaly;
+        };
+        df.clamp(-0.999_999, 0.999_999).atanh()
+    } else {
         return MarketRegime::DataAnomaly;
     };
 
-    let mut stateless_trending = false;
-    let (regime, _) = classify_trending_or_neutral_with_state(
-        er,
-        dir_force,
-        cfg,
-        &mut stateless_trending,
-    );
+    let mut stateless = DwellRegimeState::default();
+    let (regime, _) =
+        classify_g1_er_slope_from_slope_norm_with_dwell(er, slope_norm, cfg, &mut stateless, 1);
     regime
 }
 
@@ -142,56 +238,65 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
-    fn test_g_clean3_deadband_hysteresis_and_anomaly() {
+    fn test_g1_er_slope_3regime_hysteresis_and_dwell() {
         let mut cfg = MacroRegimeConfig::default();
-        cfg.min_trending_er = 0.35;
-        cfg.min_dir_force = 0.20;
-        cfg.trend_hysteresis_pct = 0.20;
+        cfg.min_trending_er = 0.20;
+        cfg.min_dir_force = 0.45;
+        cfg.range_threshold_ratio = 0.60; // er_r = 0.12, sl_r = 0.27
 
-        let mut in_trending = false;
+        let mut state = DwellRegimeState::default();
 
-        // 1. Neutral Deadband: ER đạt nhưng |dir_force| < 0.20 (kể cả 0.0) -> Neutral
+        // 1. Opposite sign (er > 0, slope_norm < 0) -> Neutral dù biên độ lớn
         assert_eq!(
-            classify_trending_or_neutral_with_state(0.50, 0.0, &cfg, &mut in_trending),
+            classify_g1_er_slope_from_slope_norm_with_dwell(0.40, -0.60, &cfg, &mut state, 1),
             (MarketRegime::Neutral, TrendDirection::Neutral)
         );
-        assert!(!in_trending);
-        assert_eq!(
-            classify_trending_or_neutral_with_state(0.50, 0.19, &cfg, &mut in_trending),
-            (MarketRegime::Neutral, TrendDirection::Neutral)
-        );
-        assert!(!in_trending);
 
-        // 2. Entry Bullish & giữ pha nhờ Hysteresis (eff_er = 0.28, eff_dir = 0.16)
+        // 2. Entry Trending Bullish (er >= 0.20 && slope_norm >= 0.45 && same_sign)
         assert_eq!(
-            classify_trending_or_neutral_with_state(0.36, 0.21, &cfg, &mut in_trending),
+            classify_g1_er_slope_from_slope_norm_with_dwell(0.25, 0.50, &cfg, &mut state, 1),
             (MarketRegime::Trending, TrendDirection::Bullish)
         );
-        assert!(in_trending);
+        // Hysteresis giữ Trending trong vùng [0.60*0.20=0.12 .. 0.20) & [0.50*0.45=0.225 .. 0.45)
         assert_eq!(
-            classify_trending_or_neutral_with_state(0.29, 0.17, &cfg, &mut in_trending),
+            classify_g1_er_slope_from_slope_norm_with_dwell(0.14, 0.25, &cfg, &mut state, 1),
             (MarketRegime::Trending, TrendDirection::Bullish)
         );
-        assert!(in_trending);
-
-        // 3. Rớt dưới ngưỡng giữ -> thoát về Neutral
+        // Rớt dưới 0.50*min_sl (0.22) nhưng chưa vào RangeBound (er = 0.14 > 0.12) -> Neutral
         assert_eq!(
-            classify_trending_or_neutral_with_state(0.29, 0.15, &cfg, &mut in_trending),
+            classify_g1_er_slope_from_slope_norm_with_dwell(0.14, 0.20, &cfg, &mut state, 1),
             (MarketRegime::Neutral, TrendDirection::Neutral)
         );
-        assert!(!in_trending);
 
-        // 4. Entry Bearish
+        // 3. Entry RangeBound (|er| <= 0.12 && |slope_norm| <= 0.27) & Range Hysteresis
         assert_eq!(
-            classify_trending_or_neutral_with_state(0.40, -0.25, &cfg, &mut in_trending),
-            (MarketRegime::Trending, TrendDirection::Bearish)
+            classify_g1_er_slope_from_slope_norm_with_dwell(-0.10, 0.20, &cfg, &mut state, 1),
+            (MarketRegime::RangeBound, TrendDirection::Neutral)
         );
-        assert!(in_trending);
-
-        // 5. DataAnomaly khi ER/dir_force bất thường
+        // Giữ RangeBound trong [0.12 .. 1.40*0.12=0.168] & [0.27 .. 1.35*0.27=0.3645]
         assert_eq!(
-            classify_trending_or_neutral_with_state(f64::NAN, 0.30, &cfg, &mut in_trending),
-            (MarketRegime::DataAnomaly, TrendDirection::Neutral)
+            classify_g1_er_slope_from_slope_norm_with_dwell(0.15, -0.32, &cfg, &mut state, 1),
+            (MarketRegime::RangeBound, TrendDirection::Neutral)
+        );
+        // Vượt 1.35*sl_r (0.37 > 0.3645) -> thoát RangeBound về Neutral
+        assert_eq!(
+            classify_g1_er_slope_from_slope_norm_with_dwell(0.15, 0.37, &cfg, &mut state, 1),
+            (MarketRegime::Neutral, TrendDirection::Neutral)
+        );
+
+        // 4. 3-State Dwell Lock (min_dwell_bars = 10): 9 nến đầu giữ Neutral, nến thứ 10 mới chuyển Trending Bearish
+        let mut dwell_state = DwellRegimeState::default();
+        for bar in 1..=9 {
+            let (r, d) = classify_g1_er_slope_with_dwell(-0.30, 95.0, 100.0, 10.0, &cfg, &mut dwell_state, 10);
+            assert_eq!((r, d), (MarketRegime::Neutral, TrendDirection::Neutral), "Bar {} chưa đủ dwell 10!", bar);
+        }
+        let (r10, d10) = classify_g1_er_slope_with_dwell(-0.30, 95.0, 100.0, 10.0, &cfg, &mut dwell_state, 10);
+        assert_eq!((r10, d10), (MarketRegime::Trending, TrendDirection::Bearish));
+
+        // 5. atr_mac <= 0.0 hoặc NaN -> trả về Neutral an toàn (không ép mở)
+        assert_eq!(
+            classify_g1_er_slope_with_dwell(0.30, 105.0, 100.0, 0.0, &cfg, &mut dwell_state, 1),
+            (MarketRegime::Neutral, TrendDirection::Neutral)
         );
     }
 

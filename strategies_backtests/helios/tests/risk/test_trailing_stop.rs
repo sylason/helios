@@ -373,16 +373,15 @@ fn test_leverage_invariance_across_spot_1x_futures_20x_and_forex_500x() {
 }
 
 #[test]
-fn test_2a_pure_atr_arms_on_wide_1r_and_falls_back_to_one_r_when_nan() {
+fn test_t2b_pure_1r_ignores_short_atr_clamps_buffer_and_falls_back_for_adopted() {
     let mut config = HeliosConfigV3::default();
     config.risk_management.risk_base.taker_fee_rate = 0.0004;
-    config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // net_be = 0.10
+    config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // friction = 0.0010
     config.risk_management.stop_management.arm_atr = 2.00;
-    config.risk_management.stop_management.trail_ratio = 0.60; // buf = 1.20 * atr_sl
+    config.risk_management.stop_management.trail_ratio = 0.75; // 2.00 * 0.75 = 1.50 -> clamp 1.00
 
-    // 1. Ca 1R phình to (entry=100, initial_sl=95 -> 1R=5.0), nhưng atr_sl(1h)=1.0, peak=102.6 (+2.6*atr_sl, chỉ = +0.52R!):
-    //    PureATR PHẢI kích hoạt bảo vệ tại max(2.6 - 1.2 = 1.4, 0.10) -> SL = 101.40!
-    let res_atr = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
+    // 1. Khi đã có initial_sl (entry=100, initial_sl=95 -> 1R=5.0), atr_sl nhỏ (1.0) KHÔNG kích hoạt sớm ở +0.52R!
+    let res_hold_wide_1r = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
         is_long: true,
         entry_price: 100.0,
         initial_sl: Some(95.0),
@@ -395,14 +394,95 @@ fn test_2a_pure_atr_arms_on_wide_1r_and_falls_back_to_one_r_when_nan() {
         risk_base: &config.risk_management.risk_base,
         stop_cfg: &config.risk_management.stop_management,
     });
-    match res_atr {
-        TrailingAction::UpdateSl { new_sl, .. } => {
-            assert!((new_sl - 101.40).abs() < 1e-9, "PureATR phải kích hoạt ở +2.6x ATR (101.40) dù mới +0.52R, nhận {}", new_sl);
+    assert!(
+        matches!(res_hold_wide_1r, TrailingAction::Hold),
+        "T2-B thuần 1R phải Hold ở +0.52R dù fallback_atr=1.0!"
+    );
+
+    // 2. Khi vượt +2.0R (peak=110.0), trail_buffer_r bị kẹp về 1.00 -> SL = 110.0 - 1.00*5.0 = 105.0
+    let res_clamped = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 100.0,
+        initial_sl: Some(95.0),
+        current_sl: Some(95.0),
+        tp_price: None,
+        peak_price: 110.0,
+        current_price: 109.5,
+        fallback_atr: Some(1.0),
+        elapsed_mins: None,
+        risk_base: &config.risk_management.risk_base,
+        stop_cfg: &config.risk_management.stop_management,
+    });
+    match res_clamped {
+        TrailingAction::UpdateSl {
+            new_sl,
+            one_r,
+            trail_buffer_r,
+            ..
+        } => {
+            assert!((one_r - 5.0).abs() < 1e-12);
+            assert!((trail_buffer_r - 1.00).abs() < 1e-12);
+            assert!((new_sl - 105.0).abs() < 1e-12);
         }
-        other => panic!("Kỳ vọng UpdateSl(101.40), nhận {:?}", other),
+        other => panic!("Kỳ vọng UpdateSl(105.0), nhận {:?}", other),
     }
 
-    // 2. Ca Adopted / Warmup thiếu atr_sl (NaN): cùng peak=102.6 (< 2.0 * 1R = 10.0) phải fallback an toàn về 1R -> Hold!
+    // 3. Adopted position thiếu initial_sl & current_sl -> fallback sang fallback_atr * base_sl_atr (1.0 * 2.0 = 2.0)
+    //    peak=104.2 (+2.1R >= 2.0R) -> raw = 4.2 - 1.00*2.0 = 2.20 -> SL = 102.20
+    let res_adopted = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 100.0,
+        initial_sl: None,
+        current_sl: None,
+        tp_price: None,
+        peak_price: 104.2,
+        current_price: 104.0,
+        fallback_atr: Some(1.0),
+        elapsed_mins: None,
+        risk_base: &config.risk_management.risk_base,
+        stop_cfg: &config.risk_management.stop_management,
+    });
+    match res_adopted {
+        TrailingAction::UpdateSl {
+            new_sl,
+            one_r,
+            ..
+        } => {
+            assert!((one_r - 2.0).abs() < 1e-12);
+            assert!((new_sl - 102.20).abs() < 1e-9);
+        }
+        other => panic!("Adopted position thiếu initial_sl phải fallback atr*base_sl_atr, nhận {:?}", other),
+    }
+
+    // 4. Net BE floor = (1.5 * friction * entry).max(0.10 * one_r):
+    //    friction = 0.0030, entry = 100 -> 1.5*0.003*100 = 0.45; one_r = 2.0 -> 0.10*2.0 = 0.20 => net_be = 0.45
+    //    arm_atr = 0.60, trail_ratio = 0.75 -> trail_buffer_r = 0.45; peak = 101.25 (+0.625R): raw = 1.25 - 0.90 = 0.35 < 0.45 -> khóa ở 100.45!
+    config.risk_management.risk_base.taker_fee_rate = 0.0014;
+    config.risk_management.risk_base.slippage_allowance_pct = 0.0002; // friction = 0.0030
+    config.risk_management.stop_management.arm_atr = 0.60;
+    config.risk_management.stop_management.trail_ratio = 0.75;
+    let res_net_be = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
+        is_long: true,
+        entry_price: 100.0,
+        initial_sl: Some(98.0),
+        current_sl: Some(98.0),
+        tp_price: None,
+        peak_price: 101.25,
+        current_price: 101.0,
+        fallback_atr: None,
+        elapsed_mins: None,
+        risk_base: &config.risk_management.risk_base,
+        stop_cfg: &config.risk_management.stop_management,
+    });
+    match res_net_be {
+        TrailingAction::UpdateSl { new_sl, .. } => {
+            assert!((new_sl - 100.45).abs() < 1e-9, "Net BE phải khóa ở 100.45 (1.5*friction*entry), nhận {}", new_sl);
+        }
+        other => panic!("Kỳ vọng UpdateSl(100.45), nhận {:?}", other),
+    }
+
+    // 5. Khi atr_sl=NaN cùng peak=102.6 (< 2.0 * 1R = 10.0) vẫn Hold an toàn
+    config.risk_management.stop_management.arm_atr = 2.00;
     let res_nan = RiskManager::evaluate_trailing_stop_o1(&TrailingEvalInput {
         is_long: true,
         entry_price: 100.0,
@@ -416,5 +496,5 @@ fn test_2a_pure_atr_arms_on_wide_1r_and_falls_back_to_one_r_when_nan() {
         risk_base: &config.risk_management.risk_base,
         stop_cfg: &config.risk_management.stop_management,
     });
-    assert!(matches!(res_nan, TrailingAction::Hold), "Khi atr_sl=NaN phải fallback sang 1R và Hold khi mới +0.52R!");
+    assert!(matches!(res_nan, TrailingAction::Hold), "Khi atr_sl=NaN phải dùng 1R và Hold khi mới +0.52R!");
 }

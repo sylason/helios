@@ -6,11 +6,11 @@ use crate::risk::types::{InitialSlVetoReason, ResolvedSl};
 
 /// 🛡️ Bộ giải Initial Stop Loss chuẩn hóa (Pipe & Filter + Structural Anchor Contract):
 /// - Nhận `sl_anchor` cấu trúc thuần từ Scanner (hoặc `None` -> fallback `base_sl_atr * atr_sl`).
-/// - Sử dụng `atr_sl` là thước ATR tham chiếu đúng khung của Scanner (`proposal.atr_ref`) hoặc fallback `sensors.atr_sl` trên `base_tf`.
-/// - Cộng đệm `stop_cfg.sl_buffer_atr * atr_sl`.
-/// - Áp sàn `SL_Floor = max(sl_floor_atr_mult * atr_pct, sl_floor_friction_mult * friction, min_sl_dist_pct)`
-///   (nới lên `SL_Floor` nếu quá hẹp để thoát nhiễu micro).
-/// - Áp trần `SL_Ceiling = min(sl_ceiling_atr_mult * atr_pct, max_sl_price_pct, safe_liq_dist)`
+/// - Sử dụng `atr_sl` là thước ATR tham chiếu (`sensors.atr_sl` khi `proposal.atr_ref == None`).
+/// - `sl_buffer_atr` mặc định `0.0` (triệt tiêu chồng chéo với `sl_atr_floor_mult`).
+/// - Áp sàn `SL_Floor = max(floor_atr_mult * atr_pct, sl_floor_friction_mult * friction, min_sl_dist_pct)`
+///   với `floor_atr_mult = stop_cfg.sl_atr_floor_mult.max(risk_base.sl_floor_atr_mult)`.
+/// - Áp trần `SL_Ceiling = min(sl_ceiling_atr_mult * atr_pct, max_sl_price_pct, safe_liq_dist)` (4.5x ATR / 0.06 / dynamic safe_liq_dist)
 ///   (VETO thẳng tay khi vượt trần đuổi giá / thanh lý, tuyệt đối không cắt cụt SL sai cấu trúc).
 pub struct InitialSlResolver;
 
@@ -49,7 +49,7 @@ pub fn resolve_initial_sl(
     let buffer_atr = if stop_cfg.sl_buffer_atr.is_finite() && stop_cfg.sl_buffer_atr >= 0.0 {
         stop_cfg.sl_buffer_atr
     } else {
-        0.50
+        0.0
     };
 
     let (raw_sl_opt, raw_dist_pct) = match sl_anchor {
@@ -84,7 +84,7 @@ pub fn resolve_initial_sl(
             let fallback_mult = if stop_cfg.base_sl_atr.is_finite() && stop_cfg.base_sl_atr > 0.0 {
                 stop_cfg.base_sl_atr
             } else {
-                buffer_atr.max(2.0)
+                2.0
             };
             (None, fallback_mult * atr_pct)
         }
@@ -103,12 +103,19 @@ pub fn resolve_initial_sl(
     let friction = effective_friction(risk_base);
     let min_sl_pct = min_sl_dist_pct(risk_base);
 
-    let floor_atr_mult =
+    let base_floor_atr_mult =
         if risk_base.sl_floor_atr_mult.is_finite() && risk_base.sl_floor_atr_mult >= 0.0 {
             risk_base.sl_floor_atr_mult
         } else {
             1.0
         };
+    let stop_floor_atr_mult =
+        if stop_cfg.sl_atr_floor_mult.is_finite() && stop_cfg.sl_atr_floor_mult >= 0.0 {
+            stop_cfg.sl_atr_floor_mult
+        } else {
+            1.80
+        };
+    let floor_atr_mult = stop_floor_atr_mult.max(base_floor_atr_mult);
     let floor_friction_mult = if risk_base.sl_floor_friction_mult.is_finite()
         && risk_base.sl_floor_friction_mult >= 0.0
     {
@@ -124,13 +131,13 @@ pub fn resolve_initial_sl(
         if risk_base.sl_ceiling_atr_mult.is_finite() && risk_base.sl_ceiling_atr_mult > 0.0 {
             risk_base.sl_ceiling_atr_mult
         } else {
-            5.0
+            4.5
         };
     let max_price_pct =
         if risk_base.max_sl_price_pct.is_finite() && risk_base.max_sl_price_pct > 0.0 {
             risk_base.max_sl_price_pct.min(0.99)
         } else {
-            0.05
+            0.06
         };
     let ceiling_dist_pct = (ceiling_atr_mult * atr_pct)
         .min(max_price_pct)
@@ -182,4 +189,33 @@ pub fn resolve_initial_sl(
         ceiling_dist_pct,
         was_widened_to_floor,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_initial_sl_uses_max_floor_atr_mult_and_45x_006_defaults() {
+        let rb = RiskBaseParams::default();
+        let mut stop_cfg = RiskStopParams::default();
+        assert!((rb.sl_ceiling_atr_mult - 4.5).abs() < 1e-12);
+        assert!((rb.max_sl_price_pct - 0.06).abs() < 1e-12);
+        assert!((stop_cfg.sl_atr_floor_mult - 1.80).abs() < 1e-12);
+        assert!((stop_cfg.sl_buffer_atr - 0.0).abs() < 1e-12);
+
+        // entry=100, atr_sl=0.50 (0.5%) -> floor = 1.80 * 0.5% = 0.90% (99.10), ceiling = 4.5 * 0.5% = 2.25% (97.75)
+        let res = resolve_initial_sl(true, 100.0, 0.50, Some(99.60), &rb, &stop_cfg).unwrap();
+        assert!(res.was_widened_to_floor);
+        assert!((res.sl_price - 99.10).abs() < 1e-12);
+        assert!((res.floor_dist_pct - 0.009).abs() < 1e-12);
+        assert!((res.ceiling_dist_pct - 0.0225).abs() < 1e-12);
+
+        // Khi stop_cfg.sl_atr_floor_mult < risk_base.sl_floor_atr_mult -> lấy max = risk_base.sl_floor_atr_mult (1.0)
+        stop_cfg.sl_atr_floor_mult = 0.40;
+        let res_base = resolve_initial_sl(true, 100.0, 0.50, Some(99.80), &rb, &stop_cfg).unwrap();
+        assert!(res_base.was_widened_to_floor);
+        assert!((res_base.floor_dist_pct - 0.005).abs() < 1e-12);
+        assert!((res_base.sl_price - 99.50).abs() < 1e-12);
+    }
 }

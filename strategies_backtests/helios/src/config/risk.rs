@@ -75,11 +75,11 @@ pub struct RiskBaseParams {
     #[serde(default = "default_sl_floor_friction_mult")]
     pub sl_floor_friction_mult: f64,
 
-    /// 15. Hệ Số Trần Initial SL Theo Bội Số ATR tham chiếu (`proposal.atr_ref` hoặc `atr_sl` trên `base_tf`, `SL_Ceiling` chống đuổi giá, mặc định: 5.0)
+    /// 15. Hệ Số Trần Initial SL Theo Bội Số ATR tham chiếu (`atr_sl`, `SL_Ceiling` chống đuổi giá, mặc định: 4.5)
     #[serde(default = "default_sl_ceiling_atr_mult")]
     pub sl_ceiling_atr_mult: f64,
 
-    /// 16. Trần Khoảng Cách SL Tuyệt Đối Theo % Giá (chống phình SL ở đòn bẩy thấp 1x-5x, mặc định: 0.05 = 5%)
+    /// 16. Trần Khoảng Cách SL Tuyệt Đối Theo % Giá (chống phình SL ở đòn bẩy thấp 1x-5x, mặc định: 0.06 = 6%; đòn bẩy cao chịu safe_liq_dist)
     #[serde(default = "default_max_sl_price_pct")]
     pub max_sl_price_pct: f64,
 }
@@ -94,8 +94,8 @@ fn default_maintenance_margin_rate() -> f64 { 0.0 }
 fn default_liquidation_buffer_ratio() -> f64 { 0.15 }
 fn default_sl_floor_atr_mult() -> f64 { 1.0 }
 fn default_sl_floor_friction_mult() -> f64 { 2.5 }
-fn default_sl_ceiling_atr_mult() -> f64 { 3.5 }
-fn default_max_sl_price_pct() -> f64 { 0.030 }
+fn default_sl_ceiling_atr_mult() -> f64 { 4.5 }
+fn default_max_sl_price_pct() -> f64 { 0.06 }
 
 impl Default for RiskBaseParams {
     fn default() -> Self {
@@ -120,48 +120,53 @@ impl Default for RiskBaseParams {
     }
 }
 
-/// 🛡️ CƠ CHẾ INITIAL SL & ĐỘNG CƠ TRAILING STOP T2-B ARMED CHANDELIER O(1) (3 GEN DNA FLOAT THỰC)
+/// 🛡️ CƠ CHẾ INITIAL SL & ĐỘNG CƠ TRAILING STOP T2-B ARMED CHANDELIER O(1) (3 GEN DNA)
 /// Không gắn `deny_unknown_fields` để JSON champion cũ deserialize an toàn.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct RiskStopParams {
     // =========================================================================
-    // 1. ĐỆM INITIAL SL CẤU TRÚC CHUNG TẠI RISK (1 GEN - FLOAT THỰC)
+    // 1. SÀN INITIAL SL THÍCH NGHI THEO ATR (1 GEN - 1.20..2.80 / STEP 0.20)
     // =========================================================================
-    // TODO(Sprint-4+): Đã gộp 5 gen struct_sl_buffer_atr/wick_sl_buffer_atr của 5 Scanner về 1 gen chung tại Risk;
-    // cần kiểm chứng lại khi mở RangeOsc (neo ngoài VAL/VAH) & ClimaxReversal ở Sprint 4+.
-    #[dna(min = 0.10, max = 2.00)]
+    /// 1. Hệ số sàn Initial SL theo `atr_sl` (`1.20 -> 2.80`, step `0.20`, mặc định `1.80`).
+    /// Kết hợp `max(stop_cfg.sl_atr_floor_mult, risk_base.sl_floor_atr_mult)` để thích nghi độ ồn từng tài sản.
+    #[dna(min = 1.20, max = 2.80, step = 0.20)]
+    #[serde(default = "default_sl_atr_floor_mult")]
+    pub sl_atr_floor_mult: f64,
+
+    // =========================================================================
+    // 2. ĐỆM INITIAL SL CŨ (NON-DNA = 0.0; TRIỆT TIÊU CHỒNG CHÉO VỚI sl_atr_floor_mult)
+    // =========================================================================
+    #[dna(skip)]
     #[serde(default = "default_risk_sl_buffer_atr")]
     pub sl_buffer_atr: f64,
 
     // =========================================================================
-    // 2. ĐỘNG CƠ TRAILING STOP PURE_ATR ARMED CHANDELIER O(1) (2 GEN - FLOAT THỰC)
+    // 3. ĐỘNG CƠ TRAILING STOP T2-B ARMED CHANDELIER THUẦN 1R O(1) (2 GEN)
     // =========================================================================
-    // TODO(Sprint-4+): Đánh giá lại có cần tách tham số riêng cho RangeOscillator / ClimaxReversal khi mở lại các scanner này.
-    /// 2. Ngưỡng bội số `atr_sl` (hoặc fallback `1R`) kích hoạt Trailing SL (`1.00 -> 3.50`, Float thực `step = None`).
-    /// Khi `peak < arm_atr * atr_sl`, giữ nguyên Initial SL `-1R`, tuyệt đối không dời SL vào vùng lỗ `(-1R, Net_BE)`.
-    #[dna(min = 1.00, max = 3.50)]
+    /// 2. Ngưỡng bội số `1R` kích hoạt Trailing SL (`0.60 -> 2.00`, step `0.10`, mặc định `2.00`).
+    /// Khi `peak < arm_atr * 1R`, giữ nguyên Initial SL `-1R`, tuyệt đối không dời SL vào vùng lỗ `(-1R, Net_BE)`.
+    #[dna(min = 0.60, max = 2.00, step = 0.10)]
     #[serde(default = "default_arm_atr", alias = "arm_r")]
     pub arm_atr: f64,
 
-    /// 3. Tỷ lệ đệm bám đỉnh theo `arm_atr` sau khi đã kích hoạt (`0.35 -> 0.85`, Float thực `step = None`).
-    /// `trail_buffer = (arm_atr * trail_ratio).max(0.20)` -> luôn khóa lãi dương `(1 - trail_ratio) * arm_atr` tại điểm kích hoạt!
-    #[dna(min = 0.35, max = 0.85)]
+    /// 3. Tỷ lệ đệm bám đỉnh theo `arm_atr` sau khi đã kích hoạt (`0.30 -> 0.75`, step `0.05`, mặc định `0.55`).
+    /// `trail_buffer_r = (arm_atr * trail_ratio).clamp(0.25, 1.00)` -> khóa lãi dương sau khi arm.
+    #[dna(min = 0.30, max = 0.75, step = 0.05)]
     #[serde(default = "default_trail_ratio", alias = "trail_buffer_r")]
     pub trail_ratio: f64,
 
     // =========================================================================
-    // 3. GIẢI PHÓNG ZOMBIE THEO PHÚT THỰC (1 GEN - FLOAT THỰC)
+    // 4. GIẢI PHÓNG ZOMBIE THEO PHÚT THỰC (Exp-ZOff: #[dna(skip)] = 0.0)
     // =========================================================================
-    // TODO(Exp-ZOff): Tạm gắn #[dna(skip)] để cô lập T2-B Trailing SL và đánh giá thực trạng Trending
+    // TODO(Exp-ZOff): Tạm gắn #[dna(skip)] mặc định 0.0 để cô lập T2-B Trailing SL và đánh giá thực trạng Trending
     // khi không có Zombie CloseStagnant. Gỡ skip khi thiết kế lại Zombie.
-    /// Thời gian giao dịch thực tối đa kể từ lúc mở lệnh khi chưa vượt Net BE (`15 -> 720 phút`, Float thực `step = None`)
-    /// Tính theo `elapsed_bars * base_bar_secs / 60.0` (nhất quán 1m/5m/15m và miễn nhiễm nghỉ cuối tuần 48h Forex/Chứng khoán).
+    /// Thời gian giao dịch thực tối đa kể từ lúc mở lệnh khi chưa vượt Net BE (mặc định `0.0` = Tắt)
     #[dna(skip)]
     #[serde(default = "default_max_stagnant_hold_mins", alias = "max_stagnant_hold_bars")]
     pub max_stagnant_hold_mins: f64,
 
     // =========================================================================
-    // 4. THAM SỐ PHỤ TRỢ NON-DNA (FALLBACK SL KHI THIẾU ANCHOR / ADOPTED)
+    // 5. THAM SỐ PHỤ TRỢ NON-DNA (FALLBACK SL KHI THIẾU ANCHOR / ADOPTED)
     // =========================================================================
     /// Khoảng Cách Cắt Lỗ Ban Đầu Mặc Định Theo ATR (Fallback khi Scanner không gửi `sl_anchor` hoặc vị thế adopted)
     #[dna(skip)]
@@ -172,6 +177,7 @@ pub struct RiskStopParams {
 impl Default for RiskStopParams {
     fn default() -> Self {
         Self {
+            sl_atr_floor_mult: default_sl_atr_floor_mult(),
             sl_buffer_atr: default_risk_sl_buffer_atr(),
             arm_atr: default_arm_atr(),
             trail_ratio: default_trail_ratio(),
@@ -181,8 +187,9 @@ impl Default for RiskStopParams {
     }
 }
 
-fn default_risk_sl_buffer_atr() -> f64 { 0.50 }
+fn default_sl_atr_floor_mult() -> f64 { 1.80 }
+fn default_risk_sl_buffer_atr() -> f64 { 0.0 }
 fn default_arm_atr() -> f64 { 2.00 }
 fn default_trail_ratio() -> f64 { 0.55 }
-fn default_max_stagnant_hold_mins() -> f64 { 180.0 }
+fn default_max_stagnant_hold_mins() -> f64 { 0.0 }
 fn default_base_sl_atr() -> f64 { 2.0 }

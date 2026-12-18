@@ -10,9 +10,9 @@ use ferro_trade::data::Timeframe;
 /// - Không gắn `deny_unknown_fields` để JSON champion cũ vẫn deserialize sạch 100%.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct IndicatorsConfig {
-    /// 🧭 PA A1.5 & G-Clean 3: 1 gen `macro_timeframe` chung (`15m, 30m, 1h, 2h, 4h`) cho toàn bộ cảm biến Vĩ mô.
+    /// 🧭 PA A1.5 & G1_ER_Slope: 1 gen `macro_timeframe` chung (`15m, 30m, 45m, 1h, 2h, 3h, 4h, 6h, 8h`) cho toàn bộ cảm biến Vĩ mô.
     /// Diệt 100% Macro Split-Brain & kẽ hở GA lách `MacroFlatline`.
-    #[dna(subset = "15m, 30m, 1h, 2h, 4h")]
+    #[dna(subset = "15m, 30m, 45m, 1h, 2h, 3h, 4h, 6h, 8h")]
     #[serde(default = "default_macro_timeframe")]
     pub macro_timeframe: Timeframe,
 
@@ -191,7 +191,7 @@ pub struct BbandsMomentumParams {
     #[dna(skip)]
     #[serde(default = "default_bbands_nbdev")]
     pub nbdev: f64,
-    #[dna(subset = "15m, 30m, 1h, 2h, 4h")]
+    #[dna(subset = "5m, 10m, 15m, 30m, 45m, 1h, 2h")]
     #[serde(default = "default_bbands_mom_timeframe")]
     pub timeframe: Timeframe,
 }
@@ -216,7 +216,8 @@ pub struct AtrSlParams {
     #[dna(min = 8.0, max = 60.0, step = 2.0)]
     #[serde(default = "default_atr_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
-    #[dna(skip)]
+    /// Khung thời gian độc lập cho thước `atr_sl` (Plan 3: tháo khóa cứng `T1h`, dải `15m..4h`)
+    #[dna(subset = "15m, 30m, 45m, 1h, 2h, 4h")]
     #[serde(default = "default_atr_sl_timeframe")]
     pub timeframe: Timeframe,
 }

@@ -123,10 +123,12 @@ pub struct HeliosSensors {
     pub bb_mom_atr: Arc<Vec<f64>>,
     /// Độ lệch chuẩn `nbdev` đã dùng để sinh ra `bb_mom_upper/bb_mom_lower` (cố định 2.0 ở V2)
     pub bb_mom_nbdev: f64,
-    // --- Kênh Donchian nến đóng dịch `k - 1` & Volume LogZ vi mô cho MomentumIgnition V2 ---
+    // --- Kênh Donchian nến đóng dịch `k - 1` & Volume LogZ vi mô cho MomentumIgnition V2 / PA 1 ---
     pub donchian_prev_u: Arc<Vec<f64>>,
     pub donchian_prev_l: Arc<Vec<f64>>,
     pub mom_micro_close: Arc<Vec<f64>>,
+    /// CLV nến đóng đồng pha `mom_tf` (`[-1.0, +1.0]`, 0 look-ahead) lọc nến rút râu quét giả
+    pub mom_micro_clv: Arc<Vec<f64>>,
     pub mom_bar_seq: Arc<Vec<f64>>,
     pub vol_z_micro: Arc<Vec<f64>>,
 
@@ -184,6 +186,7 @@ impl Default for HeliosSensors {
             donchian_prev_u: Arc::default(),
             donchian_prev_l: Arc::default(),
             mom_micro_close: Arc::default(),
+            mom_micro_clv: Arc::default(),
             mom_bar_seq: Arc::default(),
             vol_z_micro: Arc::default(),
             vol_sma: Arc::default(),

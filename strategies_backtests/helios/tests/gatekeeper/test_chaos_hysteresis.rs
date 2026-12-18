@@ -78,6 +78,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]); // 0.30 < 0.65 threshold
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -101,6 +102,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.10; 20]); // Macro NATR 0.10% < 0.125%
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
@@ -129,6 +131,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![0.0004; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -165,6 +168,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![0.01; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -199,6 +203,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![0.4; 20]); // 0.02% giá — vùng nén Squeeze BTC/Spot/Forex
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.70; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -243,6 +248,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![1.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.30; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -267,6 +273,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![0.0; 10]); // atr_sl == 0.0 không làm Gatekeeper báo DataAnomaly
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
         matrix.chaos_index = Arc::new(vec![0.30; 10]);
         matrix.directional_force = Arc::new(vec![0.25; 10]);
 
@@ -295,6 +302,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.25; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.chaos_index = Arc::new(vec![0.75; 20]); // 0.75 >= 0.65 threshold
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
@@ -317,6 +325,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.25; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
         // Bar 8: 0.70 (kích hoạt bão >= 0.65)
         // Bar 9: 0.62 (chưa hạ dưới t_exit = 0.55)
@@ -349,6 +358,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
         // Bar 7: 0.70 (kích hoạt bão >= 0.65)
@@ -405,33 +415,37 @@ impl MockTickEnv {
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
         matrix.directional_force = Arc::new(vec![0.25; 10]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
         let eval_atr_nan_ok = RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config);
         assert!(eval_atr_nan_ok.passed, "atr_sl = NaN không được kích hoạt DataAnomaly tại Gatekeeper!");
 
-        // Kiểm tra NaN/Inf cho SingleEMA & Choppiness -> DataAnomaly
+        // Kiểm tra NaN/Inf cho Dual-EMA -> DataAnomaly; atr_mac <= 0 / er = NaN -> Neutral an toàn
         sensors.ema_fast_macro = Arc::new(vec![f64::NAN; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
-        sensors.chop_macro = Arc::new(vec![f64::INFINITY; 10]);
+        sensors.ema_slow_macro = Arc::new(vec![f64::INFINITY; 10]);
         assert_eq!(
             RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
             Some(GateVetoReason::DataAnomaly)
         );
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
-        sensors.chop_macro = Arc::new(vec![105.0; 10]);
+        sensors.trend_atr = Arc::new(vec![0.0; 10]);
         assert_eq!(
-            RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).veto_reason,
-            Some(GateVetoReason::DataAnomaly)
+            RegimeGatekeeper::evaluate(&tick, &sensors, &matrix, &config).regime,
+            MarketRegime::Neutral
         );
-        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
 
         // Token siêu nhỏ $1e-10 (không còn bị floor 1e-9 chặn oan!)
         let mut env_subcent = MockTickEnv::with_prices(10, 1e-10, 1.001e-10, 0.999e-10, 1e-10);
         let tick_subcent = env_subcent.tick(5);
         sensors.atr_sl = Arc::new(vec![1e-12; 10]);
+        sensors.ema_fast_macro = Arc::new(vec![1.05e-10; 10]);
+        sensors.ema_slow_macro = Arc::new(vec![1.00e-10; 10]);
+        sensors.trend_atr = Arc::new(vec![1e-11; 10]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 10]);
         let eval_subcent = RegimeGatekeeper::evaluate(&tick_subcent, &sensors, &matrix, &config);
@@ -446,8 +460,9 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        sensors.efficiency_ratio = Arc::new(vec![0.45; 10]); // ER 0.45 >= 0.35
-        matrix.directional_force = Arc::new(vec![0.30; 10]); // |dir_force| 0.30 >= 0.20
+        sensors.efficiency_ratio = Arc::new(vec![0.45; 10]); // ER 0.45 >= 0.20
+        sensors.trend_slope = Arc::new(vec![5.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);       // slope_norm = 0.50 >= 0.45
         matrix.squeeze_intensity = Arc::new(vec![0.25; 10]);
 
         let regime = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
@@ -456,48 +471,50 @@ impl MockTickEnv {
 
     #[test]
     fn test_regime_classification_transition_zone_stays_neutral() {
-        let config = HeliosConfigV3::default();
+        let config = HeliosConfigV3::default(); // min_er = 0.20, min_sl = 0.45, er_r = 0.12, sl_r = 0.27
         let mut env = MockTickEnv::new(10);
         let tick = env.tick(5);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        // Kịch bản 1: |dir_force| đạt chuẩn (0.30 >= 0.20) nhưng ER thấp (0.20 < 0.35) -> Neutral
-        sensors.efficiency_ratio = Arc::new(vec![0.20; 10]);
-        matrix.directional_force = Arc::new(vec![0.30; 10]);
+        // Kịch bản 1: slope_norm đạt chuẩn (0.60 >= 0.45) nhưng |ER| nằm ở dải chuyển tiếp (0.15 ∈ (0.12, 0.20)) -> Neutral
+        sensors.efficiency_ratio = Arc::new(vec![0.15; 10]);
+        sensors.trend_slope = Arc::new(vec![6.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
         matrix.squeeze_intensity = Arc::new(vec![0.30; 10]);
 
         let regime1 = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
         assert_eq!(regime1, MarketRegime::Neutral);
 
-        // Kịch bản 2: ER vọt lên (0.45 >= 0.35) nhưng |dir_force| nằm trong Neutral Deadband (0.10 < 0.20) -> Vẫn phải giữ ở Neutral!
+        // Kịch bản 2: ER đạt chuẩn (0.45 >= 0.20) nhưng |slope_norm| nằm ở dải chuyển tiếp (0.30 ∈ (0.27, 0.45)) -> Neutral!
         sensors.efficiency_ratio = Arc::new(vec![0.45; 10]);
-        matrix.directional_force = Arc::new(vec![0.10; 10]);
+        sensors.trend_slope = Arc::new(vec![3.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
         matrix.squeeze_intensity = Arc::new(vec![0.30; 10]);
 
         let regime2 = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
-        assert_eq!(regime2, MarketRegime::Neutral, "Lọt Neutral Deadband (|dir_force| < 0.20) phải đứng ngoài tại Neutral!");
+        assert_eq!(regime2, MarketRegime::Neutral, "Lọt dải chuyển tiếp giữa RangeBound và Trending phải giữ Neutral!");
     }
 
     #[test]
-    fn test_regime_classification_neutral_without_range_bound() {
-        let config = HeliosConfigV3::default();
+    fn test_regime_classification_range_bound_and_opposite_sign_neutral() {
+        let config = HeliosConfigV3::default(); // er_r = 0.12, sl_r = 0.27
         let mut env = MockTickEnv::new(10);
         let tick = env.tick(5);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        // Kịch bản 1: Squeeze nén chặt nhưng ER/dir_force yếu -> Vòng 1 trả MarketRegime::Neutral
-        sensors.efficiency_ratio = Arc::new(vec![0.20; 10]);
-        matrix.directional_force = Arc::new(vec![0.05; 10]);
+        // Kịch bản 1: |ER| <= 0.12 và |slope_norm| <= 0.27 -> MarketRegime::RangeBound
+        sensors.efficiency_ratio = Arc::new(vec![-0.10; 10]);
+        sensors.trend_slope = Arc::new(vec![2.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]); // slope_norm = 0.20 <= 0.27
         matrix.squeeze_intensity = Arc::new(vec![0.75; 10]);
         let regime1 = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
-        assert_eq!(regime1, MarketRegime::Neutral);
+        assert_eq!(regime1, MarketRegime::RangeBound);
 
-        // Kịch bản 2: dir_force yếu và ER thấp
-        matrix.squeeze_intensity = Arc::new(vec![0.50; 10]);
-        sensors.efficiency_ratio = Arc::new(vec![0.15; 10]);
-        matrix.directional_force = Arc::new(vec![0.02; 10]);
+        // Kịch bản 2: ER và slope_norm trái dấu (+0.40 vs -0.60) -> Neutral (không Trending, không RangeBound)
+        sensors.efficiency_ratio = Arc::new(vec![0.40; 10]);
+        sensors.trend_slope = Arc::new(vec![-6.0; 10]);
         let regime2 = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
         assert_eq!(regime2, MarketRegime::Neutral);
     }
@@ -510,13 +527,14 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        // Mô hình Cờ Tăng Tiếp Diễn (High Tight Flag): Squeeze cao >= 0.65 nhưng cả ER và |dir_force| đều đạt chuẩn xu hướng
-        sensors.efficiency_ratio = Arc::new(vec![0.40; 10]); // ER 0.40 >= 0.35
-        matrix.directional_force = Arc::new(vec![0.30; 10]); // |dir_force| 0.30 >= 0.20
-        matrix.squeeze_intensity = Arc::new(vec![0.70; 10]); // Squeeze 0.70 >= 0.65
+        // Mô hình Cờ Tăng Tiếp Diễn (High Tight Flag): Squeeze cao >= 0.65 nhưng cả ER và slope_norm cùng dấu & đạt chuẩn
+        sensors.efficiency_ratio = Arc::new(vec![0.40; 10]); // ER 0.40 >= 0.20
+        sensors.trend_slope = Arc::new(vec![6.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);       // slope_norm = 0.60 >= 0.45
+        matrix.squeeze_intensity = Arc::new(vec![0.70; 10]);
 
         let regime = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
-        assert_eq!(regime, MarketRegime::Trending, "Đồng thuận kép ER & dir_force trong vùng Squeeze cao phải phân loại là Trending");
+        assert_eq!(regime, MarketRegime::Trending, "Đồng thuận kép ER & slope_norm trong vùng Squeeze cao phải phân loại là Trending");
     }
 
     #[test]
@@ -527,10 +545,11 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        // Chop Zone vô hướng: Squeeze cao >= 0.65, |dir_force| >= 0.20 nhưng ER gãy sụp < 0.35
-        sensors.efficiency_ratio = Arc::new(vec![0.20; 10]); // ER 0.20 < 0.35
-        matrix.directional_force = Arc::new(vec![0.30; 10]); // |dir_force| 0.30 >= 0.20
-        matrix.squeeze_intensity = Arc::new(vec![0.70; 10]); // Squeeze 0.70 >= 0.65
+        // Chop Zone: slope_norm >= 0.45 nhưng |ER| gãy về vùng chuyển tiếp (0.15 ∈ (0.12, 0.20)) -> Neutral
+        sensors.efficiency_ratio = Arc::new(vec![0.15; 10]);
+        sensors.trend_slope = Arc::new(vec![6.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
+        matrix.squeeze_intensity = Arc::new(vec![0.70; 10]);
 
         let regime = RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None);
         assert_eq!(regime, MarketRegime::Neutral, "Thiếu đồng thuận kép trong vùng Squeeze cao phải trả Neutral để bảo vệ vốn");
@@ -564,6 +583,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
         let mut chaos_vec = vec![0.30; 20];
@@ -592,7 +612,7 @@ impl MockTickEnv {
 
     #[test]
     fn test_regime_4b1_impulse_crash_breaks_lag_immediately_via_linreg_slope() {
-        // 🛡️ G-Clean 3: Không dùng ADX 2 lớp EMA trễ. ER = 0.43 >= 0.35 và tanh(LinReg_Slope / ATR) = tanh(-0.60) ≈ -0.537 <= -0.20
+        // G1_ER_Slope: ER = -0.43 (cùng dấu với slope_norm = -0.60, |ER| = 0.43 >= 0.20, |slope_norm| = 0.60 >= 0.45)
         // => PHẢI chuyển ngay sang Trending Bearish ở nến 1!
         let config = HeliosConfigV3::default();
         let mut env = MockTickEnv::new(10);
@@ -600,7 +620,7 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let matrix = MarketMatrixV3::default();
 
-        sensors.efficiency_ratio = Arc::new(vec![0.43; 10]);
+        sensors.efficiency_ratio = Arc::new(vec![-0.43; 10]);
         sensors.trend_slope = Arc::new(vec![-0.60; 10]);
         sensors.trend_atr = Arc::new(vec![1.0; 10]);
 
@@ -608,35 +628,36 @@ impl MockTickEnv {
         assert_eq!(
             regime,
             MarketRegime::Trending,
-            "Cú sập thẳng với ER=0.43 và tanh(slope/atr)≈-0.537 phải chuyển ngay sang Trending!"
+            "Cú sập thẳng với ER=-0.43 và slope_norm=-0.60 phải chuyển ngay sang Trending!"
         );
     }
 
     #[test]
     fn test_regime_4b1_v_shape_wick_and_deadband_stay_neutral() {
-        let config = HeliosConfigV3::default();
+        let config = HeliosConfigV3::default(); // min_er=0.20, min_sl=0.45, er_r=0.12, sl_r=0.27
         let mut env = MockTickEnv::new(10);
         let tick = env.tick(5);
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
 
-        // 1. Cú xả rút râu V-shape: |dir_force| lớn (0.48) nhưng giá rút hồi kéo ER tụt về 0.25 < 0.35 => giữ Neutral!
-        sensors.efficiency_ratio = Arc::new(vec![0.25; 10]);
-        matrix.directional_force = Arc::new(vec![-0.48; 10]);
+        // 1. Cú xả rút râu V-shape: |slope_norm| lớn (0.60 >= 0.45) nhưng |ER| tụt vào vùng chuyển tiếp (0.15 < 0.20) => giữ Neutral!
+        sensors.efficiency_ratio = Arc::new(vec![-0.15; 10]);
+        sensors.trend_slope = Arc::new(vec![-0.60; 10]);
+        sensors.trend_atr = Arc::new(vec![1.0; 10]);
         matrix.squeeze_intensity = Arc::new(vec![0.30; 10]);
         assert_eq!(
             RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
             MarketRegime::Neutral,
-            "V-shape rút râu (ER < min_er) phải giữ Neutral thay vì nhảy Trending!"
+            "V-shape rút râu (|ER| < min_er) phải giữ Neutral thay vì nhảy Trending!"
         );
 
-        // 2. G-Clean 3 Neutral Deadband: |dir_force| = 0.10 < min_dir_force (0.20) dù ER = 0.40 => Neutral!
+        // 2. Vùng chuyển tiếp slope_norm: |slope_norm| = 0.30 ∈ (0.27, 0.45) dù ER = 0.40 => Neutral!
         sensors.efficiency_ratio = Arc::new(vec![0.40; 10]);
-        matrix.directional_force = Arc::new(vec![0.10; 10]);
+        sensors.trend_slope = Arc::new(vec![0.30; 10]);
         assert_eq!(
             RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
             MarketRegime::Neutral,
-            "Khi |dir_force| < min_dir_force (Neutral Deadband), phải trả Neutral!"
+            "Khi |slope_norm| nằm trong dải chuyển tiếp (0.27..0.45), phải trả Neutral!"
         );
     }
 
@@ -654,10 +675,10 @@ impl MockTickEnv {
             MarketRegime::DataAnomaly
         );
 
-        // 2. Dữ liệu âm hoặc directional_force = NaN hoặc trend_slope/trend_atr lệch độ dài -> DataAnomaly
+        // 2. ER = NaN hoặc directional_force = NaN hoặc trend_slope/trend_atr lệch độ dài -> DataAnomaly
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
-        sensors.efficiency_ratio = Arc::new(vec![-0.1; 10]);
+        sensors.efficiency_ratio = Arc::new(vec![f64::NAN; 10]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 10]);
         assert_eq!(
             RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
@@ -672,14 +693,14 @@ impl MockTickEnv {
         );
 
         matrix.directional_force = Arc::default();
-        sensors.trend_slope = Arc::new(vec![0.40; 10]); // có trend_slope nhưng thiếu trend_atr -> lệch độ dài => DataAnomaly
+        sensors.trend_slope = Arc::new(vec![0.50; 10]); // có trend_slope nhưng thiếu trend_atr -> lệch độ dài => DataAnomaly
         assert_eq!(
             RegimeGatekeeper::classify_regime(&tick, &sensors, &matrix, &config, None),
             MarketRegime::DataAnomaly
         );
 
-        // 3. Config bẩn (min_trending_er = NaN, min_dir_force = NaN) -> fallback an toàn về 0.35 / 0.20
-        sensors.trend_atr = Arc::new(vec![1.0; 10]); // tanh(0.40) ≈ 0.3799 >= 0.20
+        // 3. Config bẩn (min_trending_er = NaN, min_dir_force = NaN) -> fallback an toàn về 0.20 / 0.45
+        sensors.trend_atr = Arc::new(vec![1.0; 10]); // slope_norm = 0.50 >= 0.45
         config.macro_regime.min_trending_er = f64::NAN;
         config.macro_regime.min_dir_force = f64::NAN;
         assert_eq!(
@@ -711,6 +732,7 @@ impl MockTickEnv {
         sensors.atr_signal = Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; len]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.30; len]);
 
@@ -753,6 +775,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
 
@@ -812,6 +835,7 @@ impl MockTickEnv {
         sensors.atr_sl = Arc::new(vec![10.0; 20]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 20]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, 20, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 20]);
         matrix.squeeze_intensity = Arc::new(vec![0.20; 20]);
         matrix.chaos_index = Arc::new(vec![0.20; 20]);
         matrix.directional_force = Arc::new(vec![0.30; 20]);
@@ -1098,6 +1122,8 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; 10]);
         sensors.atr_sl = Arc::new(vec![5.0; 10]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
+        crate::common::fixture::set_mock_dual_ema(&mut sensors, 10, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = Arc::new(vec![0.10; 10]);
         matrix.directional_force = Arc::new(vec![0.30; 10]);
@@ -1122,6 +1148,8 @@ impl MockTickEnv {
         let mut sensors = HeliosSensors::default();
         let mut matrix = MarketMatrixV3::default();
         sensors.efficiency_ratio = Arc::new(vec![0.50; 10]);
+        sensors.trend_slope = Arc::new(vec![6.0; 10]);
+        sensors.trend_atr = Arc::new(vec![10.0; 10]);
         matrix.squeeze_intensity = Arc::new(vec![f64::NAN; 10]);
         matrix.directional_force = Arc::new(vec![0.30; 10]);
 
@@ -1134,66 +1162,82 @@ impl MockTickEnv {
     // =========================================================================
 
     #[test]
-    fn test_gatekeeper_trend_direction_bullish_bearish_and_neutral_deadband() {
-        let config = HeliosConfigV3::default();
-        let len = 7;
+    fn test_gatekeeper_g1_er_slope_3regime_dwell_and_veto_in_range_bound() {
+        let config = HeliosConfigV3::default(); // min_er=0.20, min_sl=0.45, ratio=0.60 => er_r=0.12, sl_r=0.27
+        // 30 nến 1m (min_dwell = 10):
+        // - 0..9:  Bullish signal -> 0..8 giữ Neutral (dwell < 10), bar 9 chuyển Trending Bullish
+        // - 10..18: RangeBound signal -> giữ Trending vì chưa đủ dwell 10 bars!
+        // - 19:    RangeBound signal (dwell == 10) -> chuyển RangeBound (TrendDirection::Neutral)
+        // - 20..24: RangeBound bình thường
+        // - 25:    chaos = 0.85 >= 0.78 -> TurbulentChaos (Chaos Veto vẫn khóa RangeBound!)
+        // - 26:    chaos = 0.20 -> vẫn còn Chaos Hysteresis (> 0.68) -> không, đặt chaos = 0.20 < t_exit -> mở khóa về RangeBound (dwell được bảo toàn)
+        // - 27:    natr = 0.10 < 0.125 -> VolatilityFlatline (Flatline Veto vẫn khóa RangeBound!)
+        // - 28:    natr = 0.50 -> phục hồi về RangeBound
+        // - 29:    Opposite sign / transition -> vẫn giữ RangeBound vì chưa đủ dwell 10 bars
+        let len = 30;
         let opens = vec![100.0; len];
         let highs = vec![102.0; len];
         let lows = vec![98.0; len];
         let closes = vec![100.0; len];
 
+        let mut natr = vec![0.50; len];
+        natr[27] = 0.10; // MacroFlatline trong pha RangeBound
+
+        let mut er = vec![0.05; len];
+        let mut ef = vec![101.0; len]; // slope_norm = 0.10 (<= 0.27)
+        for idx in 0..10 {
+            er[idx] = 0.30;
+            ef[idx] = 106.0; // slope_norm = 0.60 (>= 0.45) -> Trending Bullish
+        }
+        er[29] = 0.30;
+        ef[29] = 94.0; // trái dấu -> Neutral nhưng dwell < 10 giữ RangeBound
+
+        let mut chaos = vec![0.20; len];
+        chaos[25] = 0.85; // ChaosWhipsaw trong pha RangeBound
+
         let mut sensors = HeliosSensors::default();
-        sensors.natr = Arc::new(vec![0.50, 0.50, 0.50, 0.50, 0.10, 0.50, 0.50]);
-        // Bar 0: Macro Up & Chop=40 <= 54 -> Bullish
-        // Bar 1: Macro == Slow (flat) -> Neutral
-        // Bar 2: Macro Down & Chop=40 <= 54 -> Bearish
-        // Bar 3: Macro Up, Chop=60 > 54 (đi ngang) -> Neutral
-        // Bar 4: natr = 0.10 < 0.125 -> VolatilityFlatline
-        // Bar 5: chaos = 0.85 >= 0.78 -> TurbulentChaos
-        // Bar 6: Macro Down, Chop=65 > 54 (đi ngang) -> Neutral
-        sensors.ema_fast_macro = Arc::new(vec![105.0, 100.0, 95.0, 105.0, 105.0, 95.0, 95.0]);
-        sensors.ema_slow_macro = Arc::new(vec![100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0]);
-        sensors.chop_macro = Arc::new(vec![40.0, 40.0, 40.0, 60.0, 40.0, 40.0, 65.0]);
+        sensors.base_bar_secs = 60.0;
+        sensors.natr = Arc::new(natr);
+        sensors.efficiency_ratio = Arc::new(er);
+        sensors.ema_fast_macro = Arc::new(ef);
+        sensors.ema_slow_macro = Arc::new(vec![100.0; len]);
+        sensors.trend_atr = Arc::new(vec![10.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.chaos_index = Arc::new(vec![0.20, 0.20, 0.20, 0.20, 0.20, 0.85, 0.20]);
+        matrix.chaos_index = Arc::new(chaos);
 
         let series = PrecomputedGateSeries::from_ohlc(
             &opens, &highs, &lows, &closes, &sensors, &matrix, &config,
         );
 
-        let e0 = series.get(0).unwrap();
-        assert_eq!(e0.regime, MarketRegime::Trending);
-        assert_eq!(e0.trend_direction, TrendDirection::Bullish);
-        assert!(e0.passed);
+        for bar in 0..9 {
+            assert_eq!(series.get(bar).unwrap().regime, MarketRegime::Neutral, "Bar {} phải giữ Neutral trước dwell 10", bar);
+        }
+        assert_eq!(series.get(9).unwrap().regime, MarketRegime::Trending);
+        assert_eq!(series.get(9).unwrap().trend_direction, TrendDirection::Bullish);
 
-        let e1 = series.get(1).unwrap();
-        assert_eq!(e1.regime, MarketRegime::Neutral);
-        assert_eq!(e1.trend_direction, TrendDirection::Neutral);
-        assert!(e1.passed);
+        // Bars 10..18 bị giữ Trending bởi 3-State Dwell 10 phút dù input đã rơi vào RangeBound
+        for bar in 10..19 {
+            assert_eq!(series.get(bar).unwrap().regime, MarketRegime::Trending, "Bar {} phải giữ Trending trong dwell 10m", bar);
+        }
+        assert_eq!(series.get(19).unwrap().regime, MarketRegime::RangeBound);
+        assert_eq!(series.get(19).unwrap().trend_direction, TrendDirection::Neutral);
+        assert!(series.get(19).unwrap().passed);
 
-        let e2 = series.get(2).unwrap();
-        assert_eq!(e2.regime, MarketRegime::Trending);
-        assert_eq!(e2.trend_direction, TrendDirection::Bearish);
+        // Chaos Veto vẫn khóa RangeBound ở bar 25, phục hồi sạch ở bar 26
+        let e25 = series.get(25).unwrap();
+        assert_eq!(e25.regime, MarketRegime::TurbulentChaos);
+        assert_eq!(e25.veto_reason, Some(GateVetoReason::ChaosWhipsaw));
+        assert!(!e25.passed);
+        assert_eq!(series.get(26).unwrap().regime, MarketRegime::RangeBound);
 
-        let e3 = series.get(3).unwrap();
-        assert_eq!(e3.regime, MarketRegime::Neutral);
-        assert_eq!(e3.trend_direction, TrendDirection::Neutral);
-        assert!(e3.passed);
-
-        let e4 = series.get(4).unwrap();
-        assert_eq!(e4.regime, MarketRegime::VolatilityFlatline);
-        assert_eq!(e4.trend_direction, TrendDirection::Neutral);
-        assert!(!e4.passed);
-
-        let e5 = series.get(5).unwrap();
-        assert_eq!(e5.regime, MarketRegime::TurbulentChaos);
-        assert_eq!(e5.trend_direction, TrendDirection::Neutral);
-        assert!(!e5.passed);
-
-        let e6 = series.get(6).unwrap();
-        assert_eq!(e6.regime, MarketRegime::Neutral);
-        assert_eq!(e6.trend_direction, TrendDirection::Neutral);
+        // Flatline Veto vẫn khóa RangeBound ở bar 27, phục hồi sạch ở bar 28
+        let e27 = series.get(27).unwrap();
+        assert_eq!(e27.regime, MarketRegime::VolatilityFlatline);
+        assert_eq!(e27.veto_reason, Some(GateVetoReason::MacroFlatline));
+        assert!(!e27.passed);
+        assert_eq!(series.get(28).unwrap().regime, MarketRegime::RangeBound);
+        assert_eq!(series.get(29).unwrap().regime, MarketRegime::RangeBound);
     }
 
     #[test]
@@ -1212,13 +1256,14 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.21, 0.19, 0.21, f64::NAN, 0.215, 0.221]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.25; len]);
 
-        let series = PrecomputedGateSeries::from_ohlc(
-            &opens, &highs, &lows, &closes, &sensors, &matrix, &config,
+        let series = PrecomputedGateSeries::from_ohlc_with_dwell(
+            &opens, &highs, &lows, &closes, &sensors, &matrix, &config, 1,
         );
 
         assert_eq!(series.get(0).unwrap().regime, MarketRegime::Trending);
@@ -1231,94 +1276,41 @@ impl MockTickEnv {
         assert!(series.get(5).unwrap().passed);
     }
 
-    #[ignore = "TODO(Sprint-4+): trend_hysteresis_pct (G-Clean 3) tạm cô lập khi Gatekeeper dùng Dual-EMA"]
     #[test]
-    fn test_gatekeeper_trend_hysteresis_pct_off_vs_sticky() {
-        // min_er = 0.40, min_dir_force = 0.25
-        // Khi hyst = 0.20: stay_er = 0.32, stay_dir_force = 0.20
-        // Bar 0: (0.42, 0.26) -> Trending Bullish
-        // Bar 1: (0.35, 0.22) -> trong vùng trễ [0.32..0.40) & [0.20..0.25)
-        // Bar 2: (0.31, 0.22) -> tụt dưới stay_er = 0.32 -> Neutral
-        // Bar 3: (0.35, 0.22) -> đang Neutral, chưa đạt ngưỡng vào (0.40, 0.25) -> vẫn Neutral!
-        // Bar 4: (0.41, 0.26) -> tái kích hoạt Trending
-        // Bar 5: chaos = 0.85 -> TurbulentChaos (cắt trending_active)
-        // Bar 6: chaos = 0.20, (0.35, 0.22) -> sau bão phải đạt đủ ngưỡng vào mới, nên vẫn Neutral!
-        let len = 7;
+    fn test_g1_er_slope_bearish_and_range_hysteresis_in_precomputed_series() {
+        let config = HeliosConfigV3::default(); // min_er=0.20, min_sl=0.45, er_r=0.12, sl_r=0.27
+        let len = 5;
         let opens = vec![100.0; len];
         let highs = vec![101.0; len];
         let lows = vec![99.0; len];
         let closes = vec![100.0; len];
 
+        // Bar 0: Bearish Trending (er=-0.30, slope_norm=-0.60)
+        // Bar 1: Giữ Bearish Trending nhờ hysteresis (er=-0.14 >= 0.60*0.20=0.12, slope_norm=-0.25 >= 0.50*0.45=0.225)
+        // Bar 2: Thoát về RangeBound (er=-0.10, slope_norm=-0.20)
+        // Bar 3: Giữ RangeBound nhờ hysteresis (er=0.15 <= 1.40*0.12=0.168, slope_norm=0.32 <= 1.35*0.27=0.3645)
+        // Bar 4: Thoát RangeBound về Neutral (er=0.15, slope_norm=0.38 > 0.3645)
         let mut sensors = HeliosSensors::default();
         sensors.natr = Arc::new(vec![0.50; len]);
-        sensors.efficiency_ratio = Arc::new(vec![0.42, 0.35, 0.31, 0.35, 0.41, 0.41, 0.35]);
+        sensors.efficiency_ratio = Arc::new(vec![-0.30, -0.14, -0.10, 0.15, 0.15]);
+        sensors.ema_fast_macro = Arc::new(vec![94.0, 97.5, 98.0, 103.2, 103.8]);
+        sensors.ema_slow_macro = Arc::new(vec![100.0; len]);
+        sensors.trend_atr = Arc::new(vec![10.0; len]);
 
         let mut matrix = MarketMatrixV3::default();
-        matrix.chaos_index = Arc::new(vec![0.20, 0.20, 0.20, 0.20, 0.20, 0.85, 0.20]);
-        matrix.directional_force = Arc::new(vec![0.26, 0.22, 0.22, 0.22, 0.26, 0.26, 0.22]);
+        matrix.chaos_index = Arc::new(vec![0.20; len]);
 
-        // Case A: trend_hysteresis_pct = 0.0 (tắt hysteresis)
-        let mut cfg_off = HeliosConfigV3::default();
-        cfg_off.macro_regime.min_trending_er = 0.40;
-        cfg_off.macro_regime.min_dir_force = 0.25;
-        cfg_off.macro_regime.trend_hysteresis_pct = 0.0;
-        let s_off = PrecomputedGateSeries::from_ohlc(
-            &opens, &highs, &lows, &closes, &sensors, &matrix, &cfg_off,
+        let series = PrecomputedGateSeries::from_ohlc_with_dwell(
+            &opens, &highs, &lows, &closes, &sensors, &matrix, &config, 1,
         );
-        assert_eq!(s_off.get(0).unwrap().regime, MarketRegime::Trending);
-        assert_eq!(s_off.get(1).unwrap().regime, MarketRegime::Neutral, "hyst = 0.0 phải tụt ngay về Neutral!");
-        assert_eq!(s_off.get(1).unwrap().trend_direction, TrendDirection::Neutral);
-
-        // Case B: trend_hysteresis_pct = 0.20 (sticky hysteresis)
-        let mut cfg_sticky = cfg_off.clone();
-        cfg_sticky.macro_regime.trend_hysteresis_pct = 0.20;
-        let s_sticky = PrecomputedGateSeries::from_ohlc(
-            &opens, &highs, &lows, &closes, &sensors, &matrix, &cfg_sticky,
-        );
-        assert_eq!(s_sticky.get(0).unwrap().regime, MarketRegime::Trending);
-        assert_eq!(s_sticky.get(0).unwrap().trend_direction, TrendDirection::Bullish);
-        assert_eq!(s_sticky.get(1).unwrap().regime, MarketRegime::Trending, "hyst = 0.20 phải giữ pha Trending!");
-        assert_eq!(s_sticky.get(1).unwrap().trend_direction, TrendDirection::Bullish);
-        assert_eq!(s_sticky.get(2).unwrap().regime, MarketRegime::Neutral, "Dưới 0.80*min phải thoát về Neutral!");
-        assert_eq!(s_sticky.get(3).unwrap().regime, MarketRegime::Neutral, "Chưa đủ min_er/min_dir_force không được tái kích hoạt!");
-        assert_eq!(s_sticky.get(4).unwrap().regime, MarketRegime::Trending);
-        assert_eq!(s_sticky.get(5).unwrap().regime, MarketRegime::TurbulentChaos);
-        assert_eq!(s_sticky.get(6).unwrap().regime, MarketRegime::Neutral, "Sau TurbulentChaos phải đạt ngưỡng vào đầy đủ!");
-    }
-
-    #[test]
-    fn test_g_clean3_classify_trending_or_neutral_deadband_and_hysteresis() {
-        use helios::gatekeeper::regime::classify_trending_or_neutral_with_state;
-
-        let mut cfg = helios::config::MacroRegimeConfig::default();
-        cfg.min_trending_er = 0.35;
-        cfg.min_dir_force = 0.20;
-        cfg.trend_hysteresis_pct = 0.20; // stay_er = 0.28, stay_dir_force = 0.16
-
-        let mut state = false;
-        // 1. Neutral Deadband: dir_force = 0.18 < 0.20 -> stays Neutral (state = false)
-        let (r0, d0) = classify_trending_or_neutral_with_state(0.45, 0.18, &cfg, &mut state);
-        assert_eq!((r0, d0, state), (MarketRegime::Neutral, TrendDirection::Neutral, false));
-
-        // 2. Neutral -> Trending Bullish khi đạt er >= 0.35 && dir_force >= 0.20
-        let (r1, d1) = classify_trending_or_neutral_with_state(0.36, 0.21, &cfg, &mut state);
-        assert_eq!((r1, d1, state), (MarketRegime::Trending, TrendDirection::Bullish, true));
-
-        // 3. Hysteresis giữ Bullish khi dir_force lùi về 0.17 (>= 0.16)
-        let (r2, d2) = classify_trending_or_neutral_with_state(0.30, 0.17, &cfg, &mut state);
-        assert_eq!((r2, d2, state), (MarketRegime::Trending, TrendDirection::Bullish, true));
-
-        // 4. Rơi vào Neutral Deadband (< stay_dir_force 0.16) -> Trending Bullish -> Neutral
-        let (r3, d3) = classify_trending_or_neutral_with_state(0.45, 0.12, &cfg, &mut state);
-        assert_eq!((r3, d3, state), (MarketRegime::Neutral, TrendDirection::Neutral, false));
-
-        // 5. Neutral -> Trending Bearish -> Neutral
-        let (r4, d4) = classify_trending_or_neutral_with_state(0.40, -0.25, &cfg, &mut state);
-        assert_eq!((r4, d4, state), (MarketRegime::Trending, TrendDirection::Bearish, true));
-        let (r5, d5) = classify_trending_or_neutral_with_state(0.30, -0.17, &cfg, &mut state);
-        assert_eq!((r5, d5, state), (MarketRegime::Trending, TrendDirection::Bearish, true));
-        let (r6, d6) = classify_trending_or_neutral_with_state(0.40, -0.15, &cfg, &mut state);
-        assert_eq!((r6, d6, state), (MarketRegime::Neutral, TrendDirection::Neutral, false));
+        assert_eq!(series.get(0).unwrap().regime, MarketRegime::Trending);
+        assert_eq!(series.get(0).unwrap().trend_direction, TrendDirection::Bearish);
+        assert_eq!(series.get(1).unwrap().regime, MarketRegime::Trending);
+        assert_eq!(series.get(1).unwrap().trend_direction, TrendDirection::Bearish);
+        assert_eq!(series.get(2).unwrap().regime, MarketRegime::RangeBound);
+        assert_eq!(series.get(2).unwrap().trend_direction, TrendDirection::Neutral);
+        assert_eq!(series.get(3).unwrap().regime, MarketRegime::RangeBound);
+        assert_eq!(series.get(4).unwrap().regime, MarketRegime::Neutral);
     }
 
     #[test]

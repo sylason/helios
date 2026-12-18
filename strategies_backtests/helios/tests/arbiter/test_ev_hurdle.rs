@@ -83,6 +83,7 @@ impl TacticalScanner for MockScanner {
         sensors.natr = std::sync::Arc::new(vec![0.30; len]);
         sensors.atr_sl = std::sync::Arc::new(vec![10.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![5.0; len]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);
@@ -202,6 +203,7 @@ impl TacticalScanner for MockScanner {
         // ATR 1 nến vi mô chỉ 2.0 USD trên nền giá 2000.0 (0.10% < 0.25% hurdle của cả thương vụ)
         sensors.atr_sl = std::sync::Arc::new(vec![2.0; len]);
         sensors.efficiency_ratio = std::sync::Arc::new(vec![0.45; len]);
+        sensors.trend_atr = std::sync::Arc::new(vec![5.0; len]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = std::sync::Arc::new(vec![0.20; len]);

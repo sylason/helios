@@ -335,10 +335,20 @@ fn test_structural_sl_per_playbook_integrity() {
     let pb_anchor = pb_p.sl_anchor.unwrap();
     assert!(pb_anchor < 2000.0, "Long sl_anchor {} phải < Close 2000.0", pb_anchor);
 
-    // 2. Kiểm tra MomentumIgnitionScanner
-    sensors.closes = std::sync::Arc::new(vec![2025.0; len]); // Phá vỡ BB Upper (2020.0)
+    // 2. Kiểm tra MomentumIgnitionScanner (PA 1: Dual-EMA extension brake + True Squeeze Release + CLV_mom)
+    sensors.closes = std::sync::Arc::new(vec![2025.0; len]); // Phá vỡ Donchian Upper (2020.0)
+    sensors.ema_fast_macro = std::sync::Arc::new(vec![2010.0; len]);
+    sensors.ema_slow_macro = std::sync::Arc::new(vec![2000.0; len]);
+    sensors.trend_atr = std::sync::Arc::new(vec![10.0; len]);
+    let mut bb_mom_u = vec![2020.0; len];
+    let mut bb_mom_l = vec![1980.0; len];
+    bb_mom_u[i] = 2040.0;
+    bb_mom_l[i] = 1960.0; // True Squeeze Release: prior_sq ~ 0.558 >= 0.50 -> curr_sq ~ 0.240 < prior_sq
+    sensors.bb_mom_upper = std::sync::Arc::new(bb_mom_u);
+    sensors.bb_mom_lower = std::sync::Arc::new(bb_mom_l);
+    sensors.mom_micro_clv = std::sync::Arc::new(vec![0.80; len]);
     let mut matrix_mom = MarketMatrixV3::from_sensors(&config, &sensors);
-    matrix_mom.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]); // Đạt điều kiện Prior Squeeze
+    matrix_mom.squeeze_intensity = std::sync::Arc::new(vec![0.70; len]);
 
     let mut closes_mom = vec![2018.0; len];
     closes_mom[i] = 2025.0; // Rising Edge: nến i bứt phá 2025 > 2020, nến i-1 tích lũy 2018 <= 2020

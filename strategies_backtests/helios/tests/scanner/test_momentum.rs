@@ -58,22 +58,33 @@ mod tests {
         (DataView::new(raw_cache), IndicatorManager::new())
     }
 
-    fn default_v2_sensors(is_long: bool) -> HeliosSensors {
+    fn default_pa1_sensors(is_long: bool) -> HeliosSensors {
         let mut s = HeliosSensors::default();
-        s.bb_mom_upper = Arc::new(vec![2020.0; LEN]);
+        // Prior mom_tf bar (0..IDX): ratio = 20 / 30 = 2/3 -> prior_sq = 9/13 ~= 0.6923 >= 0.50
+        let mut bb_u = vec![2020.0; LEN];
+        let mut bb_l = vec![1980.0; LEN];
+        // Current mom_tf bar (IDX): squeeze releases/expands -> ratio = 40 / 30 = 4/3 -> curr_sq = 0.36 < prior_sq
+        bb_u[IDX] = 2040.0;
+        bb_l[IDX] = 1960.0;
+        s.bb_mom_upper = Arc::new(bb_u);
         s.bb_mom_middle = Arc::new(vec![2000.0; LEN]);
-        s.bb_mom_lower = Arc::new(vec![1980.0; LEN]);
-        s.bb_mom_atr = Arc::new(vec![20.0; LEN]); // squeeze ~ 0.692 >= 0.50
+        s.bb_mom_lower = Arc::new(bb_l);
+        s.bb_mom_atr = Arc::new(vec![20.0; LEN]);
         s.bb_mom_nbdev = 2.0;
 
+        s.ema_fast_macro = Arc::new(vec![if is_long { 2010.0 } else { 1990.0 }; LEN]);
+        s.ema_slow_macro = Arc::new(vec![2000.0; LEN]);
+        s.trend_atr = Arc::new(vec![20.0; LEN]);
+
         s.donchian_prev_u = Arc::new(vec![2020.0; LEN]);
-        s.donchian_prev_l = Arc::new(vec![1980.0; LEN]); // mid = 2000.0
+        s.donchian_prev_l = Arc::new(vec![1980.0; LEN]); // dc_mid = 2000.0
         let mut micro_close = vec![2000.0; LEN];
-        micro_close[IDX] = if is_long { 2030.0 } else { 1970.0 }; // break_dist = 10 = 0.5*ATR
+        micro_close[IDX] = if is_long { 2030.0 } else { 1970.0 }; // break_dist = 10 = 0.5 * bb_mom_atr
         s.mom_micro_close = Arc::new(micro_close);
+        s.mom_micro_clv = Arc::new(vec![if is_long { 0.60 } else { -0.60 }; LEN]);
 
         let mut seq = vec![1.0; LEN];
-        seq[IDX] = 2.0; // Tick IDX vua dong nen micro_tf
+        seq[IDX] = 2.0; // Tick IDX vừa đóng nến mom_tf
         s.mom_bar_seq = Arc::new(seq);
         s.vol_z_micro = Arc::new(vec![1.5; LEN]);
         s
@@ -89,51 +100,51 @@ mod tests {
         (opens, highs, lows, closes, volumes)
     }
 
+    fn make_tick<'a>(
+        dv: &'a DataView,
+        im: &'a IndicatorManager,
+        trades: &'a [ferro_trade::broker::trade::Trade],
+        acts: &'a mut SmallVec<[ferro_trade::broker::actions::Action; 4]>,
+    ) -> TickContext<'a> {
+        TickContext {
+            i: IDX,
+            equity: 1000.0,
+            data_view: dv,
+            indicator_manager: im,
+            trades,
+            last_closed_trade: None,
+            actions: acts,
+            position: Position::default(),
+        }
+    }
+
     #[test]
-    fn test_momentum_v2_gate_direction_and_closed_bar_seq_guard() {
-        let config = HeliosConfigV3::default();
+    fn test_momentum_pa1_trending_routing_closed_bar_and_extension_brake() {
+        let mut config = HeliosConfigV3::default();
         let matrix = MarketMatrixV3::default();
-        let sensors_l = default_v2_sensors(true);
-        let sensors_s = default_v2_sensors(false);
+        let sensors_l = default_pa1_sensors(true);
+        let sensors_s = default_pa1_sensors(false);
 
         let (o_l, h_l, l_l, c_l, v_l) = default_ohlcv(2030.0);
         let (dv_l, im_l) = make_data(o_l, h_l, l_l, c_l, v_l, None);
         let mut acts_l = SmallVec::new();
         let trades = Vec::new();
-        let tick_l = TickContext {
-            i: IDX,
-            equity: 1000.0,
-            data_view: &dv_l,
-            indicator_manager: &im_l,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut acts_l,
-            position: Position::default(),
-        };
+        let tick_l = make_tick(&dv_l, &im_l, &trades, &mut acts_l);
 
         let (o_s, h_s, l_s, c_s, v_s) = default_ohlcv(1970.0);
         let (dv_s, im_s) = make_data(o_s, h_s, l_s, c_s, v_s, None);
         let mut acts_s = SmallVec::new();
-        let tick_s = TickContext {
-            i: IDX,
-            equity: 1000.0,
-            data_view: &dv_s,
-            indicator_manager: &im_s,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut acts_s,
-            position: Position::default(),
-        };
+        let tick_s = make_tick(&dv_s, &im_s, &trades, &mut acts_s);
 
-        // 0. scan() khong co gate -> fail-closed
+        // 0. scan() không có gate -> fail-closed
         assert!(MomentumIgnitionScanner.scan(&tick_l, &sensors_l, &matrix, &config).is_none());
 
-        // 1. Neutral / RangeBound / Chaos -> NoDirectionOrNeutral
+        // 1. Neutral / TurbulentChaos / Trending(Neutral) -> NoDirectionOrNeutral
         for bad_gate in [
             make_gate(MarketRegime::Trending, TrendDirection::Neutral),
             make_gate(MarketRegime::Neutral, TrendDirection::Neutral),
-            make_gate(MarketRegime::RangeBound, TrendDirection::Bullish),
             make_gate(MarketRegime::TurbulentChaos, TrendDirection::Bullish),
+            make_gate(MarketRegime::VolatilityFlatline, TrendDirection::Bearish),
         ] {
             assert_eq!(
                 MomentumIgnitionScanner.diagnose_tick(&tick_l, &sensors_l, &matrix, &config, &bad_gate),
@@ -141,15 +152,15 @@ mod tests {
             );
         }
 
-        // 2. Bullish -> Long OK, Short rejected
+        // 2. Trending Bullish -> Long OK (sl_anchor == Some(dc_mid), atr_ref == None), Short bị chặn
         let gate_bull = make_gate(MarketRegime::Trending, TrendDirection::Bullish);
         let prop_l = MomentumIgnitionScanner
             .scan_with_gate(&tick_l, &sensors_l, &matrix, &gate_bull, &config)
-            .expect("Trending Bullish + closed Donchian breakout phai no Long");
+            .expect("Trending Bullish + True Squeeze Release + CLV_mom phải nổ Long");
         assert_eq!(prop_l.signal_type, SignalType::Long);
         assert_eq!(prop_l.scanner_id, ScannerId::MomentumIgnition);
-        assert_eq!(prop_l.sl_anchor, Some(2000.0)); // donchian_mid = (2020 + 1980)/2
-        assert_eq!(prop_l.atr_ref, Some(20.0));
+        assert_eq!(prop_l.sl_anchor, Some(2000.0));
+        assert_eq!(prop_l.atr_ref, None, "PA 1 phải trả atr_ref == None để tầng Risk tự dùng atr_sl!");
         assert!(prop_l.raw_score >= config.tactical_sniper.momentum.min_activation_score);
 
         assert_eq!(
@@ -157,180 +168,181 @@ mod tests {
             MomentumGateDrop::NoRisingEdge
         );
 
-        // 3. Bearish -> Short OK
+        // 3. Trending Bearish -> Short OK, atr_ref == None
         let gate_bear = make_gate(MarketRegime::Trending, TrendDirection::Bearish);
         let prop_s = MomentumIgnitionScanner
             .scan_with_gate(&tick_s, &sensors_s, &matrix, &gate_bear, &config)
-            .expect("Trending Bearish + closed Donchian breakdown phai no Short");
+            .expect("Trending Bearish + True Squeeze Release + CLV_mom phải nổ Short");
         assert_eq!(prop_s.signal_type, SignalType::Short);
         assert_eq!(prop_s.sl_anchor, Some(2000.0));
+        assert_eq!(prop_s.atr_ref, None);
 
-        // 4. Chan rau quet 1m giua nen micro_tf (bar_seq[i] == bar_seq[i-1])
-        let mut s_intrabar = default_v2_sensors(true);
+        // 4. Chặn nội nến mom_tf (bar_seq[i] == bar_seq[i-1])
+        let mut s_intrabar = default_pa1_sensors(true);
         s_intrabar.mom_bar_seq = Arc::new(vec![1.0; LEN]);
-        assert!(
-            MomentumIgnitionScanner
-                .scan_with_gate(&tick_l, &s_intrabar, &matrix, &gate_bull, &config)
-                .is_none(),
-            "Giua nen micro_tf (bar_seq khong doi) tuyet doi khong duoc kich hoat lenh duoi 1m!"
-        );
         assert_eq!(
             MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_intrabar, &matrix, &config, &gate_bull),
             MomentumGateDrop::WaitingMicroBarClose
         );
-    }
 
-    #[test]
-    fn test_momentum_v2_forex_zero_vol_and_low_vol_no_hard_veto() {
-        let config = HeliosConfigV3::default();
-        let matrix = MarketMatrixV3::default();
-        let gate_bull = make_gate(MarketRegime::Trending, TrendDirection::Bullish);
-
-        let (o, h, l, c, _) = default_ohlcv(2030.0);
-        let zero_vol = vec![0.0; LEN];
-        let (dv_fx, im_fx) = make_data(o, h, l, c, zero_vol, None);
-        let mut acts = SmallVec::new();
-        let trades = Vec::new();
-        let tick_fx = TickContext {
-            i: IDX,
-            equity: 1000.0,
-            data_view: &dv_fx,
-            indicator_manager: &im_fx,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut acts,
-            position: Position::default(),
-        };
-
-        // 1. Forex 0-vol (vol_z_micro rong + orderflow_initialized=true & rong):
-        //    Phai giu 1.0x (KHONG bi chia /4.0 thanh 0.25x!) va vuot nguong 0.55 de dang.
-        let mut s_fx = default_v2_sensors(true);
-        s_fx.vol_z_micro = Arc::new(Vec::new());
-        s_fx.orderflow_initialized = true;
-        let prop_fx = MomentumIgnitionScanner
-            .scan_with_gate(&tick_fx, &s_fx, &matrix, &gate_bull, &config)
-            .expect("Forex 0-vol phai khop lenh binh thuong voi Soft Score!");
-        assert!(prop_fx.raw_score >= 0.70, "Forex score khong bi phat 0.25x: {}", prop_fx.raw_score);
-
-        // 2. Crypto nhung VolZ am nhe (-0.5) khong bi AND gate giet oan neu Squeeze + Breakout manh
-        let mut s_low_vol = default_v2_sensors(true);
-        s_low_vol.vol_z_micro = Arc::new(vec![-0.5; LEN]);
-        let prop_lv = MomentumIgnitionScanner
-            .scan_with_gate(&tick_fx, &s_low_vol, &matrix, &gate_bull, &config)
-            .expect("Breakout & Squeeze khoe voi VolZ=-0.5 phai qua qua Soft Score!");
-        assert!(prop_lv.raw_score >= config.tactical_sniper.momentum.min_activation_score);
-    }
-
-    #[test]
-    fn test_momentum_v2_asymmetric_orderflow_soft_penalty() {
-        let config = HeliosConfigV3::default();
-        let matrix = MarketMatrixV3::default();
-        let gate_bull = make_gate(MarketRegime::Trending, TrendDirection::Bullish);
-        let sensors = default_v2_sensors(true);
-
-        // 1. Orderflow thuan chieu (+0.60) -> giu nguyen 1.0x (khong tru diem)
-        let (o1, h1, l1, c1, v1) = default_ohlcv(2030.0);
-        let tbv_pos = vec![800.0; LEN]; // (1600 - 1000)/1000 = +0.60
-        let (dv_pos, im_pos) = make_data(o1, h1, l1, c1, v1, Some(tbv_pos));
-        let mut acts1 = SmallVec::new();
-        let trades = Vec::new();
-        let tick_pos = TickContext {
-            i: IDX,
-            equity: 1000.0,
-            data_view: &dv_pos,
-            indicator_manager: &im_pos,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut acts1,
-            position: Position::default(),
-        };
-        let p_pos = MomentumIgnitionScanner
-            .scan_with_gate(&tick_pos, &sensors, &matrix, &gate_bull, &config)
-            .expect("Orderflow +0.60 phai pass");
-
-        // 2. Orderflow nguoc cuc manh (-0.60 -> (1 - 0.6)^2 = 0.16 -> clamp 0.25x) -> rot duoi min_activation_score (0.55)
-        let (o2, h2, l2, c2, v2) = default_ohlcv(2030.0);
-        let tbv_neg = vec![200.0; LEN]; // (400 - 1000)/1000 = -0.60
-        let (dv_neg, im_neg) = make_data(o2, h2, l2, c2, v2, Some(tbv_neg));
-        let mut acts2 = SmallVec::new();
-        let tick_neg = TickContext {
-            i: IDX,
-            equity: 1000.0,
-            data_view: &dv_neg,
-            indicator_manager: &im_neg,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut acts2,
-            position: Position::default(),
-        };
+        // 5. Phanh đuổi EMA (Extension Brake): ext_atr = (close - ef) * side / atr_mac > max_breakout_extension_atr
+        let (o_ext, h_ext, l_ext, c_ext, v_ext) = default_ohlcv(2100.0); // (2100 - 2010) / 20 = 4.50 > 3.50
+        let (dv_ext, im_ext) = make_data(o_ext, h_ext, l_ext, c_ext, v_ext, None);
+        let mut acts_ext = SmallVec::new();
+        let tick_ext = make_tick(&dv_ext, &im_ext, &trades, &mut acts_ext);
+        config.tactical_sniper.momentum.max_breakout_extension_atr = 3.50;
         assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick_neg, &sensors, &matrix, &config, &gate_bull),
-            MomentumGateDrop::AdverseOrderflow
+            MomentumIgnitionScanner.diagnose_tick(&tick_ext, &sensors_l, &matrix, &config, &gate_bull),
+            MomentumGateDrop::Overextended
         );
-        assert!(p_pos.raw_score >= 0.70);
     }
 
     #[test]
-    fn test_momentum_v2_squeeze_floor_and_nan_guards() {
+    fn test_momentum_pa1_range_bound_and_anti_falling_knife() {
+        let mut config = HeliosConfigV3::default();
+        config.tactical_sniper.momentum.max_adverse_slope = 0.35;
+        let matrix = MarketMatrixV3::default();
+        let gate_range = make_gate(MarketRegime::RangeBound, TrendDirection::Neutral);
+        let trades = Vec::new();
+
+        // 1. RangeBound phá lên (mclose > dc_u && dc_mid < close) với dốc nhẹ thuận/trung tính -> PASS Long & atr_ref == None
+        let (o_l, h_l, l_l, c_l, v_l) = default_ohlcv(2030.0);
+        let (dv_l, im_l) = make_data(o_l, h_l, l_l, c_l, v_l, None);
+        let mut acts_l = SmallVec::new();
+        let tick_l = make_tick(&dv_l, &im_l, &trades, &mut acts_l);
+
+        let mut s_range_ok = default_pa1_sensors(true);
+        // slope_norm = (1995 - 2000) / 20 = -0.25 -> side * slope_norm = -0.25 >= -0.35 (được phép)
+        s_range_ok.ema_fast_macro = Arc::new(vec![1995.0; LEN]);
+        s_range_ok.ema_slow_macro = Arc::new(vec![2000.0; LEN]);
+        let prop_rl = MomentumIgnitionScanner
+            .scan_with_gate(&tick_l, &s_range_ok, &matrix, &gate_range, &config)
+            .expect("RangeBound phá biên trên với dốc nhẹ phải nổ Long!");
+        assert_eq!(prop_rl.signal_type, SignalType::Long);
+        assert_eq!(prop_rl.sl_anchor, Some(2000.0));
+        assert_eq!(prop_rl.atr_ref, None);
+
+        // 2. RangeBound phá xuống (mclose < dc_l && dc_mid > close) -> PASS Short
+        let (o_s, h_s, l_s, c_s, v_s) = default_ohlcv(1970.0);
+        let (dv_s, im_s) = make_data(o_s, h_s, l_s, c_s, v_s, None);
+        let mut acts_s = SmallVec::new();
+        let tick_s = make_tick(&dv_s, &im_s, &trades, &mut acts_s);
+        let mut s_range_short = default_pa1_sensors(false);
+        s_range_short.ema_fast_macro = Arc::new(vec![2004.0; LEN]); // slope_norm = +0.20 -> (-1)*(+0.20) = -0.20 >= -0.35
+        s_range_short.ema_slow_macro = Arc::new(vec![2000.0; LEN]);
+        let prop_rs = MomentumIgnitionScanner
+            .scan_with_gate(&tick_s, &s_range_short, &matrix, &gate_range, &config)
+            .expect("RangeBound phá biên dưới với dốc nhẹ phải nổ Short!");
+        assert_eq!(prop_rs.signal_type, SignalType::Short);
+        assert_eq!(prop_rs.atr_ref, None);
+
+        // 3. Chốt Chống Bắt Dao Rơi trong RangeBound: Long nhưng slope_norm = -0.50 -> side * slope_norm = -0.50 < -0.35 -> VETO
+        let mut s_knife_long = default_pa1_sensors(true);
+        s_knife_long.ema_fast_macro = Arc::new(vec![1990.0; LEN]);
+        s_knife_long.ema_slow_macro = Arc::new(vec![2000.0; LEN]); // slope_norm = -0.50
+        assert_eq!(
+            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_knife_long, &matrix, &config, &gate_range),
+            MomentumGateDrop::NoDirectionOrNeutral
+        );
+
+        // 4. Chốt Chống Bắt Dao Rơi chiều Short: Short nhưng slope_norm = +0.50 -> (-1)*(0.50) = -0.50 < -0.35 -> VETO
+        let mut s_knife_short = default_pa1_sensors(false);
+        s_knife_short.ema_fast_macro = Arc::new(vec![2010.0; LEN]);
+        s_knife_short.ema_slow_macro = Arc::new(vec![2000.0; LEN]); // slope_norm = +0.50
+        assert_eq!(
+            MomentumIgnitionScanner.diagnose_tick(&tick_s, &s_knife_short, &matrix, &config, &gate_range),
+            MomentumGateDrop::NoDirectionOrNeutral
+        );
+
+        // 5. Không phá Donchian trong RangeBound -> NoRisingEdge
+        let mut s_inside = default_pa1_sensors(true);
+        s_inside.mom_micro_close = Arc::new(vec![2010.0; LEN]); // nằm trong [1980, 2020]
+        assert_eq!(
+            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_inside, &matrix, &config, &gate_range),
+            MomentumGateDrop::NoRisingEdge
+        );
+    }
+
+    #[test]
+    fn test_momentum_pa1_true_squeeze_release_clv_and_resvol() {
         let mut config = HeliosConfigV3::default();
         let matrix = MarketMatrixV3::default();
         let gate_bull = make_gate(MarketRegime::Trending, TrendDirection::Bullish);
+        let trades = Vec::new();
+
         let (o, h, l, c, v) = default_ohlcv(2030.0);
         let (dv, im) = make_data(o, h, l, c, v, None);
         let mut acts = SmallVec::new();
-        let trades = Vec::new();
-        let tick = TickContext {
-            i: IDX,
-            equity: 1000.0,
-            data_view: &dv,
-            indicator_manager: &im,
-            trades: &trades,
-            last_closed_trade: None,
-            actions: &mut acts,
-            position: Position::default(),
-        };
+        let tick = make_tick(&dv, &im, &trades, &mut acts);
 
-        // 1. Vùng nén chết lịm không bung (sq ~ 0.97 -> 0.97) + break yếu (0.1 ATR) + vol yếu -> rớt mềm dưới min_activation_score (không hard-veto NoSqueeze)
-        let mut s_flat_low = default_v2_sensors(true);
-        s_flat_low.bb_mom_upper = Arc::new(vec![2005.0; LEN]);
-        s_flat_low.bb_mom_lower = Arc::new(vec![1995.0; LEN]); // ratio=0.167, sq=0.973 -> exp=0.027
-        let mut mc_weak = vec![2000.0; LEN];
-        mc_weak[IDX] = 2022.0; // break_dist = 2 = 0.1*ATR
-        s_flat_low.mom_micro_close = Arc::new(mc_weak);
-        s_flat_low.vol_z_micro = Arc::new(vec![-0.5; LEN]);
+        // 1. True Squeeze Release Gate:
+        //    1a. Không có nén trước đó (prior_sq < squeeze_threshold = 0.50) -> NoSqueeze
+        let mut s_no_prior_sqz = default_pa1_sensors(true);
+        s_no_prior_sqz.bb_mom_upper = Arc::new(vec![2040.0; LEN]);
+        s_no_prior_sqz.bb_mom_lower = Arc::new(vec![1960.0; LEN]); // prior_sq = 0.36 < 0.50
         assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick, &s_flat_low, &matrix, &config, &gate_bull),
-            MomentumGateDrop::LowOrZeroVolume
+            MomentumIgnitionScanner.diagnose_tick(&tick, &s_no_prior_sqz, &matrix, &config, &gate_bull),
+            MomentumGateDrop::NoSqueeze
         );
 
-        // 1b. Khi BB đã mở (exp cao) + vol_z_micro rỗng (Forex 0-vol) -> vẫn PASS mượt qua convex_combine
-        let mut s_forex_exp = default_v2_sensors(true);
-        s_forex_exp.bb_mom_upper = Arc::new(vec![2100.0; LEN]);
-        s_forex_exp.bb_mom_lower = Arc::new(vec![1900.0; LEN]);
-        s_forex_exp.vol_z_micro = Arc::new(Vec::new());
-        let prop_fx = MomentumIgnitionScanner
-            .scan_with_gate(&tick, &s_forex_exp, &matrix, &gate_bull, &config)
-            .expect("Forex 0-vol (vol_z_micro rỗng) khi mở biến động PHẢI PASS!");
-        assert!(prop_fx.raw_score >= config.tactical_sniper.momentum.min_activation_score);
-
-        // 2. Anchor sai phia (donchian_mid >= close khi Long) -> InvalidOrWarmup
-        let mut s_bad_anc = default_v2_sensors(true);
-        s_bad_anc.donchian_prev_u = Arc::new(vec![2020.0; LEN]);
-        s_bad_anc.donchian_prev_l = Arc::new(vec![2050.0; LEN]); // dc_u < dc_l -> InvalidOrWarmup
+        //    1b. Có nén trước (0.6923 >= 0.50) nhưng chưa bung (curr_sq >= prior_sq) -> NoSqueeze
+        let mut s_not_released = default_pa1_sensors(true);
+        s_not_released.bb_mom_upper = Arc::new(vec![2020.0; LEN]);
+        s_not_released.bb_mom_lower = Arc::new(vec![1980.0; LEN]); // curr_sq == prior_sq == 0.6923
         assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick, &s_bad_anc, &matrix, &config, &gate_bull),
-            MomentumGateDrop::InvalidOrWarmup
+            MomentumIgnitionScanner.diagnose_tick(&tick, &s_not_released, &matrix, &config, &gate_bull),
+            MomentumGateDrop::NoSqueeze
         );
 
-        // 3. Config NaN -> InvalidOrWarmup
-        let s_ok = default_v2_sensors(true);
+        // 2. CLV_mom Gate: chặn nến rút râu quét giả (clv_aligned < min_clv = 0.10)
+        let mut s_bad_clv = default_pa1_sensors(true);
+        s_bad_clv.mom_micro_clv = Arc::new(vec![-0.25; LEN]); // rút râu trên nặng ở nến Long
+        assert_eq!(
+            MomentumIgnitionScanner.diagnose_tick(&tick, &s_bad_clv, &matrix, &config, &gate_bull),
+            MomentumGateDrop::AdverseOrderflow
+        );
+
+        // 3. Forex NaN / 0-vol (vol_z_micro rỗng hoặc NaN): giữ nguyên p_core và PASS mượt
+        let mut s_fx_empty = default_pa1_sensors(true);
+        s_fx_empty.vol_z_micro = Arc::new(Vec::new());
+        let prop_fx_empty = MomentumIgnitionScanner
+            .scan_with_gate(&tick, &s_fx_empty, &matrix, &gate_bull, &config)
+            .expect("Forex 0-vol (vol_z_micro rỗng) phải PASS bằng p_core!");
+
+        let mut s_fx_nan = default_pa1_sensors(true);
+        s_fx_nan.vol_z_micro = Arc::new(vec![f64::NAN; LEN]);
+        let prop_fx_nan = MomentumIgnitionScanner
+            .scan_with_gate(&tick, &s_fx_nan, &matrix, &gate_bull, &config)
+            .expect("Forex NaN vol_z_micro phải PASS bằng đúng p_core!");
+        assert!((prop_fx_empty.raw_score - prop_fx_nan.raw_score).abs() < 1e-12);
+        assert_eq!(prop_fx_nan.atr_ref, None);
+        assert_eq!(prop_fx_nan.sl_anchor, Some(2000.0));
+
+        // 4. Crypto ResVol +15%: cộng đúng 0.15 * (1 - p_core) * sat(vz, 1.5)
+        let mut s_crypto = default_pa1_sensors(true);
+        s_crypto.vol_z_micro = Arc::new(vec![1.5; LEN]); // s_vol = tanh(1.0)
+        let prop_crypto = MomentumIgnitionScanner
+            .scan_with_gate(&tick, &s_crypto, &matrix, &gate_bull, &config)
+            .expect("Crypto ResVol +15% phải PASS");
+        let p_core = prop_fx_nan.raw_score;
+        let expected_resvol = (p_core + 0.15 * (1.0 - p_core) * (1.0_f64).tanh()).clamp(0.0, 1.0);
+        assert!(
+            (prop_crypto.raw_score - expected_resvol).abs() < 1e-12,
+            "ResVol +15% phải khớp đúng công thức: got {} vs expected {}",
+            prop_crypto.raw_score,
+            expected_resvol
+        );
+        assert!(prop_crypto.raw_score > prop_fx_nan.raw_score);
+
+        // 5. Config NaN -> InvalidOrWarmup
+        let s_ok = default_pa1_sensors(true);
         config.tactical_sniper.momentum.min_activation_score = f64::NAN;
         assert_eq!(
             MomentumIgnitionScanner.diagnose_tick(&tick, &s_ok, &matrix, &config, &gate_bull),
             MomentumGateDrop::InvalidOrWarmup
         );
         config.tactical_sniper.momentum.min_activation_score = 0.55;
-        config.tactical_sniper.momentum.squeeze_threshold = f64::NAN;
+        config.tactical_sniper.momentum.min_clv = f64::NAN;
         assert_eq!(
             MomentumIgnitionScanner.diagnose_tick(&tick, &s_ok, &matrix, &config, &gate_bull),
             MomentumGateDrop::InvalidOrWarmup

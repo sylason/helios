@@ -10,6 +10,7 @@ use std::sync::Arc;
 use ferro_trade::data::Timeframe;
 use ferro_trade::strategy::InitContext;
 use ferro_trade::indicators::factory::{BulkIndicatorFactory, RollingHorizonIndicatorFactory};
+use ferro_trade::indicators::identifier::{DataColumn, IndicatorType};
 use crate::config::{IndicatorsConfig, MacroRegimeConfig};
 
 /// [SENSOR MANAGER]
@@ -109,17 +110,114 @@ impl SensorManager {
         // 1. Sàn kinh tế vĩ mô NATR chạy trực tiếp trên `macro_tf` Rolling (bỏ hardcode T15m, 0 chia `sqrt`)
         s.natr = ctx.natr_rolling(macro_tf, ind.natr.period);
 
-        // 2. Gatekeeper 2A: SingleEMA_Hours + Choppiness(14) đồng pha MTF closed-bar trên `macro_tf`
-        let (ema_fast, ema_slow) = macro_cfg.resolve_ema_bar_periods(macro_tf);
-        s.ema_fast_macro = ctx.ema(macro_tf, "ema_fast_macro", ema_fast);
-        s.ema_slow_macro = ctx.ema(macro_tf, "ema_slow_macro", ema_slow);
-        s.chop_macro = ctx.choppiness(macro_tf, "chop_macro", 14);
+        // 2. Gatekeeper G1_ER_Slope: 1 dòng trượt liên tục trên `base_tf` (0 MTF ffill đóng băng, 0 gap explosion)
+        let slow_hours = if macro_cfg.ema_slow_hours.is_finite() {
+            macro_cfg.ema_slow_hours.clamp(12.0, 72.0)
+        } else {
+            24.0
+        };
+        let fast_ratio = if macro_cfg.ema_fast_ratio.is_finite() {
+            macro_cfg.ema_fast_ratio.clamp(0.25, 0.60)
+        } else {
+            0.40
+        };
+        let slow_mins = (slow_hours * 60.0).round().max(1.0) as usize;
+        let slow_bars = ctx.rolling_bars_for_minutes(slow_mins).max(4);
+        let max_fast = slow_bars.saturating_sub(2).max(2) as f64;
+        let fast_bars = (slow_bars as f64 * fast_ratio)
+            .round()
+            .clamp(2.0, max_fast) as usize;
 
-        // TODO(Sprint-4+): Tạm cô lập cảm biến ER/LinRegSlope khi Gatekeeper dùng Dual-EMA
-        // và 4 scanner cũ đang tạm tắt. Mở lại khi thiết kế lại TrendPB / RangeOsc / Absorption.
-        // s.efficiency_ratio = ctx.efficiency_ratio_rolling(macro_tf, ind.trend.period);
-        // s.trend_slope = ctx.linreg_slope_rolling(macro_tf, ind.trend.period);
-        // s.trend_atr = ctx.atr_rolling(macro_tf, ind.trend.period);
+        s.ema_fast_macro = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContEMA_Fast({fast_bars})"),
+                params: Vec::new(),
+            },
+            fast_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::ema(inputs[0], fast_bars)
+                        .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+        s.ema_slow_macro = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContEMA_Slow({slow_bars})"),
+                params: Vec::new(),
+            },
+            slow_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::ema(inputs[0], slow_bars)
+                        .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        let datetimes = ctx.raw_data.datetime.clone();
+        s.trend_atr = ctx.add_rolling_indicator_typed(
+            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContATR_GapClamped({slow_bars})"),
+                params: Vec::new(),
+            },
+            slow_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::atr_gap_clamped(
+                        &datetimes,
+                        inputs[0],
+                        inputs[1],
+                        inputs[2],
+                        slow_bars,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        let macro_mins = (macro_tf.to_minutes().max(1)) as usize;
+        let d_step_mins = (macro_mins / 4).clamp(5, 15);
+        let fir_step = ctx.rolling_bars_for_minutes(d_step_mins).max(1);
+        let er_window = ctx.rolling_bars_for(macro_tf).max(fir_step * 4);
+        s.efficiency_ratio = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContER_FIR({fir_step},{er_window})"),
+                params: Vec::new(),
+            },
+            er_window,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir(
+                        inputs[0],
+                        fir_step,
+                        er_window,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        let ef_series = s.ema_fast_macro.clone();
+        let es_series = s.ema_slow_macro.clone();
+        s.trend_slope = ctx.get_or_compute_custom_series(
+            &format!("ContTrendSlope({fast_bars},{slow_bars})"),
+            || {
+                ef_series
+                    .iter()
+                    .zip(es_series.iter())
+                    .map(|(&ef, &es)| ef - es)
+                    .collect()
+            },
+        );
 
         // 3. KAMA Trend & KAMA Reversal (tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
         s.kama_trend = ctx.kama_rolling(
@@ -174,6 +272,36 @@ impl SensorManager {
         s.mom_micro_close = dc_close;
         s.mom_bar_seq = dc_seq;
 
+        const COL_HLC: &[DataColumn] = &[DataColumn::High, DataColumn::Low, DataColumn::Close];
+        s.mom_micro_clv = ctx.add_indicator_mtf_typed(
+            mom_tf,
+            COL_HLC,
+            IndicatorType::Custom {
+                name: "MomMicroCLV".to_string(),
+                params: Vec::new(),
+            },
+            1,
+            |inputs| {
+                let highs = inputs[0];
+                let lows = inputs[1];
+                let closes = inputs[2];
+                let len = closes.len();
+                let mut clv = Vec::with_capacity(len);
+                for k in 0..len {
+                    let h = highs[k];
+                    let l = lows[k];
+                    let c = closes[k];
+                    let range = h - l;
+                    if h.is_finite() && l.is_finite() && c.is_finite() && range > 1e-12 {
+                        clv.push((((c - l) - (h - c)) / range).clamp(-1.0, 1.0));
+                    } else {
+                        clv.push(0.0);
+                    }
+                }
+                vec![clv]
+            },
+        );
+
         // Volume SMA & Z-Scores chạy realtime trên khung cơ sở `base_tf` (0 hardcode `T1m`)
         s.vol_sma = ctx.volume_sma(base_tf, "VolSMA", ind.vol_ma.period);
         s.z_score_trend = ctx.z_score(base_tf, "PriceZTrend", ind.price_z_trend.lookback);
@@ -206,8 +334,8 @@ impl SensorManager {
             s.vol_z_micro = ctx.log_z_score_volume(mom_tf, "VolZMicro", mom_p);
         }
 
-        // Tách đôi độc lập thước ATR Risk (`T1h.max(base_tf)` chống GA lách size 15m/30m) và thước ATR Tín Hiệu (`base_tf` Rolling)
-        let atr_sl_tf = Timeframe::T1h.max(base_tf);
+        // Tách đôi độc lập thước ATR Risk (`ind.atr_sl.timeframe.max(base_tf)` — Plan 3 tháo khóa cứng T1h) và thước ATR Tín Hiệu (`base_tf` Rolling)
+        let atr_sl_tf = ind.atr_sl.timeframe.max(base_tf);
         s.atr_sl = ctx.atr_rolling(atr_sl_tf, ind.atr_sl.period);
         s.atr_signal = ctx.atr_rolling(base_tf, ind.atr_signal.period);
 
@@ -393,6 +521,7 @@ mod tests {
         ind.bbands_momentum.timeframe = Timeframe::T30m;
         ind.bbands_momentum.period = 10;
         ind.natr.period = 12;
+        ind.atr_sl.timeframe = Timeframe::T15m;
         ind.atr_sl.period = 8;
 
         let mut macro_cfg = MacroRegimeConfig::default();
@@ -411,6 +540,16 @@ mod tests {
         };
         let sensors = SensorManager::init_sensors_with_macro(&mut ctx, &ind, &macro_cfg);
 
+        // Gọi lần 2 trên cùng GlobalCache phải tái sử dụng đúng 1 Arc
+        let mut mgr2 = IndicatorManager::new();
+        let mut ctx2 = InitContext {
+            raw_data: &raw,
+            data_view: &dv,
+            cache: &cache,
+            indicator_manager: &mut mgr2,
+        };
+        let sensors2 = SensorManager::init_sensors_with_macro(&mut ctx2, &ind, &macro_cfg);
+
         let mut mgr_ref = IndicatorManager::new();
         let mut ctx_ref = InitContext {
             raw_data: &raw,
@@ -419,21 +558,131 @@ mod tests {
             indicator_manager: &mut mgr_ref,
         };
         let expected_natr_1h = ctx_ref.natr_rolling(Timeframe::T1h, 12);
-        let expected_ef_1h = ctx_ref.ema(Timeframe::T1h, "ema_fast_macro", 10);
-        let expected_es_1h = ctx_ref.ema(Timeframe::T1h, "ema_slow_macro", 20);
-        let expected_chop_1h = ctx_ref.choppiness(Timeframe::T1h, "chop_macro", 14);
-        let expected_atr_sl_1h = ctx_ref.atr_rolling(Timeframe::T1h, 8);
+        let expected_atr_sl_15m = ctx_ref.atr_rolling(Timeframe::T15m, 8);
+        let locked_atr_sl_1h = ctx_ref.atr_rolling(Timeframe::T1h, 8);
         let expected_vz_30m = ctx_ref.log_z_score_volume(Timeframe::T30m, "VolZMicro", 10);
         let (exp_dc_u, _, _, _) = ctx_ref.donchian_closed(Timeframe::T30m, "dc_mom", 10);
 
         assert!(Arc::ptr_eq(&sensors.natr, &expected_natr_1h));
-        assert!(Arc::ptr_eq(&sensors.ema_fast_macro, &expected_ef_1h));
-        assert!(Arc::ptr_eq(&sensors.ema_slow_macro, &expected_es_1h));
-        assert!(Arc::ptr_eq(&sensors.chop_macro, &expected_chop_1h));
-        assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_1h));
+        assert!(Arc::ptr_eq(&sensors.ema_fast_macro, &sensors2.ema_fast_macro));
+        assert!(Arc::ptr_eq(&sensors.ema_slow_macro, &sensors2.ema_slow_macro));
+        assert!(Arc::ptr_eq(&sensors.trend_atr, &sensors2.trend_atr));
+        assert!(Arc::ptr_eq(&sensors.efficiency_ratio, &sensors2.efficiency_ratio));
+        assert!(Arc::ptr_eq(&sensors.trend_slope, &sensors2.trend_slope));
+        assert!(Arc::ptr_eq(&sensors.atr_sl, &expected_atr_sl_15m));
+        assert!(
+            !Arc::ptr_eq(&sensors.atr_sl, &locked_atr_sl_1h),
+            "Plan 3: atr_sl không được khóa cứng về T1h khi ind.atr_sl.timeframe = T15m!"
+        );
         assert!(Arc::ptr_eq(&sensors.vol_z_micro, &expected_vz_30m));
         assert!(Arc::ptr_eq(&sensors.donchian_prev_u, &exp_dc_u));
-        assert!(sensors.trend_slope.is_empty(), "LinRegSlope đang tạm cô lập Sprint 4+");
+        assert!(sensors.chop_macro.is_empty(), "Choppiness MTF đã được thay bằng G1_ER_Slope liên tục");
+
+        // Kiểm chứng 1-stream liên tục không bị đóng băng ở phút :01/:02 (slow_bars = 1200, fast_bars = 600)
+        let exp_ef = ferro_trade::indicators::calculate::bulk::ema(&raw.close, 600).unwrap();
+        let exp_es = ferro_trade::indicators::calculate::bulk::ema(&raw.close, 1200).unwrap();
+        let exp_atr = ferro_trade::indicators::calculate::bulk::atr_gap_clamped(
+            &raw.datetime,
+            &raw.high,
+            &raw.low,
+            &raw.close,
+            1200,
+        )
+        .unwrap();
+        let exp_er = ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir(
+            &raw.close,
+            15,
+            60,
+        )
+        .unwrap();
+
+        assert_eq!(sensors.ema_fast_macro.len(), 6000);
+        assert_eq!(sensors.ema_slow_macro.len(), 6000);
+        assert_eq!(sensors.trend_atr.len(), 6000);
+        assert_eq!(sensors.efficiency_ratio.len(), 6000);
+        assert_eq!(sensors.trend_slope.len(), 6000);
+
+        // Tại phút :01 và :02 sau mốc 1h (bar 1801, 1802), chuỗi liên tục PHẢI cập nhật mượt từng phút
+        for bar in [1801usize, 1802, 1803] {
+            assert!((sensors.ema_fast_macro[bar] - exp_ef[bar]).abs() < 1e-12);
+            assert!((sensors.ema_slow_macro[bar] - exp_es[bar]).abs() < 1e-12);
+            assert!((sensors.trend_atr[bar] - exp_atr[bar]).abs() < 1e-12);
+            assert!((sensors.efficiency_ratio[bar] - exp_er[bar]).abs() < 1e-12);
+            assert!(
+                (sensors.trend_slope[bar] - (exp_ef[bar] - exp_es[bar])).abs() < 1e-12
+            );
+        }
+        assert!(
+            (sensors.ema_fast_macro[1801] - sensors.ema_fast_macro[1800]).abs() > 1e-6,
+            "1-stream EMA nhanh không được đóng băng ffill giữa các phút :00/:01!"
+        );
+        assert!(
+            (sensors.ema_slow_macro[1802] - sensors.ema_slow_macro[1801]).abs() > 1e-6,
+            "1-stream EMA chậm không được đóng băng ffill giữa các phút :01/:02!"
+        );
+    }
+
+    #[test]
+    fn test_mom_micro_clv_closed_bar_alignment_and_zero_lookahead() {
+        let mut ind = IndicatorsConfig::default();
+        ind.bbands_momentum.timeframe = Timeframe::T5m;
+        ind.bbands_momentum.period = 4;
+
+        // 40 nến 1m (8 nến 5m: bars 0..5, 5..10, 10..15, ...)
+        let n = 40usize;
+        let start_ns: i64 = 1_767_225_600_000_000_000;
+        let datetime: Vec<i64> = (0..n).map(|i| start_ns + (i as i64) * 60_000_000_000).collect();
+        let mut high = vec![102.0; n];
+        let mut low = vec![98.0; n];
+        let mut close = vec![100.0; n];
+        let open = vec![100.0; n];
+        let volume = vec![100.0; n];
+
+        // Nến 5m #0 (phút 0..4): low=98, high=102, close ở đỉnh 102 -> CLV = +1.0
+        high[4] = 102.0;
+        low[4] = 98.0;
+        close[4] = 102.0;
+
+        // Nến 5m #1 (phút 5..9): phút 5 đóng ngay đáy 90 nhưng phút 9 đóng ở 101 -> CLV của nến 5m #1 tính khi đóng ở phút 9
+        low[5] = 90.0;
+        high[9] = 102.0;
+        close[9] = 101.0; // range = 102 - 90 = 12 -> ((101 - 90) - (102 - 101)) / 12 = 10/12 = +5/6
+
+        // Nến 5m #2 (phút 10..14): giả lập nến tương lai chưa đóng ở phút 10..13 với low=50 -> không được rò rỉ trước khi đóng
+        low[10] = 50.0;
+        high[10] = 110.0;
+        close[14] = 50.0;
+
+        let raw = RawDataCache::from_vectors(datetime, open, high, low, close, volume);
+        let dv = DataView::new(raw.clone());
+        let cache = GlobalCache::new(CacheConfig::default());
+        let mut mgr = IndicatorManager::new();
+        let mut ctx = InitContext {
+            raw_data: &raw,
+            data_view: &dv,
+            cache: &cache,
+            indicator_manager: &mut mgr,
+        };
+        let sensors = SensorManager::init_sensors(&mut ctx, &ind);
+
+        assert_eq!(sensors.mom_micro_clv.len(), n);
+        // Trước khi nến 5m #0 đóng (tại bar 0..4), không được biết CLV của nến 5m #0 (warmup NaN)
+        for i in 0..5 {
+            assert!(sensors.mom_micro_clv[i].is_nan(), "Bar {} không được look-ahead nến 5m #0!", i);
+        }
+        // Tại bar 5..9 (khi nến 5m #0 vừa đóng, nến 5m #1 đang chạy): phải đọc CLV của nến 5m #0 (+1.0)
+        for i in 5..10 {
+            assert!((sensors.mom_micro_clv[i] - 1.0).abs() < 1e-12, "Bar {} phải đọc CLV=+1.0 của nến 5m #0", i);
+        }
+        // Tại bar 10..14 (nến 5m #1 vừa đóng ở bar 9): phải đọc CLV của nến 5m #1 (10/12), không rò rỉ nến 5m #2
+        let expected_clv_1 = ((101.0 - 90.0) - (102.0 - 101.0)) / (102.0 - 90.0);
+        for i in 10..15 {
+            assert!(
+                (sensors.mom_micro_clv[i] - expected_clv_1).abs() < 1e-12,
+                "Bar {} phải đọc CLV nến 5m #1 ({}), thực tế {}",
+                i, expected_clv_1, sensors.mom_micro_clv[i]
+            );
+        }
     }
 
     #[test]

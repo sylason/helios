@@ -44,15 +44,31 @@ pub struct GateEvaluation {
     pub chaos_threshold: f64,
 }
 
-/// Bộ theo dõi trạng thái liên hoàn `O(1)` cho 3 cơ chế Hysteresis của `Gatekeeper 1C-Final`:
+/// Quy đổi số phút sang số thanh nến trên khung dữ liệu gốc (`base_ms`),
+/// đồng bộ 1:1 với `InitContext::rolling_bars_for_minutes` (`>= 2`).
+#[inline]
+pub fn rolling_bars_for_minutes_from_base_ms(base_ms: i64, minutes: usize) -> usize {
+    let base_ms = base_ms.max(1) as u128;
+    let h_ms = (minutes as i64).saturating_mul(60_000).max(0) as u128;
+    let bars = (h_ms + base_ms / 2) / base_ms;
+    (bars as usize).max(2)
+}
+
+/// Bộ theo dõi trạng thái liên hoàn `O(1)` cho 3 cơ chế Hysteresis của Gatekeeper (`G1_ER_Slope`):
 /// 1. `flatline_active`: `MacroFlatline` với đệm phục hồi `+10%` (`required_min_natr_pct * 1.10`).
 /// 2. `chaos_tracker`: `ChaosWhipsaw` Schmitt Trigger (`t_enter`, `t_exit = t_enter - delta`).
-/// 3. `trending_active`: `Trending` vs `Neutral` với đệm `trend_hysteresis_pct ∈ [0.0, 0.35]`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// 3. `regime_dwell`: Máy trạng thái 3 vùng `Trending / RangeBound / Neutral` kèm Dwell tối thiểu `10` phút.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GateStateTracker {
     pub flatline_active: bool,
     pub chaos_tracker: ChaosTracker,
-    pub trending_active: bool,
+    pub regime_dwell: regime::DwellRegimeState,
+}
+
+impl Default for GateStateTracker {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl GateStateTracker {
@@ -61,7 +77,10 @@ impl GateStateTracker {
         Self {
             flatline_active: false,
             chaos_tracker: ChaosTracker::new(),
-            trending_active: false,
+            regime_dwell: regime::DwellRegimeState {
+                regime: MarketRegime::Neutral,
+                dwell_bars: 0,
+            },
         }
     }
 
@@ -69,7 +88,7 @@ impl GateStateTracker {
     pub fn reset(&mut self) {
         self.flatline_active = false;
         self.chaos_tracker.reset();
-        self.trending_active = false;
+        self.regime_dwell = regime::DwellRegimeState::default();
     }
 
     #[inline]
@@ -144,12 +163,12 @@ impl PreparedGateThresholds {
 /// Hàm đánh giá lõi dùng chung 100% giữa `PrecomputedGateSeries` (chuỗi `0..len` tại `init()`)
 /// và `RegimeGatekeeper` (unit test đơn lẻ):
 ///
-/// 4 cổng tuần tự (PA-D1a SingleEMA + Choppiness):
-/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `natr, chaos, chop_macro` + `SingleEMA`.
+/// 4 cổng tuần tự (`G1_ER_Slope` + `3-State Dwell Hysteresis`):
+/// 1. `DataAnomaly`: kiểm định OHLC hữu hạn & nhất quán + hữu hạn `natr, chaos` + `ema_fast_macro / ema_slow_macro`.
 ///    (KHÔNG kiểm tra `sensors.atr_sl` ở Gatekeeper — `atr_sl` thuộc độc quyền Tầng Risk theo Plan V1-D).
-/// 2. `MacroFlatline`: `NATR_macro < required_min` (kèm Hysteresis phục hồi `+10%`).
-/// 3. `ChaosWhipsaw`: `chaos_index >= t_enter` (Schmitt Trigger `t_exit = t_enter - delta`; `FlashCrashBreaker` giữ tắt).
-/// 4. `SingleEMA + Choppiness(14)`: `chop <= max_trending_chop` && `ef_m > es_m` -> `Trending Bullish`; `ef_m < es_m` -> `Trending Bearish`; ngược lại -> `Neutral`.
+/// 2. `MacroFlatline`: `NATR_macro < required_min` (kèm Hysteresis phục hồi `+10%`, áp dụng cho mọi regime kể cả `RangeBound`).
+/// 3. `ChaosWhipsaw`: `chaos_index >= t_enter` (Schmitt Trigger `t_exit = t_enter - delta`, áp dụng cho mọi regime kể cả `RangeBound`).
+/// 4. `G1_ER_Slope`: phân loại 3 vùng `Trending` / `RangeBound` / `Neutral` từ `(efficiency_ratio, (ef_m - es_m) / atr_mac)` kèm `3-State Dwell Hysteresis`.
 #[allow(clippy::too_many_arguments)]
 fn evaluate_bar(
     i: usize,
@@ -162,6 +181,7 @@ fn evaluate_bar(
     config: &HeliosConfigV3,
     thresholds: &PreparedGateThresholds,
     state: &mut GateStateTracker,
+    min_dwell_bars: usize,
 ) -> GateEvaluation {
     let current_open = opens.get(i).copied().unwrap_or(f64::NAN);
     let current_high = highs.get(i).copied().unwrap_or(f64::NAN);
@@ -172,9 +192,8 @@ fn evaluate_bar(
     let market_natr_pct = sensors.natr.get(i).copied().unwrap_or(f64::NAN);
     let ef_m = sensors.ema_fast_macro.get(i).copied().unwrap_or(f64::NAN);
     let es_m = sensors.ema_slow_macro.get(i).copied().unwrap_or(f64::NAN);
-    let chop_m = sensors.chop_macro.get(i).copied().unwrap_or(f64::NAN);
 
-    // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn natr, chaos, và 4 đường Dual-EMA
+    // 1. Cổng DataAnomaly: OHLC nhất quán + hữu hạn natr, chaos, và 2 đường Dual-EMA
     let ohlc_valid = current_open.is_finite()
         && current_open > 0.0
         && current_price.is_finite()
@@ -197,9 +216,7 @@ fn evaluate_bar(
         && ef_m.is_finite()
         && ef_m > 0.0
         && es_m.is_finite()
-        && es_m > 0.0
-        && chop_m.is_finite()
-        && (0.0..=100.0).contains(&chop_m);
+        && es_m > 0.0;
 
     if !(ohlc_valid && sensors_valid) {
         // Bảo toàn trạng thái Hysteresis cũ khi gặp 1 nến NaN / đứt dữ liệu
@@ -243,9 +260,8 @@ fn evaluate_bar(
     // [PA T1 — Soft-Lock, H-V3-07]: Giữ nguyên tắt cầu dao FlashCrash trên OHLCV thuần
     // để đón khiên Live Microstructure `[FUTURE-LIVE-01]`.
 
-    // 2. Cổng MacroFlatline (kèm +10% recovery hysteresis)
+    // 2. Cổng MacroFlatline (kèm +10% recovery hysteresis — bảo vệ mọi regime kể cả RangeBound)
     if let Some(veto) = flatline_veto {
-        state.trending_active = false;
         let regime = if veto == GateVetoReason::DataAnomaly {
             MarketRegime::DataAnomaly
         } else {
@@ -254,9 +270,8 @@ fn evaluate_bar(
         return build_eval(regime, TrendDirection::Neutral, Some(veto), false, false);
     }
 
-    // 3. Cổng ChaosWhipsaw (Schmitt Trigger O(1))
+    // 3. Cổng ChaosWhipsaw (Schmitt Trigger O(1) — bảo vệ mọi regime kể cả RangeBound)
     if let Some(veto) = chaos_veto {
-        state.trending_active = false;
         return build_eval(
             MarketRegime::TurbulentChaos,
             TrendDirection::Neutral,
@@ -266,23 +281,18 @@ fn evaluate_bar(
         );
     }
 
-    // 4. Cổng SingleEMA + Choppiness (chop <= max_trending_chop và EMA nhanh/chậm phân kỳ -> Trending Bullish/Bearish, ngược lại Neutral)
-    let max_chop = if config.macro_regime.max_trending_chop.is_finite() {
-        config.macro_regime.max_trending_chop.clamp(42.0, 68.0)
-    } else {
-        54.0
-    };
-    let is_chop_trending = chop_m <= max_chop;
-    let (regime, trend_direction) = if is_chop_trending && ef_m > es_m {
-        state.trending_active = true;
-        (MarketRegime::Trending, TrendDirection::Bullish)
-    } else if is_chop_trending && ef_m < es_m {
-        state.trending_active = true;
-        (MarketRegime::Trending, TrendDirection::Bearish)
-    } else {
-        state.trending_active = false;
-        (MarketRegime::Neutral, TrendDirection::Neutral)
-    };
+    // 4. Cổng G1_ER_Slope + 3-State Dwell Hysteresis
+    let er = sensors.efficiency_ratio.get(i).copied().unwrap_or(f64::NAN);
+    let atr_mac = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
+    let (regime, trend_direction) = regime::classify_g1_er_slope_with_dwell(
+        er,
+        ef_m,
+        es_m,
+        atr_mac,
+        &config.macro_regime,
+        &mut state.regime_dwell,
+        min_dwell_bars,
+    );
 
     build_eval(regime, trend_direction, None, false, false)
 }
@@ -302,7 +312,8 @@ impl PrecomputedGateSeries {
         matrix: &MarketMatrixV3,
         config: &HeliosConfigV3,
     ) -> Self {
-        Self::from_ohlc(
+        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(raw_data.base_bar_ms(), 10);
+        Self::from_ohlc_with_dwell(
             &raw_data.open,
             &raw_data.high,
             &raw_data.low,
@@ -310,10 +321,11 @@ impl PrecomputedGateSeries {
             sensors,
             matrix,
             config,
+            min_dwell_bars,
         )
     }
 
-    /// Tiền tính toán toàn bộ chuỗi `GateEvaluation` từ các lát cắt OHLC tường minh.
+    /// Tiền tính toán toàn bộ chuỗi `GateEvaluation` từ các lát cắt OHLC tường minh (suy luận `base_ms` từ `sensors.base_bar_secs`, mặc định `1m`).
     pub fn from_ohlc(
         opens: &[f64],
         highs: &[f64],
@@ -322,6 +334,36 @@ impl PrecomputedGateSeries {
         sensors: &HeliosSensors,
         matrix: &MarketMatrixV3,
         config: &HeliosConfigV3,
+    ) -> Self {
+        let base_ms = if sensors.base_bar_secs.is_finite() && sensors.base_bar_secs >= 1.0 {
+            (sensors.base_bar_secs * 1000.0).round() as i64
+        } else {
+            60_000
+        };
+        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(base_ms, 10);
+        Self::from_ohlc_with_dwell(
+            opens,
+            highs,
+            lows,
+            closes,
+            sensors,
+            matrix,
+            config,
+            min_dwell_bars,
+        )
+    }
+
+    /// Tiền tính toán toàn bộ chuỗi `GateEvaluation` từ các lát cắt OHLC với `min_dwell_bars` tường minh.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_ohlc_with_dwell(
+        opens: &[f64],
+        highs: &[f64],
+        lows: &[f64],
+        closes: &[f64],
+        sensors: &HeliosSensors,
+        matrix: &MarketMatrixV3,
+        config: &HeliosConfigV3,
+        min_dwell_bars: usize,
     ) -> Self {
         let len = closes.len();
         let mut evals = Vec::with_capacity(len);
@@ -340,6 +382,7 @@ impl PrecomputedGateSeries {
                 config,
                 &thresholds,
                 &mut state,
+                min_dwell_bars,
             ));
         }
 
@@ -390,19 +433,32 @@ impl PrecomputedGateSeries {
 pub struct RegimeGatekeeper;
 
 impl RegimeGatekeeper {
-    /// Đánh giá trạng thái thị trường đơn lẻ (dùng cho standalone unit tests không có timeline).
-    /// Để giữ trễ Hysteresis `O(1)` xuyên nến cho Backtest/Paper/Live, dùng `PrecomputedGateSeries`.
+    /// Đánh giá trạng thái thị trường đơn lẻ (dùng cho standalone unit tests không có timeline, `min_dwell = 1`).
+    /// Để giữ trễ 3-State Dwell Hysteresis `O(1)` xuyên nến cho Backtest/Paper/Live, dùng `PrecomputedGateSeries`.
     pub fn evaluate(
         tick: &TickContext,
         sensors: &HeliosSensors,
         matrix: &MarketMatrixV3,
         config: &HeliosConfigV3,
     ) -> GateEvaluation {
+        let thresholds = PreparedGateThresholds::from_config(config);
         let mut temp_state = GateStateTracker::new();
-        Self::evaluate_with_state(tick, sensors, matrix, config, &mut temp_state)
+        evaluate_bar(
+            tick.i,
+            tick.opens(),
+            tick.highs(),
+            tick.lows(),
+            tick.closes(),
+            sensors,
+            matrix,
+            config,
+            &thresholds,
+            &mut temp_state,
+            1,
+        )
     }
 
-    /// Đánh giá trạng thái thị trường với `GateStateTracker` đầy đủ (`MacroFlatline` + `ChaosWhipsaw` + `Trending`).
+    /// Đánh giá trạng thái thị trường với `GateStateTracker` đầy đủ (`MacroFlatline` + `ChaosWhipsaw` + `3-State Dwell 10m`).
     pub fn evaluate_with_state(
         tick: &TickContext,
         sensors: &HeliosSensors,
@@ -411,6 +467,8 @@ impl RegimeGatekeeper {
         state: &mut GateStateTracker,
     ) -> GateEvaluation {
         let thresholds = PreparedGateThresholds::from_config(config);
+        let min_dwell_bars =
+            rolling_bars_for_minutes_from_base_ms(tick.data_view.raw_cache().base_bar_ms(), 10);
         evaluate_bar(
             tick.i,
             tick.opens(),
@@ -422,10 +480,11 @@ impl RegimeGatekeeper {
             config,
             &thresholds,
             state,
+            min_dwell_bars,
         )
     }
 
-    /// Đánh giá trạng thái thị trường kèm `ChaosTracker` Schmitt Trigger `O(1)` (wrapper tương thích cho unit tests & Wave 1C).
+    /// Đánh giá trạng thái thị trường kèm `ChaosTracker` Schmitt Trigger `O(1)` (wrapper tương thích cho unit tests & Wave 1C, `min_dwell = 1`).
     pub fn evaluate_with_tracker(
         tick: &TickContext,
         sensors: &HeliosSensors,
@@ -437,7 +496,7 @@ impl RegimeGatekeeper {
         let mut state = GateStateTracker {
             flatline_active: false,
             chaos_tracker: *chaos_tracker,
-            trending_active: false,
+            regime_dwell: regime::DwellRegimeState::default(),
         };
         let eval = evaluate_bar(
             tick.i,
@@ -450,6 +509,7 @@ impl RegimeGatekeeper {
             config,
             &thresholds,
             &mut state,
+            1,
         );
         *chaos_tracker = state.chaos_tracker;
         eval

@@ -941,6 +941,7 @@ impl MockTickEnv {
         sensors.natr = Arc::new(vec![0.50; len]);
         sensors.efficiency_ratio = Arc::new(vec![0.50; len]);
         crate::common::fixture::set_mock_dual_ema(&mut sensors, len, Some(true));
+        sensors.trend_atr = Arc::new(vec![10.0; len]);
         matrix.chaos_index = Arc::new(vec![0.20; len]);
         matrix.directional_force = Arc::new(vec![0.25; len]);
 

@@ -21,6 +21,7 @@ pub fn is_scanner_eligible_for_regime(id: ScannerId, regime: MarketRegime) -> (b
             ),
         },
         MarketRegime::RangeBound => match id {
+            // [PA 1]: Cho phép `MomentumIgnition` hoạt động trong `RangeBound` (bứt phá thoát nén khỏi hộp Donchian kèm chốt chống bắt dao rơi).
             ScannerId::RangeOscillator
             | ScannerId::AbsorptionScout
             | ScannerId::ClimaxReversal

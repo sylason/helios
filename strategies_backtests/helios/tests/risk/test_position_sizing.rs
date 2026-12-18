@@ -36,8 +36,8 @@ fn base_risk(lev: f64, mmr: f64) -> RiskBaseParams {
         max_effective_leverage: 0.0,
         sl_floor_atr_mult: 1.0,
         sl_floor_friction_mult: 2.5,
-        sl_ceiling_atr_mult: 5.0,
-        max_sl_price_pct: 0.05,
+        sl_ceiling_atr_mult: 4.5,
+        max_sl_price_pct: 0.06,
     }
 }
 
@@ -155,32 +155,76 @@ fn test_validate_structural_sl_directional_and_inverted() {
 
 #[test]
 fn test_initial_sl_resolver_floor_ceiling_chasing_and_micro_token() {
+    use ferro_trade::optimizer::{DnaMappable, ParamDefinition};
+
     let rb = base_risk(20.0, 0.01);
-    let mut stop_cfg = RiskStopParams::default();
-    stop_cfg.sl_buffer_atr = 0.50;
+    let stop_cfg = RiskStopParams::default();
+    assert!((stop_cfg.sl_atr_floor_mult - 1.80).abs() < 1e-12);
+    assert!((stop_cfg.sl_buffer_atr - 0.0).abs() < 1e-12);
+    assert!((stop_cfg.max_stagnant_hold_mins - 0.0).abs() < 1e-12);
+
+    // Xác minh RiskBaseParams 100% Non-DNA và RiskStopParams đúng 3 gen bước chuẩn
+    assert_eq!(RiskBaseParams::DNA_WIDTH, 0);
+    assert_eq!(RiskStopParams::DNA_WIDTH, 3);
+    let stop_defs = RiskStopParams::parameter_defs();
+    assert!(!stop_defs.iter().any(|(k, _)| k == "sl_buffer_atr"));
+    assert!(!stop_defs.iter().any(|(k, _)| k == "max_stagnant_hold_mins"));
+    for (name, exp_min, exp_max, exp_step) in [
+        ("sl_atr_floor_mult", 1.20, 2.80, 0.20),
+        ("arm_atr", 0.60, 2.00, 0.10),
+        ("trail_ratio", 0.30, 0.75, 0.05),
+    ] {
+        let def = stop_defs.iter().find(|(k, _)| k == name).unwrap();
+        match &def.1 {
+            ParamDefinition::Range { min, max, step } => {
+                assert!((*min - exp_min).abs() < 1e-12);
+                assert!((*max - exp_max).abs() < 1e-12);
+                assert!((step.unwrap() - exp_step).abs() < 1e-12);
+            }
+            _ => panic!("{} phải là ParamDefinition::Range", name),
+        }
+    }
 
     let entry = 100.0;
-    let atr_sl = 0.50; // atr_pct = 0.50%, SL_Floor = 0.50%, SL_Ceiling = min(2.50%, 5%, 3.315%) = 2.50%
+    // atr_pct = 0.50%, floor_atr_mult = 1.80.max(1.0) = 1.80 -> SL_Floor = 0.90% (99.10)
+    // SL_Ceiling = min(4.5 * 0.50%, 6.0%, 3.315%) = 2.25% (97.75)
+    let atr_sl = 0.50;
 
-    // 1. Anchor hợp lệ trong [SL_Floor, SL_Ceiling]: anchor = 99.0, buffer = 0.25 -> SL = 98.75 (was_widened_to_floor = false)
+    // 1. Anchor hợp lệ trong [SL_Floor, SL_Ceiling]: anchor = 99.0 (1.0%), sl_buffer_atr = 0.0 -> SL = 99.0
     let ok = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(99.0), &rb, &stop_cfg)
         .expect("Anchor hợp lệ phải được duyệt");
     assert!(!ok.was_widened_to_floor);
-    assert!((ok.sl_price - 98.75).abs() < 1e-12);
+    assert!((ok.sl_price - 99.0).abs() < 1e-12);
 
-    // 2. Anchor quá sát (< SL_Floor 0.50%): anchor = 99.95 -> raw 99.70 (0.30%) -> nới lên 99.50 (was_widened_to_floor = true)
-    let widened = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(99.95), &rb, &stop_cfg)
+    // 2. Anchor quá sát (< SL_Floor 0.90%): anchor = 99.50 (0.50%) -> nới lên 99.10 (was_widened_to_floor = true)
+    let widened = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(99.50), &rb, &stop_cfg)
         .expect("SL hẹp phải được nới ra SL_Floor");
     assert!(widened.was_widened_to_floor);
-    assert!((widened.sl_price - 99.50).abs() < 1e-12);
+    assert!((widened.sl_price - 99.10).abs() < 1e-12);
 
-    // 3. Không cắt cụt SL vượt trần đuổi giá (> SL_Ceiling 2.50% và < safe_liq 3.315%) -> ChasingExceedsCeiling
-    let chase = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(97.0), &rb, &stop_cfg);
+    // 2b. Khi stop_cfg.sl_atr_floor_mult = 2.40 -> floor_atr_mult = 2.40 -> SL_Floor = 1.20% (98.80)
+    let mut wide_floor_cfg = stop_cfg.clone();
+    wide_floor_cfg.sl_atr_floor_mult = 2.40;
+    let widened_24 = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(99.0), &rb, &wide_floor_cfg)
+        .expect("sl_atr_floor_mult = 2.40 phải nới 1.0% lên 1.20%");
+    assert!(widened_24.was_widened_to_floor);
+    assert!((widened_24.sl_price - 98.80).abs() < 1e-12);
+
+    // 3. Không cắt cụt SL vượt trần đuổi giá (> SL_Ceiling 2.25% và < safe_liq 3.315%) -> ChasingExceedsCeiling
+    let chase = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(97.5), &rb, &stop_cfg);
     assert!(matches!(chase, Err(InitialSlVetoReason::ChasingExceedsCeiling { .. })));
 
-    // 4. Vượt safe_liq_dist (3.315%) -> LiquidationRisk
+    // 4. Vượt safe_liq_dist (3.315% tại 20x) -> LiquidationRisk (dù max_sl_price_pct = 0.06)
     let liq = RiskManager::resolve_initial_sl(true, entry, atr_sl, Some(96.0), &rb, &stop_cfg);
     assert!(matches!(liq, Err(InitialSlVetoReason::LiquidationRisk { .. })));
+
+    // 4b. Ở 5x (safe_liq_dist ~ 16.065% > 0.06), max_sl_price_pct = 0.06 kẹp trần ở 6% còn 4.5x ATR cho phép khi ATR lớn
+    let rb_5x = base_risk(5.0, 0.01);
+    let res_5x = RiskManager::resolve_initial_sl(true, entry, 2.0, Some(94.5), &rb_5x, &stop_cfg)
+        .expect("5x SL 5.5% (< 6% và < 4.5*2%=9%) phải được duyệt");
+    assert!((res_5x.ceiling_dist_pct - 0.06).abs() < 1e-12);
+    let chase_5x = RiskManager::resolve_initial_sl(true, entry, 2.0, Some(93.5), &rb_5x, &stop_cfg);
+    assert!(matches!(chase_5x, Err(InitialSlVetoReason::ChasingExceedsCeiling { .. })));
 
     // 5. Anchor sai phía (Long: anchor > entry, Short: anchor < entry) -> InvalidPriceOrAnchor
     assert_eq!(
@@ -196,7 +240,7 @@ fn test_initial_sl_resolver_floor_ceiling_chasing_and_micro_token() {
         Err(InitialSlVetoReason::InvalidPriceOrAnchor)
     );
 
-    // 6. Bão nhỏ làm SL_Floor (2.5x friction = 0.25%) > SL_Ceiling (5.0 * 0.04% = 0.20%) -> StormFloorExceedsCeiling
+    // 6. Bão nhỏ làm SL_Floor (2.5x friction = 0.25%) > SL_Ceiling (4.5 * 0.04% = 0.18%) -> StormFloorExceedsCeiling
     let storm = RiskManager::resolve_initial_sl(true, entry, 0.04, Some(99.85), &rb, &stop_cfg);
     assert!(matches!(storm, Err(InitialSlVetoReason::StormFloorExceedsCeiling { .. })));
 
@@ -205,18 +249,18 @@ fn test_initial_sl_resolver_floor_ceiling_chasing_and_micro_token() {
         .expect("Fallback None phải dùng base_sl_atr * atr_sl");
     assert!((fallback.sl_price - 99.0).abs() < 1e-12);
 
-    // 8. Token mệnh giá siêu nhỏ ($0.000010) giữ độ chính xác 1e-12
+    // 8. Token mệnh giá siêu nhỏ ($0.000010) giữ độ chính xác 1e-12 (atr_pct=1%, floor=1.8% -> 0.00000982; anchor=0.0000098 -> 2.0%)
     let micro_price = 0.000010;
     let micro_res = RiskManager::resolve_initial_sl(
         true,
         micro_price,
         0.0000001,
-        Some(0.0000099),
+        Some(0.0000098),
         &rb,
         &stop_cfg,
     )
     .expect("Token sub-cent phải hoạt động chính xác");
-    assert!((micro_res.sl_price - 0.00000985).abs() < 1e-12);
+    assert!((micro_res.sl_price - 0.0000098).abs() < 1e-12);
 }
 
 #[test]

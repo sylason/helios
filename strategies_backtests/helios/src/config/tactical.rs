@@ -98,32 +98,42 @@ impl TacticalPullbackParams {
     }
 }
 
-/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (V2 Soft Convex Score — 2 gen DNA Float thực trực giao)
-/// Mở `min_activation_score` (`[0.35..0.80]`) + giữ `squeeze_threshold` (`[0.15..0.85]`);
-/// tạm `#[dna(skip)]` 3 cổng AND cứng cũ (`vol_z_threshold`, `max_breakout_extension_atr`, `min_flow_dir`).
+/// ⚡ 2. CHIẾN ĐỘI MOMENTUM IGNITION (PA 1 — Multi-Regime `Trending + RangeBound`, `True Squeeze Release`, `CLV_mom`, `ResVol +15%`)
+/// 5 gen DNA: `min_activation_score`, `squeeze_threshold`, `max_breakout_extension_atr`, `min_clv`, `max_adverse_slope`;
+/// giữ `vol_z_threshold` & `min_flow_dir` `#[dna(skip)]` để tương thích ngược deserialization config cũ.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct TacticalMomentumParams {
-    /// Sàn tối thiểu `QuoteVolume LogZ` cũ (NOTE(M2-A legacy): đã chuyển sang Soft Score `sat_unbounded`)
+    /// Sàn tối thiểu `QuoteVolume LogZ` cũ (bỏ khỏi logic PA 1; giữ tương thích JSON cũ)
     #[dna(skip)]
     #[serde(default = "default_momentum_vol_z_threshold", alias = "min_vol_z_score")]
     pub vol_z_threshold: f64,
 
-    /// 🎯 Ngưỡng điểm kích hoạt Soft Convex Score tối thiểu để vào lệnh (`0.35 -> 0.80`, Float thực `step = None`)
+    /// 🎯 Ngưỡng điểm kích hoạt tối thiểu để vào lệnh (`0.35 -> 0.80`, Float thực `step = None`)
     #[dna(min = 0.35, max = 0.80)]
     #[serde(default = "default_momentum_min_activation_score")]
     pub min_activation_score: f64,
 
-    /// 🌪️ [Plan V2] Ngưỡng nén biến động vi mô `bb_mom` trước khi nổ (`0.15 -> 0.85`, Float thực `step = None`)
+    /// 🌪️ Ngưỡng nén biến động vi mô `bb_mom` trước khi bung nền (`True Squeeze Release`, `0.15 -> 0.85`)
     #[dna(min = 0.15, max = 0.85)]
     #[serde(default = "default_momentum_squeeze_threshold")]
     pub squeeze_threshold: f64,
 
-    /// 🛑 Trần True Range cũ (đã thay bằng `SL_Ceiling` tại Risk; giữ tương thích JSON)
-    #[dna(skip)]
+    /// 🛑 Phanh chống đuổi giá khi đã dãn quá xa `EMA_fast_macro` theo bội số `trend_atr` (`1.50 -> 5.50`, Step `0.25`)
+    #[dna(min = 1.50, max = 5.50, step = 0.25)]
     #[serde(default = "default_momentum_max_breakout_extension_atr", alias = "climax_expansion_cap")]
     pub max_breakout_extension_atr: f64,
 
-    /// 🌊 Ngưỡng Orderflow cứng cũ (đã thay bằng phạt mềm bất đối xứng khi `flow_dir < 0.0`)
+    /// 🎯 Lọc nến đóng rút râu quét giả đồng pha `mom_tf` (`CLV_mom * side >= min_clv`, `-0.15 -> 0.45`, Step `0.05`)
+    #[dna(min = -0.15, max = 0.45, step = 0.05)]
+    #[serde(default = "default_momentum_min_clv")]
+    pub min_clv: f64,
+
+    /// 🛡️ Chốt chống bắt dao rơi khi phá biên trong `RangeBound` ngược dốc Macro (`side * slope_norm >= -max_adverse_slope`, `0.10 -> 0.60`, Step `0.05`)
+    #[dna(min = 0.10, max = 0.60, step = 0.05)]
+    #[serde(default = "default_momentum_max_adverse_slope")]
+    pub max_adverse_slope: f64,
+
+    /// 🌊 Ngưỡng Orderflow cứng cũ (bỏ khỏi logic PA 1; giữ tương thích JSON cũ)
     #[dna(skip)]
     #[serde(default = "default_momentum_min_flow_dir")]
     pub min_flow_dir: f64,
@@ -136,6 +146,8 @@ impl Default for TacticalMomentumParams {
             min_activation_score: default_momentum_min_activation_score(),
             squeeze_threshold: default_momentum_squeeze_threshold(),
             max_breakout_extension_atr: default_momentum_max_breakout_extension_atr(),
+            min_clv: default_momentum_min_clv(),
+            max_adverse_slope: default_momentum_max_adverse_slope(),
             min_flow_dir: default_momentum_min_flow_dir(),
         }
     }
@@ -343,7 +355,15 @@ fn default_momentum_squeeze_threshold() -> f64 {
 }
 
 fn default_momentum_max_breakout_extension_atr() -> f64 {
-    2.80
+    3.50
+}
+
+fn default_momentum_min_clv() -> f64 {
+    0.10
+}
+
+fn default_momentum_max_adverse_slope() -> f64 {
+    0.35
 }
 
 fn default_momentum_min_flow_dir() -> f64 {

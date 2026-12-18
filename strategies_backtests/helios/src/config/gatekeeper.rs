@@ -4,12 +4,14 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// ============================================================================
 /// PHẦN 2.5: CẤU HÌNH CỔNG GÁC CHẾ ĐỘ THỊ TRƯỜNG & PHÒNG THỦ (GATEKEEPER / MACRO REGIME CONFIG)
 /// ============================================================================
-/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper ([H-V3-23], V3 2A SingleEMA_Hours + Choppiness):
+/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper (`G1_ER_Slope` + 3-State Dwell Hysteresis):
 /// - 2 gen phân loại hướng vĩ mô chuẩn hóa theo giờ vật lý: `ema_slow_hours` (`12..72h`), `ema_fast_ratio` (`0.25..0.60`).
-/// - 1 gen lọc độ nhiễu/đi ngang vĩ mô trên `macro_timeframe`: `max_trending_chop` (42.0..68.0).
+/// - 3 gen phân loại 3 chế độ `Trending / RangeBound / Neutral`:
+///   - `min_trending_er` (`0.10..0.35`, step `0.02`, default `0.20`)
+///   - `min_dir_force` (`0.20..0.90`, step `0.05`, default `0.45` trên trục raw `slope_norm = (ef - es) / atr`)
+///   - `range_threshold_ratio` (`0.45..0.80`, step `0.05`, default `0.60`)
 /// - 2 gen DNA phòng thủ Gatekeeper: `chaos_veto_threshold`, `min_natr_friction_mult`.
-/// - Tạm gắn `#[dna(skip)]` cho 3 gen `ER/LinReg` cũ (`// TODO(Sprint-4+)`) giữ tương thích ngược JSON.
-/// - Toàn bộ tham số `f64` dùng Float thực (`step = None`), dải rộng Universal.
+/// - `max_trending_chop` và `trend_hysteresis_pct` gắn `#[dna(skip)]` giữ tương thích ngược JSON.
 /// - 1 bất biến an toàn Hysteresis: `chaos_hysteresis_delta`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
@@ -23,24 +25,27 @@ pub struct MacroRegimeConfig {
     #[serde(default = "default_ema_slow_hours", alias = "ema_slow_period")]
     pub ema_slow_hours: f64,
 
-    /// 📊 Ngưỡng Choppiness Index tối đa trên `macro_timeframe` để công nhận Trending (42.0 -> 68.0, Float thực `step = None`)
-    /// `chop <= max_trending_chop` -> phân loại Bullish/Bearish theo SingleEMA; ngược lại -> `Neutral`.
-    #[dna(min = 42.0, max = 68.0)]
+    /// Ngưỡng Choppiness Index cũ (đã thay bằng `G1_ER_Slope`, gắn `#[dna(skip)]` giữ tương thích ngược JSON)
+    #[dna(skip)]
     #[serde(default = "default_max_trending_chop")]
     pub max_trending_chop: f64,
 
-    // TODO(Sprint-4+): Tạm gắn #[dna(skip)] cho bộ ER/LinReg cũ khi chuyển sang Dual-EMA + cô lập 4 scanner
-    /// Ngưỡng Kaufman Efficiency Ratio tối thiểu để xác nhận xu hướng (0.15 -> 0.60, float thực `step = None`)
-    #[dna(skip)]
+    /// 🧭 Ngưỡng Efficiency Ratio có dấu tối thiểu (`|ER|`) để xác nhận xu hướng (`0.10..0.35`, step `0.02`)
+    #[dna(min = 0.10, max = 0.35, step = 0.02)]
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
-    /// Ngưỡng Deadband lực định hướng ròng tối thiểu `|directional_force|` để xác nhận xu hướng (0.05 -> 0.60, float thực `step = None`)
-    #[dna(skip)]
-    #[serde(default = "default_min_dir_force")]
+    /// 🧭 Ngưỡng lực định hướng chuẩn hóa tối thiểu `|(ef - es) / atr_macro|` để xác nhận xu hướng (`0.20..0.90`, step `0.05`)
+    #[dna(min = 0.20, max = 0.90, step = 0.05)]
+    #[serde(default = "default_min_dir_force", alias = "min_trending_slope_atr", alias = "slope_trend_min")]
     pub min_dir_force: f64,
 
-    /// Đệm Hysteresis giữ pha `Trending` (0.00 -> 0.35, float thực `step = None`; `0.00` = tắt hysteresis)
+    /// 📦 Tỷ lệ co biên xác định `RangeBound` (`er_r = ratio * min_trending_er`, `sl_r = ratio * min_dir_force`, `0.45..0.80`, step `0.05`)
+    #[dna(min = 0.45, max = 0.80, step = 0.05)]
+    #[serde(default = "default_range_threshold_ratio")]
+    pub range_threshold_ratio: f64,
+
+    /// Đệm Hysteresis giữ pha `Trending` cũ (`#[dna(skip)]`, giữ tương thích ngược JSON)
     #[dna(skip)]
     #[serde(default = "default_trend_hysteresis_pct")]
     pub trend_hysteresis_pct: f64,
@@ -99,6 +104,7 @@ impl Default for MacroRegimeConfig {
             max_trending_chop: default_max_trending_chop(),
             min_trending_er: default_min_trending_er(),
             min_dir_force: default_min_dir_force(),
+            range_threshold_ratio: default_range_threshold_ratio(),
             trend_hysteresis_pct: default_trend_hysteresis_pct(),
             chaos_veto_threshold: default_chaos_veto_threshold(),
             min_natr_friction_mult: default_min_natr_friction_mult(),
@@ -109,9 +115,10 @@ impl Default for MacroRegimeConfig {
 
 fn default_ema_fast_ratio() -> f64 { 0.40 }
 fn default_ema_slow_hours() -> f64 { 24.0 }
-fn default_max_trending_chop() -> f64 { 54.0 }
-fn default_min_trending_er() -> f64 { 0.35 }
-fn default_min_dir_force() -> f64 { 0.20 }
+fn default_max_trending_chop() -> f64 { 60.0 }
+fn default_min_trending_er() -> f64 { 0.20 }
+fn default_min_dir_force() -> f64 { 0.45 }
+fn default_range_threshold_ratio() -> f64 { 0.60 }
 fn default_trend_hysteresis_pct() -> f64 { 0.15 }
 fn default_chaos_veto_threshold() -> f64 { 0.78 }
 fn default_min_natr_friction_mult() -> f64 { 1.25 }

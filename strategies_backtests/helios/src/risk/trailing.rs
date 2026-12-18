@@ -18,8 +18,8 @@ pub struct TrailingEvalInput<'a> {
     pub tp_price: Option<f64>,
     pub peak_price: f64,
     pub current_price: f64,
-    /// Thước ATR chuẩn (`sensors.atr_sl`, khung `1h.max(base_tf)`): dùng làm `unit_dist` (`PureATR`) cho Trailing SL
-    /// và dự phòng cho `resolve_one_r_o1` khi vị thế thiếu `initial_sl` (`adopted` ngoài sàn); `None`/`NaN` fallback về `one_r`.
+    /// Thước ATR dự phòng cho `resolve_one_r_o1` khi vị thế thiếu `initial_sl` (`adopted` ngoài sàn);
+    /// không ghi đè `1R` khi `initial_sl` hợp lệ.
     pub fallback_atr: Option<f64>,
     /// Thời gian giao dịch thực đã trôi qua kể từ lúc mở lệnh (phút); `None` bỏ qua Stagnant Time-Stop.
     pub elapsed_mins: Option<f64>,
@@ -205,7 +205,6 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
 
     let friction = effective_friction(input.risk_base);
     let min_sl_pct = min_sl_dist_pct(input.risk_base);
-    let net_be_dist = entry * friction;
     let min_sl_dist = entry * min_sl_pct;
 
     let Some(one_r) = resolve_one_r_o1(
@@ -219,6 +218,7 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     ) else {
         return TrailingAction::Hold;
     };
+    let net_be_dist = (1.5 * friction * entry).max(0.10 * one_r);
 
     // -------------------------------------------------------------------------
     // CHỐT 1: STAGNANT TIME-STOP (đếm từ lúc mở lệnh, không đóng/siết lệnh đang lãi ròng)
@@ -263,15 +263,8 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     */
 
     // -------------------------------------------------------------------------
-    // ĐỘNG CƠ TRAILING SL PURE_ATR (2A) + FALLBACK AN TOÀN VỀ `1R` KHI THIẾU `atr_sl`
+    // ĐỘNG CƠ TRAILING SL T2-B ARMED CHANDELIER THUẦN `1R`
     // -------------------------------------------------------------------------
-    let safe_unit_floor = entry * min_sl_pct.max(1e-6);
-    let unit_dist = input
-        .fallback_atr
-        .filter(|v| v.is_finite() && *v > 0.0)
-        .map(|v| v.max(safe_unit_floor))
-        .unwrap_or(one_r);
-
     let peak_dist = if input.peak_price.is_finite() && input.peak_price > 0.0 {
         if input.is_long {
             input.peak_price - entry
@@ -281,19 +274,23 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
     } else {
         0.0
     };
-    let safe_arm_atr = input.stop_cfg.arm_atr.max(0.50);
+    let safe_arm_atr = if input.stop_cfg.arm_atr.is_finite() {
+        input.stop_cfg.arm_atr.max(0.50)
+    } else {
+        2.00
+    };
     let safe_trail_ratio = if input.stop_cfg.trail_ratio.is_finite() {
-        input.stop_cfg.trail_ratio.clamp(0.35, 0.85)
+        input.stop_cfg.trail_ratio.clamp(0.30, 0.75)
     } else {
         0.55
     };
-    let trail_buffer = (safe_arm_atr * safe_trail_ratio).max(0.20);
+    let trail_buffer_r = (safe_arm_atr * safe_trail_ratio).clamp(0.25, 1.00);
     let Some(target_dist) = calculate_t2b_target_sl_dist(
         peak_dist,
-        unit_dist,
+        one_r,
         net_be_dist,
-        input.stop_cfg.arm_atr,
-        trail_buffer,
+        safe_arm_atr,
+        trail_buffer_r,
     ) else {
         return TrailingAction::Hold;
     };
@@ -343,9 +340,9 @@ pub fn evaluate_trailing_stop_o1(input: &TrailingEvalInput<'_>) -> TrailingActio
 
     TrailingAction::UpdateSl {
         new_sl: calculated_sl,
-        one_r: unit_dist,
-        trail_buffer_r: trail_buffer,
-        peak_r: peak_dist / unit_dist,
+        one_r,
+        trail_buffer_r,
+        peak_r: peak_dist / one_r,
         guard1_clamped,
     }
 }
@@ -497,6 +494,95 @@ pub fn manage_trailing_stop(
                 }
                 tick.update_trade_sl_tp(trade.id, Some(new_sl), trade.tp_price);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_t2b_1r_normalization_net_be_and_trail_buffer_clamp() {
+        let risk_base = RiskBaseParams::default();
+        let mut stop_cfg = RiskStopParams::default();
+        stop_cfg.arm_atr = 2.00;
+        stop_cfg.trail_ratio = 0.75; // 2.00 * 0.75 = 1.50 -> clamp to 1.00
+
+        // 1. Có initial_sl (1R = 5.0), fallback_atr nhỏ (1.0) KHÔNG được làm arm sớm ở +0.52R
+        let hold_res = evaluate_trailing_stop_o1(&TrailingEvalInput {
+            is_long: true,
+            entry_price: 100.0,
+            initial_sl: Some(95.0),
+            current_sl: Some(95.0),
+            tp_price: None,
+            peak_price: 102.6,
+            current_price: 102.5,
+            fallback_atr: Some(1.0),
+            elapsed_mins: None,
+            risk_base: &risk_base,
+            stop_cfg: &stop_cfg,
+        });
+        assert_eq!(hold_res, TrailingAction::Hold);
+
+        // 2. Khi vượt +2.0R (peak = 110.0), trail_buffer_r bị kẹp <= 1.00 -> SL = 110 - 1.00*5 = 105.0
+        let update_res = evaluate_trailing_stop_o1(&TrailingEvalInput {
+            is_long: true,
+            entry_price: 100.0,
+            initial_sl: Some(95.0),
+            current_sl: Some(95.0),
+            tp_price: None,
+            peak_price: 110.0,
+            current_price: 109.5,
+            fallback_atr: Some(1.0),
+            elapsed_mins: None,
+            risk_base: &risk_base,
+            stop_cfg: &stop_cfg,
+        });
+        match update_res {
+            TrailingAction::UpdateSl {
+                new_sl,
+                one_r,
+                trail_buffer_r,
+                peak_r,
+                guard1_clamped,
+            } => {
+                assert!(!guard1_clamped);
+                assert!((one_r - 5.0).abs() < 1e-12);
+                assert!((trail_buffer_r - 1.00).abs() < 1e-12);
+                assert!((peak_r - 2.00).abs() < 1e-12);
+                assert!((new_sl - 105.0).abs() < 1e-12);
+            }
+            other => panic!("Expected UpdateSl, got {:?}", other),
+        }
+
+        // 3. Kẹp đáy trail_buffer_r >= 0.25 (0.60 * 0.30 = 0.18 -> 0.25)
+        stop_cfg.arm_atr = 0.60;
+        stop_cfg.trail_ratio = 0.30;
+        let low_clamp = evaluate_trailing_stop_o1(&TrailingEvalInput {
+            is_long: true,
+            entry_price: 100.0,
+            initial_sl: Some(95.0),
+            current_sl: Some(95.0),
+            tp_price: None,
+            peak_price: 103.5, // +0.7R >= 0.6R
+            current_price: 103.0,
+            fallback_atr: None,
+            elapsed_mins: None,
+            risk_base: &risk_base,
+            stop_cfg: &stop_cfg,
+        });
+        match low_clamp {
+            TrailingAction::UpdateSl {
+                new_sl,
+                trail_buffer_r,
+                ..
+            } => {
+                assert!((trail_buffer_r - 0.25).abs() < 1e-12);
+                // 103.5 - 0.25 * 5.0 = 102.25
+                assert!((new_sl - 102.25).abs() < 1e-12);
+            }
+            other => panic!("Expected UpdateSl, got {:?}", other),
         }
     }
 }
