@@ -160,22 +160,25 @@ impl SensorManager {
         );
 
         let datetimes = ctx.raw_data.datetime.clone();
+        let macro_atr_window = ctx.rolling_bars_for(macro_tf).max(1);
+        const MACRO_TREND_ATR_PERIOD: usize = 14;
         s.trend_atr = ctx.add_rolling_indicator_typed(
             &[DataColumn::High, DataColumn::Low, DataColumn::Close],
             IndicatorType::Custom {
-                name: format!("ContATR_GapClamped({slow_bars})"),
+                name: format!("ContMacroATR_GapClamped({macro_atr_window},{MACRO_TREND_ATR_PERIOD})"),
                 params: Vec::new(),
             },
-            slow_bars,
+            macro_atr_window.saturating_mul(2),
             move |inputs| {
                 let len = inputs[0].len();
                 vec![
-                    ferro_trade::indicators::calculate::bulk::atr_gap_clamped(
+                    ferro_trade::indicators::calculate::bulk::rolling_macro_atr_gap_clamped(
                         &datetimes,
                         inputs[0],
                         inputs[1],
                         inputs[2],
-                        slow_bars,
+                        macro_atr_window,
+                        MACRO_TREND_ATR_PERIOD,
                     )
                     .unwrap_or_else(|_| vec![f64::NAN; len]),
                 ]
@@ -581,7 +584,16 @@ mod tests {
         // Kiểm chứng 1-stream liên tục không bị đóng băng ở phút :01/:02 (slow_bars = 1200, fast_bars = 600)
         let exp_ef = ferro_trade::indicators::calculate::bulk::ema(&raw.close, 600).unwrap();
         let exp_es = ferro_trade::indicators::calculate::bulk::ema(&raw.close, 1200).unwrap();
-        let exp_atr = ferro_trade::indicators::calculate::bulk::atr_gap_clamped(
+        let exp_atr = ferro_trade::indicators::calculate::bulk::rolling_macro_atr_gap_clamped(
+            &raw.datetime,
+            &raw.high,
+            &raw.low,
+            &raw.close,
+            60,
+            14,
+        )
+        .unwrap();
+        let exp_atr_1m = ferro_trade::indicators::calculate::bulk::atr_gap_clamped(
             &raw.datetime,
             &raw.high,
             &raw.low,
@@ -607,6 +619,12 @@ mod tests {
             assert!((sensors.ema_fast_macro[bar] - exp_ef[bar]).abs() < 1e-12);
             assert!((sensors.ema_slow_macro[bar] - exp_es[bar]).abs() < 1e-12);
             assert!((sensors.trend_atr[bar] - exp_atr[bar]).abs() < 1e-12);
+            assert!(
+                sensors.trend_atr[bar] > exp_atr_1m[bar] * 2.5,
+                "trend_atr phải ở thang đo Rolling macro_tf (1h), không bị co nhỏ về 1m ATR: macro={} vs 1m={}",
+                sensors.trend_atr[bar],
+                exp_atr_1m[bar]
+            );
             assert!((sensors.efficiency_ratio[bar] - exp_er[bar]).abs() < 1e-12);
             assert!(
                 (sensors.trend_slope[bar] - (exp_ef[bar] - exp_es[bar])).abs() < 1e-12
