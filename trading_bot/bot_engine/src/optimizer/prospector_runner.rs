@@ -148,8 +148,8 @@ impl Default for FitnessConfig {
 }
 
 
-/// Số nến kiểm định Out-Of-Sample mặc định: 3 ngày (72 giờ = 4320 nến 1m)
-pub const DEFAULT_VALIDATION_SPAN_BARS: usize = 4320;
+/// Số nến kiểm định Out-Of-Sample mặc định: 0 = tắt WFE Gate (thuần Obj1_RustUniversal trên 100% cửa sổ Train)
+pub const DEFAULT_VALIDATION_SPAN_BARS: usize = 0;
 
 pub struct ProspectorRunner;
 
@@ -386,9 +386,9 @@ impl ProspectorRunner {
         let bars_per_day = (86_400_000_i64 / base_bar_ms).max(1) as usize;
         let bars_per_day_f64 = 86_400_000.0 / (base_bar_ms as f64);
 
-        // Dành N ngày gần nhất làm tập kiểm định Out-Of-Sample độc lập (mặc định 3 ngày = 3 * bars_per_day).
+        // Mặc định tắt WFE Out-Of-Sample (`DEFAULT_VALIDATION_SPAN_BARS = 0` -> thuần Obj1_RustUniversal trên 100% Train).
         // Không cắt cụt slice thành 4 ngày cứng; truyền toàn bộ `candles[..]` và giao cho `ferro_trade` kiểm warmup thật.
-        let val_span_bars = validation_span_bars.unwrap_or_else(|| (3 * bars_per_day).max(1));
+        let val_span_bars = validation_span_bars.unwrap_or(DEFAULT_VALIDATION_SPAN_BARS);
         let split_opt = Self::compute_wfe_split_idx(candles.len(), val_span_bars, bars_per_day);
         let can_split_wfe = split_opt.is_some();
 
@@ -1781,5 +1781,18 @@ mod tests {
         assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(0.0)) - 60.0).abs() < 1e-12);
         assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(-100.0)) - 60.0).abs() < 1e-12);
         assert!((ProspectorRunner::resolve_effective_initial_cash(60.0, Some(f64::NAN)) - 60.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_wfe_disabled_returns_none_when_val_span_is_zero() {
+        assert_eq!(DEFAULT_VALIDATION_SPAN_BARS, 0);
+        assert_eq!(
+            ProspectorRunner::compute_wfe_split_idx(40 * 1440, DEFAULT_VALIDATION_SPAN_BARS, 1440),
+            None
+        );
+        assert_eq!(
+            ProspectorRunner::compute_wfe_split_idx(40 * 288, 0, 288),
+            None
+        );
     }
 }

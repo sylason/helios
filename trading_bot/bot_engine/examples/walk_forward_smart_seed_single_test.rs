@@ -52,8 +52,8 @@ const STRATEGY_ID: &str = "walk_forward_smart_seed";
 // 2. Dữ liệu & Cửa sổ thời gian
 const TOTAL_FETCH_DAYS: i64 = 75;        // Tổng số ngày dữ liệu tải về: 40 ngày Train + 5 ngày OOS Paper Trade test
 const TRAIN_WINDOW_DAYS: i64 = 40;       // Độ dài cửa sổ nến huấn luyện In-Sample (40 ngày, 57.600 nến 1m)
-const VALIDATION_SPAN_DAYS: i64 = 3;     // Độ dài cửa sổ nến kiểm định Out-Of-Sample WFE Gate (3 ngày = 4.320 nến 1m)
-const VALIDATION_SPAN_BARS: usize = (VALIDATION_SPAN_DAYS * 24 * 60) as usize; // 4.320 nến
+const VALIDATION_SPAN_DAYS: i64 = 0;     // Độ dài cửa sổ nến kiểm định Out-Of-Sample WFE Gate (0 = tắt WFE, dùng 100% Train)
+const VALIDATION_SPAN_BARS: usize = (VALIDATION_SPAN_DAYS * 24 * 60) as usize; // 0 nến
 
 // 3. Chu kỳ Vòng lặp Tịnh tiến
 const DEFAULT_REOPT_INTERVAL_MINS: i64 = 720; // N MINUTES mặc định: 12h (cấu hình qua REOPT_INTERVAL_MINS hoặc --reopt-mins)

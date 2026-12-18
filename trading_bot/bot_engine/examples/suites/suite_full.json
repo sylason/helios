@@ -16,7 +16,7 @@
     "strategy_id": "walk_forward_smart_seed",
     "total_fetch_days": 75,
     "train_window_days": 40,
-    "validation_span_days": 3,
+    "validation_span_days": 0,
     "reopt_interval_mins": 720,
     "backtest_interval_mins": 240,
     "mode": "fast_chunked",
@@ -32,7 +32,7 @@
     "weight_limit": 2400,
     "channel_capacity": 64,
     "scanners": "momentum",
-    "regimes": "trending"
+    "regimes": "trending,range_bound"
   },
   "cases": [
     {

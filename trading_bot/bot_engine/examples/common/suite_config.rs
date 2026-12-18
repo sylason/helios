@@ -95,7 +95,7 @@ impl Default for SuiteDefaults {
             strategy_id: "walk_forward_smart_seed".to_string(),
             total_fetch_days: 75,
             train_window_days: 40,
-            validation_span_days: 3,
+            validation_span_days: 0,
             reopt_interval_mins: 720,
             backtest_interval_mins: 240,
             mode: SuiteMode::FastChunked,
@@ -111,7 +111,7 @@ impl Default for SuiteDefaults {
             weight_limit: 2400,
             channel_capacity: 64,
             scanners: "momentum".to_string(),
-            regimes: "trending".to_string(),
+            regimes: "trending,range_bound".to_string(),
         }
     }
 }
@@ -286,9 +286,9 @@ impl ResolvedCaseConfig {
                 self.case_index, self.symbol, self.total_fetch_days, self.train_window_days
             ));
         }
-        if self.validation_span_days < 1 {
+        if self.validation_span_days < 0 {
             return Err(format!(
-                "Case #{} ({}): validation_span_days ({}) phải >= 1",
+                "Case #{} ({}): validation_span_days ({}) phải >= 0",
                 self.case_index, self.symbol, self.validation_span_days
             ));
         }

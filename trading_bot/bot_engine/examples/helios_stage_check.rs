@@ -1144,15 +1144,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let risk_stop = &strategy.config.risk_management.stop_management;
     println!("\n🧬 CHAMPION DNA (GATEKEEPER + MOMENTUM):");
     println!(
-        "  Gatekeeper: macro_tf={:?} | trend_p={} | min_er={:.2} | min_dir_force={:.2} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
-        ind.macro_timeframe, ind.trend.period, mr.min_trending_er, mr.min_dir_force,
-        ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
+        "  Gatekeeper: macro_tf={:?} | ema_slow={:.1}h (fast_r={:.2}) | min_er={:.2} | min_dir_force={:.2} | range_r={:.2} | natr_p={} | natr_mult={:.2} | chaos_p={} | chaos_thr={:.2}",
+        ind.macro_timeframe, mr.ema_slow_hours, mr.ema_fast_ratio, mr.min_trending_er, mr.min_dir_force,
+        mr.range_threshold_ratio, ind.natr.period, mr.min_natr_friction_mult, ind.micro_chaos.period, mr.chaos_veto_threshold
     );
     println!(
-        "  Momentum  : bb_mom=(p={}, dev={:.2}) | squeeze={:.2} | vol_z={:.2} | max_ext={:.2} | min_flow={:.2} | sl_buf={:.2}",
-        ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
-        mom.squeeze_threshold, mom.vol_z_threshold,
-        mom.max_breakout_extension_atr, mom.min_flow_dir, risk_stop.sl_buffer_atr
+        "  Momentum  : bb_mom=(tf={:?}, p={}, dev={:.2}) | act={:.2} | squeeze={:.2} | max_ext={:.2} | min_clv={:.2} | max_adv_sl={:.2}",
+        ind.bbands_momentum.timeframe, ind.bbands_momentum.period, ind.bbands_momentum.nbdev,
+        mom.min_activation_score, mom.squeeze_threshold,
+        mom.max_breakout_extension_atr, mom.min_clv, mom.max_adverse_slope
+    );
+    println!(
+        "  Risk 1R   : atr_sl=(tf={:?}, p={}) | sl_floor={:.2} | arm={:.2} | trail_r={:.2}",
+        ind.atr_sl.timeframe, ind.atr_sl.period,
+        risk_stop.sl_atr_floor_mult, risk_stop.arm_atr, risk_stop.trail_ratio
     );
 
     // 💾 LƯU CHAMPION DNA RA FILE JSON CÙNG THƯ MỤC `examples/` ĐỂ TÁI SỬ DỤNG CHO PROBE
