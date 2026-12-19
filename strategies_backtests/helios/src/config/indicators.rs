@@ -277,11 +277,11 @@ impl Default for NAtrParams {
     }
 }
 
-/// 🌪️ Cảm biến Bão Hỗn Loạn Vi Mô (`MicroChaos`, chạy trực tiếp trên khung `Base`, 0 độ trễ MTF)
-/// KISS 1 gen DNA duy nhất `period [5..20]` phút (step 1); chu kỳ nền dài luôn bằng `10 * period`.
+/// 🌪️ Cảm biến Bão Hỗn Loạn (`C3_0Dwell_30mBlk` — EXP 13F: 30m TR, EMA 75m/150m, ER 60m)
+/// Tạm gắn `#[dna(skip)]` cho `period` (trước đây luôn bị kẹp `= 2` trên `1m` khi nâng lên block `T15m`), giữ struct để tương thích ngược JSON/DB cũ.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MicroChaosParams {
-    #[dna(min = 5.0, max = 20.0, step = 1.0)]
+    #[dna(skip)]
     #[serde(default = "default_micro_chaos_period", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
     pub period: usize,
 }

@@ -209,16 +209,44 @@ impl SensorManager {
             },
         );
 
-        // --- Gatekeeper V2 Coherent Macro Horizon (`H = horizon_blocks * macro_tf`) ---
-        let h_blocks = macro_cfg.horizon_blocks.clamp(4, 32);
-        let h_bars = macro_atr_window.saturating_mul(h_blocks).max(4);
+        // --- Gatekeeper V2.1 Decoupled Macro Horizon (`horizon_hours` độc lập 100% với `macro_timeframe`, EXP 13F) ---
+        let (h_mins, gk_block_mins) = macro_cfg.resolve_gk_horizon_mins();
+        let gk_block_bars = ctx.rolling_bars_for_minutes(gk_block_mins).max(1);
+        let h_bars = ctx
+            .rolling_bars_for_minutes(h_mins)
+            .max(gk_block_bars.saturating_mul(6));
+        let h_blocks = (h_bars / gk_block_bars).max(6);
         let dt_for_v2 = ctx.raw_data.datetime.clone();
         let dt_for_er = ctx.raw_data.datetime.clone();
+        let dt_for_gk_atr = ctx.raw_data.datetime.clone();
+
+        s.macro_gk_atr = ctx.add_rolling_indicator_typed(
+            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContMacroGkATR_GapClamped({gk_block_bars},14)"),
+                params: Vec::new(),
+            },
+            gk_block_bars.saturating_mul(2),
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::rolling_macro_atr_gap_clamped(
+                        &dt_for_gk_atr,
+                        inputs[0],
+                        inputs[1],
+                        inputs[2],
+                        gk_block_bars,
+                        MACRO_TREND_ATR_PERIOD,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
 
         s.macro_choppiness = ctx.add_rolling_indicator_typed(
             &[DataColumn::High, DataColumn::Low, DataColumn::Close],
             IndicatorType::Custom {
-                name: format!("ContMacroChopBlock({macro_atr_window},{h_blocks})"),
+                name: format!("ContMacroChopBlock({gk_block_bars},{h_blocks})"),
                 params: Vec::new(),
             },
             h_bars,
@@ -229,7 +257,7 @@ impl SensorManager {
                         inputs[0],
                         inputs[1],
                         inputs[2],
-                        macro_atr_window,
+                        gk_block_bars,
                         h_blocks,
                     )
                     .unwrap_or_else(|_| vec![f64::NAN; len]),
@@ -240,7 +268,7 @@ impl SensorManager {
         s.macro_er = ctx.add_rolling_indicator_typed(
             &[DataColumn::Close],
             IndicatorType::Custom {
-                name: format!("ContMacroER({macro_atr_window},{h_bars})"),
+                name: format!("ContMacroER({gk_block_bars},{h_bars})"),
                 params: Vec::new(),
             },
             h_bars,
@@ -249,7 +277,7 @@ impl SensorManager {
                 vec![
                     ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir(
                         inputs[0],
-                        macro_atr_window,
+                        gk_block_bars,
                         h_bars,
                     )
                     .unwrap_or_else(|_| vec![f64::NAN; len]),
@@ -257,7 +285,8 @@ impl SensorManager {
             },
         );
 
-        let exp_step_bars = fir_step.max(1);
+        let exp_step_mins = (gk_block_mins / 4).clamp(5, 15);
+        let exp_step_bars = ctx.rolling_bars_for_minutes(exp_step_mins).max(1);
         let exp_span_bars = (h_bars / 3).max(4);
         s.macro_exp_er = ctx.add_rolling_indicator_typed(
             &[DataColumn::Close],
@@ -371,17 +400,77 @@ impl SensorManager {
         // =========================================================================
         // TẦNG VI MÔ (`MicroChaos` trên `base_tf` + Nén Chiến Thuật + Triggers)
         // =========================================================================
-        // [DT-01 / EXP 13A]: Chuyển `micro_chaos` sang block >= 15m (`T15m.max(base_tf)`) để không bị mù `0.01-0.02` trên Forex.
-        let chaos_tf = Timeframe::T15m.max(base_tf);
-        let chaos_mins = ind.micro_chaos.period.max(1);
-        let chaos_short_bars = ctx.rolling_bars_for_minutes(chaos_mins).max(1);
-        let chaos_long_bars = chaos_short_bars.saturating_mul(10).max(2);
-        let chaos_block_bars = ctx.rolling_bars_for(chaos_tf).max(1);
-        let mc_short_period = (chaos_short_bars / chaos_block_bars).max(2);
-        let mc_long_period = (chaos_long_bars / chaos_block_bars).max(mc_short_period.saturating_mul(5));
-        s.micro_chaos_atr_short = ctx.atr_rolling(chaos_tf, mc_short_period);
-        s.micro_chaos_atr_long = ctx.atr_rolling(chaos_tf, mc_long_period);
-        s.micro_chaos_er = ctx.efficiency_ratio_rolling(chaos_tf, mc_short_period);
+        // [DT-V21-02 / EXP 13F]: `C3_0Dwell_30mBlk` khớp 1:1 (30m TR, EMA 75m/150m, ER 60m)
+        // Dùng `rolling_macro_atr_gap_clamped` (alpha = 2 / (period * w + 1)) tương thích đa `base_tf` (1m/5m/15m/30m).
+        let c3_block_bars = ctx.rolling_bars_for_minutes(30).max(1);
+        let dt_for_c3_s = ctx.raw_data.datetime.clone();
+        let dt_for_c3_l = ctx.raw_data.datetime.clone();
+        s.micro_chaos_atr_short = ctx.add_rolling_indicator_typed(
+            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContChaosC3Short_GapClamped({c3_block_bars},5)"),
+                params: Vec::new(),
+            },
+            c3_block_bars.saturating_mul(2),
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::rolling_macro_atr_gap_clamped(
+                        &dt_for_c3_s,
+                        inputs[0],
+                        inputs[1],
+                        inputs[2],
+                        c3_block_bars,
+                        5,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+        s.micro_chaos_atr_long = ctx.add_rolling_indicator_typed(
+            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContChaosC3Long_GapClamped({c3_block_bars},10)"),
+                params: Vec::new(),
+            },
+            c3_block_bars.saturating_mul(2),
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::rolling_macro_atr_gap_clamped(
+                        &dt_for_c3_l,
+                        inputs[0],
+                        inputs[1],
+                        inputs[2],
+                        c3_block_bars,
+                        10,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+        let c3_er_step = ctx.rolling_bars_for_minutes(15).max(1);
+        let c3_er_win = ctx
+            .rolling_bars_for_minutes(60)
+            .max(c3_er_step.saturating_mul(2));
+        s.micro_chaos_er = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContChaosC3AbsER({c3_er_step},{c3_er_win})"),
+                params: Vec::new(),
+            },
+            c3_er_win,
+            move |inputs| {
+                let len = inputs[0].len();
+                let signed = ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir(
+                    inputs[0],
+                    c3_er_step,
+                    c3_er_win,
+                )
+                .unwrap_or_else(|_| vec![f64::NAN; len]);
+                vec![signed.into_iter().map(f64::abs).collect()]
+            },
+        );
 
         // Trục Nén Chiến Thuật (BbandsParams — tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
         let (bb_u, bb_m, bb_l) =

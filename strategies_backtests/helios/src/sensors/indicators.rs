@@ -102,18 +102,20 @@ pub struct HeliosSensors {
     /// ATR trên `macro_timeframe` đồng chu kỳ `trend.period` dùng chuẩn hóa `trend_slope / trend_atr`
     pub trend_atr: Arc<Vec<f64>>,
 
-    // --- Gatekeeper V2 Coherent Macro Horizon (`H = horizon_blocks * macro_tf`, EXP 13A..13E) ---
-    /// Rolling Choppiness Index trên `horizon_blocks x macro_tf` (0 đóng băng MTF)
+    // --- Gatekeeper V2.1 Coherent Macro Horizon (độc lập 100% với `macro_timeframe`, EXP 13F) ---
+    /// Rolling Choppiness Index trên `horizon_hours` (gạch nội bộ `(H/12)` kẹp `15m..60m`)
     pub macro_choppiness: Arc<Vec<f64>>,
-    /// Coherent signed Efficiency Ratio trên toàn tầm nhìn `H = horizon_blocks * macro_tf` (bước `macro_tf`)
+    /// Coherent signed Efficiency Ratio trên toàn tầm nhìn `horizon_hours`
     pub macro_er: Arc<Vec<f64>>,
     /// Exponential Signed Efficiency (`D5_ExpER`, 0 Boxcar Echo, kẹp gap cuối tuần)
     pub macro_exp_er: Arc<Vec<f64>>,
-    /// Tổng độ dốc hồi quy tuyến tính qua `H` (nối gap mượt)
+    /// Tổng độ dốc hồi quy tuyến tính qua `horizon_hours` (nối gap mượt)
     pub macro_linreg_slope: Arc<Vec<f64>>,
-    /// Đỉnh hộp Donchian `H` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
+    /// ATR riêng của Gatekeeper V2.1 theo `gk_block_bars` (`DT-V21-01`, không mượn `trend_atr` của `macro_timeframe`)
+    pub macro_gk_atr: Arc<Vec<f64>>,
+    /// Đỉnh hộp Donchian `horizon_hours` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
     pub macro_box_hi: Arc<Vec<f64>>,
-    /// Đáy hộp Donchian `H` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
+    /// Đáy hộp Donchian `horizon_hours` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
     pub macro_box_lo: Arc<Vec<f64>>,
 
     // --- Macro KAMA Midlines & Đồng Khung KAMA ATR (0 Gen DNA, tách riêng Trend vs Reversal) ---
@@ -187,6 +189,7 @@ impl Default for HeliosSensors {
             macro_er: Arc::default(),
             macro_exp_er: Arc::default(),
             macro_linreg_slope: Arc::default(),
+            macro_gk_atr: Arc::default(),
             macro_box_hi: Arc::default(),
             macro_box_lo: Arc::default(),
             kama_trend: Arc::default(),

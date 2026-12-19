@@ -217,15 +217,16 @@ mod tests {
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
         assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 8);
-        assert_eq!(IndicatorsConfig::DNA_WIDTH, 8);
+        assert_eq!(IndicatorsConfig::DNA_WIDTH, 7);
         assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 23);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
         assert!((config.macro_regime.ema_fast_ratio - 0.40).abs() < 1e-12);
         assert!((config.macro_regime.ema_slow_hours - 24.0).abs() < 1e-12);
         assert!((config.macro_regime.max_trending_chop - 60.0).abs() < 1e-12);
         assert_eq!(config.macro_regime.horizon_blocks, 10);
+        assert_eq!(config.macro_regime.horizon_hours, 16);
         assert!((config.macro_regime.trend_score_min - 0.50).abs() < 1e-12);
         assert!((config.macro_regime.range_score_min - 0.50).abs() < 1e-12);
         assert!((config.macro_regime.dwell_hours - 1.5).abs() < 1e-12);
@@ -335,7 +336,7 @@ mod tests {
         assert_eq!(VolZScoreParams::DNA_WIDTH, 1);
         assert_eq!(AtrSlParams::DNA_WIDTH, 2);
         assert_eq!(AtrSignalParams::DNA_WIDTH, 1);
-        assert_eq!(MicroChaosParams::DNA_WIDTH, 1);
+        assert_eq!(MicroChaosParams::DNA_WIDTH, 0);
         assert_eq!(KamaParams::DNA_WIDTH, 2);
         assert_eq!(TrendParams::DNA_WIDTH, 1);
         assert_eq!(NAtrParams::DNA_WIDTH, 1);
@@ -344,9 +345,9 @@ mod tests {
         assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
         assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
-        assert_eq!(IndicatorsConfig::DNA_WIDTH, 8);
+        assert_eq!(IndicatorsConfig::DNA_WIDTH, 7);
         assert_eq!(MacroRegimeConfig::DNA_WIDTH, 8);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 23);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
@@ -359,7 +360,7 @@ mod tests {
         assert!(ind_defs.iter().any(|(k, _)| k == "atr_sl.timeframe"));
         assert!(ind_defs.iter().any(|(k, _)| k == "atr_signal.period"));
         assert!(ind_defs.iter().any(|(k, _)| k == "natr.period"));
-        assert!(ind_defs.iter().any(|(k, _)| k == "micro_chaos.period"));
+        assert!(!ind_defs.iter().any(|(k, _)| k == "micro_chaos.period"));
         assert!(!ind_defs.iter().any(|(k, _)| k == "vol_z_score.lookback"));
 
         // Vòng 1 #[dna(skip)]: loại sạch các cảm biến của 4 scanner đang tắt & atr_signal.timeframe
@@ -383,7 +384,8 @@ mod tests {
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.min_dir_force"));
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.range_threshold_ratio"));
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.trend_hysteresis_pct"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.horizon_blocks"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.horizon_blocks"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.horizon_hours"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.trend_score_min"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.range_score_min"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dwell_hours"));
@@ -488,27 +490,19 @@ mod tests {
             _ => panic!("TrendParams.period phải là ParamDefinition::Range"),
         }
 
-        // 3. MicroChaosParams: 1 gen period [5..20, step 1]
+        // 3. MicroChaosParams: đã #[dna(skip)] (chuyển sang C3_0Dwell_30mBlk cố định EXP 13F)
         let mc_defs = MicroChaosParams::parameter_defs();
-        assert_eq!(mc_defs.len(), 1);
-        match &mc_defs[0].1 {
-            ferro_trade::optimizer::ParamDefinition::Range { min, max, step } => {
-                assert!((*min - 5.0).abs() < 1e-12);
-                assert!((*max - 20.0).abs() < 1e-12);
-                assert!((step.unwrap() - 1.0).abs() < 1e-12);
-            }
-            _ => panic!("MicroChaosParams.period phải là ParamDefinition::Range"),
-        }
+        assert_eq!(mc_defs.len(), 0);
 
         // 4. BbandsMomentumParams.nbdev đã #[dna(skip)] (cố định 2.0)
         let bbm_defs = BbandsMomentumParams::parameter_defs();
         assert!(!bbm_defs.iter().any(|(k, _)| k == "nbdev"));
 
-        // 5. MacroRegimeConfig: 8 gen Gatekeeper V2 (PA_A_FastEscape + D5_ExpER_Hyst)
+        // 5. MacroRegimeConfig: 8 gen Gatekeeper V2.1 (PA_A_FastEscape + D5_ExpER_Hyst + decoupled horizon_hours)
         let mr_defs = MacroRegimeConfig::parameter_defs();
         assert_eq!(mr_defs.len(), 8);
         let expected_mr_f64 = [
-            ("horizon_blocks", 8.0, 16.0, Some(4.0)),
+            ("horizon_hours", 8.0, 28.0, Some(4.0)),
             ("trend_score_min", 0.35, 0.75, Some(0.05)),
             ("range_score_min", 0.35, 0.75, Some(0.05)),
             ("dwell_hours", 0.5, 4.0, Some(0.5)),

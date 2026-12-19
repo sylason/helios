@@ -381,9 +381,10 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
             for m in 0..15usize {
                 let idx = bar_15m * 15 + m;
                 ts.push(base_ts_ns + (idx as i64) * 60_000_000_000);
-                if bar_15m >= 74 && whipsaw_tail {
-                    // Bão whipsaw vi mô 2 chiều đột ngột trong 15 phút cuối (atr_short(5) vọt lên so với nền atr_long(50))
-                    let step = if m % 2 == 0 { 8.0 } else { -8.0 };
+                if bar_15m >= 71 && whipsaw_tail {
+                    // [DT-V21-02 / EXP 13F]: Bão whipsaw 2 chiều thật kéo dài 60m (4×15m: +8, -8, +8, -8 theo khối 15m -> ER_60m ≈ 0)
+                    let block_sign = if bar_15m % 2 == 0 { 1.0 } else { -1.0 };
+                    let step = if m % 2 == 0 { 8.0 * block_sign } else { -8.0 * block_sign };
                     let o = price;
                     let c = price + step;
                     opens.push(o);
@@ -406,7 +407,7 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
                     vols.push(100.0);
                 }
             }
-            if !(bar_15m >= 74 && whipsaw_tail) {
+            if !(bar_15m >= 71 && whipsaw_tail) {
                 price = close_15;
             }
         }
@@ -451,11 +452,12 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
         "Sóng nổ 1 chiều sạch sau đi ngang phải giữ Chaos < 0.30 (không chặn nhầm Breakout), thực tế: {:.4}",
         chaos_breakout
     );
-    // [DT-01 / EXP 13A]: micro_chaos đã chuyển sang block T15m (mc_short_period=2 -> 30m),
-    // nên 15m bão whipsaw cuối cùng vẫn phải vọt mạnh > 0.55 (gấp >3.5x nền êm < 0.15)
+    // [DT-V21-02 / EXP 13F]: Với `C3_0Dwell_30mBlk` (EMA 75m/150m trên 30m TR),
+    // thang đo thực tế trên 6 tài sản là P90=0.29..0.38, P95=0.41..0.51 -> bão 60m phải vọt > 0.35
+    // (và vượt xa nền êm < 0.15 cũng như sóng nổ 1 chiều < 0.30).
     assert!(
-        chaos_whipsaw.is_finite() && chaos_whipsaw > 0.55,
-        "Bão Whipsaw 2 chiều thật phải vọt Chaos > 0.55 ngay cả khi NAtrParams.period = 50, thực tế: {:.4}",
+        chaos_whipsaw.is_finite() && chaos_whipsaw > 0.35,
+        "Bão Whipsaw 2 chiều thật phải vọt Chaos > 0.35 ngay cả khi NAtrParams.period = 50, thực tế: {:.4}",
         chaos_whipsaw
     );
 }

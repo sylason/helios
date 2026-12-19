@@ -226,6 +226,12 @@ fn evaluate_bar(
     let exp_er = sensors.macro_exp_er.get(i).copied().unwrap_or(f64::NAN);
     let slope_tot = sensors.macro_linreg_slope.get(i).copied().unwrap_or(f64::NAN);
     let atr_mac = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
+    // [DT-V21-01]: Gatekeeper V2.1 dùng `macro_gk_atr` độc lập (fallback `trend_atr` chỉ cho mock unit test cũ)
+    let atr_gk = if !sensors.macro_gk_atr.is_empty() {
+        sensors.macro_gk_atr.get(i).copied().unwrap_or(f64::NAN)
+    } else {
+        atr_mac
+    };
     let box_hi = sensors.macro_box_hi.get(i).copied().unwrap_or(f64::NAN);
     let box_lo = sensors.macro_box_lo.get(i).copied().unwrap_or(f64::NAN);
 
@@ -236,8 +242,8 @@ fn evaluate_bar(
             && er_mac.is_finite()
             && exp_er.is_finite()
             && slope_tot.is_finite()
-            && atr_mac.is_finite()
-            && atr_mac >= 0.0
+            && atr_gk.is_finite()
+            && atr_gk >= 0.0
             && box_hi.is_finite()
             && box_lo.is_finite()
             && box_hi >= box_lo);
@@ -324,8 +330,9 @@ fn evaluate_bar(
         } else {
             60.0
         };
-        let macro_mins = (config.indicators.macro_timeframe.to_minutes().max(1)) as f64;
-        let smooth_mins = macro_mins.min(60.0);
+        // [DT-V21-03]: Cắt đứt hoàn toàn sợi dây cuối cùng với `macro_timeframe`
+        let (_, gk_block_mins) = config.macro_regime.resolve_gk_horizon_mins();
+        let smooth_mins = (gk_block_mins as f64).min(60.0);
         let smooth_bars = ((smooth_mins * 60.0) / base_secs).round().max(3.0);
         let smooth_alpha = 2.0 / (smooth_bars + 1.0);
         let (r, d) = regime::classify_pa_a_fast_escape_with_dir(
@@ -334,7 +341,7 @@ fn evaluate_bar(
             er_mac,
             exp_er,
             slope_tot,
-            atr_mac,
+            atr_gk,
             box_hi,
             box_lo,
             &config.macro_regime,
