@@ -4,44 +4,44 @@ use ferro_trade::optimizer::{DnaMappable, DnaMappableMacro};
 /// ============================================================================
 /// PHẦN 2.5: CẤU HÌNH CỔNG GÁC CHẾ ĐỘ THỊ TRƯỜNG & PHÒNG THỦ (GATEKEEPER / MACRO REGIME CONFIG)
 /// ============================================================================
-/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper (`G1_ER_Slope` + 3-State Dwell Hysteresis):
-/// - 2 gen phân loại hướng vĩ mô chuẩn hóa theo giờ vật lý: `ema_slow_hours` (`12..72h`), `ema_fast_ratio` (`0.25..0.60`).
-/// - 3 gen phân loại 3 chế độ `Trending / RangeBound / Neutral`:
-///   - `min_trending_er` (`0.10..0.35`, step `0.02`, default `0.20`)
-///   - `min_dir_force` (`0.20..0.90`, step `0.05`, default `0.45` trên trục raw `slope_norm = (ef - es) / atr`)
-///   - `range_threshold_ratio` (`0.45..0.80`, step `0.05`, default `0.60`)
-/// - 2 gen DNA phòng thủ Gatekeeper: `chaos_veto_threshold`, `min_natr_friction_mult`.
-/// - `max_trending_chop` và `trend_hysteresis_pct` gắn `#[dna(skip)]` giữ tương thích ngược JSON.
+/// Gom toàn bộ tham số sở hữu đúng bởi Tầng Gatekeeper V2 (`PA_A_FastEscape + D5_ExpER_Hyst`, 8 gen trực giao):
+/// - `horizon_blocks` (`8..16`, step `4`), `trend_score_min` (`0.35..0.75`, step `0.05`),
+///   `range_score_min` (`0.35..0.75`, step `0.05`), `dwell_hours` (`0.5..4.0`, step `0.5`),
+///   `escape_er_min` (`0.20..0.65`, step `0.05`), `dir_deadband` (`0.04..0.52`, step `0.06`).
+/// - 2 gen cầu dao sinh tồn: `chaos_veto_threshold`, `min_natr_friction_mult`.
+/// - Các trường cũ (`ema_fast_ratio`, `ema_slow_hours`, `min_trending_er`, `min_dir_force`,
+///   `range_threshold_ratio`, `max_trending_chop`, `trend_hysteresis_pct`) gắn `#[dna(skip)]`
+///   để tương thích ngược DB/JSON và giữ cầu nối `EMA` tạm thời cho `MomentumIgnition` (Chặng B).
 /// - 1 bất biến an toàn Hysteresis: `chaos_hysteresis_delta`.
 #[derive(Debug, Clone, Deserialize, DnaMappableMacro)]
 pub struct MacroRegimeConfig {
-    /// Tỷ lệ EMA nhanh / EMA chậm trên `macro_timeframe` (`0.25..0.60`, trực giao 100% với `ema_slow_hours`)
-    #[dna(min = 0.25, max = 0.60)]
+    /// [Cầu nối Chặng B / legacy] Tỷ lệ EMA nhanh / EMA chậm (`#[dna(skip)]`, default `0.40`)
+    #[dna(skip)]
     #[serde(default = "default_ema_fast_ratio")]
     pub ema_fast_ratio: f64,
 
-    /// Tầm nhìn EMA chậm theo giờ vật lý trên `macro_timeframe` (`12.0..72.0` giờ; triệt tiêu độ trễ 8-10 ngày ở `4h`)
-    #[dna(min = 12.0, max = 72.0)]
+    /// [Cầu nối Chặng B / legacy] Tầm nhìn EMA chậm theo giờ (`#[dna(skip)]`, default `24.0`)
+    #[dna(skip)]
     #[serde(default = "default_ema_slow_hours", alias = "ema_slow_period")]
     pub ema_slow_hours: f64,
 
-    /// Ngưỡng Choppiness Index cũ (đã thay bằng `G1_ER_Slope`, gắn `#[dna(skip)]` giữ tương thích ngược JSON)
+    /// Ngưỡng Choppiness Index cũ (`#[dna(skip)]`, giữ tương thích ngược JSON)
     #[dna(skip)]
     #[serde(default = "default_max_trending_chop")]
     pub max_trending_chop: f64,
 
-    /// 🧭 Ngưỡng Efficiency Ratio có dấu tối thiểu (`|ER|`) để xác nhận xu hướng (`0.10..0.35`, step `0.02`)
-    #[dna(min = 0.10, max = 0.35, step = 0.02)]
+    /// [Legacy G1] Ngưỡng ER cũ (`#[dna(skip)]`, giữ tương thích ngược JSON)
+    #[dna(skip)]
     #[serde(default = "default_min_trending_er")]
     pub min_trending_er: f64,
 
-    /// 🧭 Ngưỡng lực định hướng chuẩn hóa tối thiểu `|(ef - es) / atr_macro|` để xác nhận xu hướng (`0.20..0.90`, step `0.05`)
-    #[dna(min = 0.20, max = 0.90, step = 0.05)]
+    /// [Legacy G1] Ngưỡng lực định hướng cũ (`#[dna(skip)]`, giữ tương thích ngược JSON)
+    #[dna(skip)]
     #[serde(default = "default_min_dir_force", alias = "min_trending_slope_atr", alias = "slope_trend_min")]
     pub min_dir_force: f64,
 
-    /// 📦 Tỷ lệ co biên xác định `RangeBound` (`er_r = ratio * min_trending_er`, `sl_r = ratio * min_dir_force`, `0.45..0.80`, step `0.05`)
-    #[dna(min = 0.45, max = 0.80, step = 0.05)]
+    /// [Legacy G1] Tỷ lệ co biên `RangeBound` cũ (`#[dna(skip)]`, giữ tương thích ngược JSON)
+    #[dna(skip)]
     #[serde(default = "default_range_threshold_ratio")]
     pub range_threshold_ratio: f64,
 
@@ -49,6 +49,36 @@ pub struct MacroRegimeConfig {
     #[dna(skip)]
     #[serde(default = "default_trend_hysteresis_pct")]
     pub trend_hysteresis_pct: f64,
+
+    /// 🧭 Số khối `macro_timeframe` đồng nhất toàn tầm nhìn cấu trúc `H = horizon_blocks * macro_tf` (`8, 12, 16`)
+    #[dna(min = 8.0, max = 16.0, step = 4.0)]
+    #[serde(default = "default_horizon_blocks", deserialize_with = "ferro_trade::optimizer::config_parser::deserialize_usize_from_f64")]
+    pub horizon_blocks: usize,
+
+    /// 🧭 Ngưỡng điểm mềm `Soft2D` vào pha `Trending` (`0.35..0.75`, step `0.05`)
+    #[dna(min = 0.35, max = 0.75, step = 0.05)]
+    #[serde(default = "default_trend_score_min")]
+    pub trend_score_min: f64,
+
+    /// 📦 Ngưỡng điểm mềm `Choppiness` vào pha `RangeBound` (`0.35..0.75`, step `0.05`)
+    #[dna(min = 0.35, max = 0.75, step = 0.05)]
+    #[serde(default = "default_range_score_min")]
+    pub range_score_min: f64,
+
+    /// ⏱️ Sàn giữ pha chống mã vạch theo giờ vật lý (`0.5..4.0`, step `0.5`)
+    #[dna(min = 0.5, max = 4.0, step = 0.5)]
+    #[serde(default = "default_dwell_hours")]
+    pub dwell_hours: f64,
+
+    /// 🚨 Ngưỡng `|ExpER|` mở cửa thoát khẩn `Fast Escape Valve` khi phá vỡ biên hộp (`0.20..0.65`, step `0.05`)
+    #[dna(min = 0.20, max = 0.65, step = 0.05)]
+    #[serde(default = "default_escape_er_min")]
+    pub escape_er_min: f64,
+
+    /// ↕️ Dải trễ `Schmitt Hysteresis` cho hướng độc lập `D5_ExpER_Hyst` (`0.04..0.52`, step `0.06`, phủ `P10..P95`)
+    #[dna(min = 0.04, max = 0.52, step = 0.06)]
+    #[serde(default = "default_dir_deadband")]
+    pub dir_deadband: f64,
 
     /// 🌪️ NGƯỠNG CẮT CẦU DAO BÃO HỖN LOẠN VI MÔ (0.25 -> 0.95, float thực `step = None`)
     /// [H-V3-23]: Dời ownership từ `ArbiterConfig` về đúng Gatekeeper.
@@ -106,6 +136,12 @@ impl Default for MacroRegimeConfig {
             min_dir_force: default_min_dir_force(),
             range_threshold_ratio: default_range_threshold_ratio(),
             trend_hysteresis_pct: default_trend_hysteresis_pct(),
+            horizon_blocks: default_horizon_blocks(),
+            trend_score_min: default_trend_score_min(),
+            range_score_min: default_range_score_min(),
+            dwell_hours: default_dwell_hours(),
+            escape_er_min: default_escape_er_min(),
+            dir_deadband: default_dir_deadband(),
             chaos_veto_threshold: default_chaos_veto_threshold(),
             min_natr_friction_mult: default_min_natr_friction_mult(),
             chaos_hysteresis_delta: default_chaos_hysteresis_delta(),
@@ -120,6 +156,12 @@ fn default_min_trending_er() -> f64 { 0.20 }
 fn default_min_dir_force() -> f64 { 0.45 }
 fn default_range_threshold_ratio() -> f64 { 0.60 }
 fn default_trend_hysteresis_pct() -> f64 { 0.15 }
+fn default_horizon_blocks() -> usize { 10 }
+fn default_trend_score_min() -> f64 { 0.50 }
+fn default_range_score_min() -> f64 { 0.50 }
+fn default_dwell_hours() -> f64 { 1.5 }
+fn default_escape_er_min() -> f64 { 0.35 }
+fn default_dir_deadband() -> f64 { 0.16 }
 fn default_chaos_veto_threshold() -> f64 { 0.78 }
 fn default_min_natr_friction_mult() -> f64 { 1.25 }
 fn default_chaos_hysteresis_delta() -> f64 { 0.10 }

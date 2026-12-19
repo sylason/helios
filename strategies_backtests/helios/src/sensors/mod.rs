@@ -209,6 +209,135 @@ impl SensorManager {
             },
         );
 
+        // --- Gatekeeper V2 Coherent Macro Horizon (`H = horizon_blocks * macro_tf`) ---
+        let h_blocks = macro_cfg.horizon_blocks.clamp(4, 32);
+        let h_bars = macro_atr_window.saturating_mul(h_blocks).max(4);
+        let dt_for_v2 = ctx.raw_data.datetime.clone();
+        let dt_for_er = ctx.raw_data.datetime.clone();
+
+        s.macro_choppiness = ctx.add_rolling_indicator_typed(
+            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContMacroChopBlock({macro_atr_window},{h_blocks})"),
+                params: Vec::new(),
+            },
+            h_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::rolling_choppiness_block(
+                        inputs[0],
+                        inputs[1],
+                        inputs[2],
+                        macro_atr_window,
+                        h_blocks,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        s.macro_er = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContMacroER({macro_atr_window},{h_bars})"),
+                params: Vec::new(),
+            },
+            h_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir(
+                        inputs[0],
+                        macro_atr_window,
+                        h_bars,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        let exp_step_bars = fir_step.max(1);
+        let exp_span_bars = (h_bars / 3).max(4);
+        s.macro_exp_er = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContMacroExpER({exp_step_bars},{exp_span_bars})"),
+                params: Vec::new(),
+            },
+            exp_span_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::exp_signed_efficiency_gap_guarded(
+                        &dt_for_er,
+                        inputs[0],
+                        exp_step_bars,
+                        exp_span_bars,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        s.macro_linreg_slope = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Close],
+            IndicatorType::Custom {
+                name: format!("ContMacroLinRegSlope({h_bars})"),
+                params: Vec::new(),
+            },
+            h_bars,
+            move |inputs| {
+                let len = inputs[0].len();
+                vec![
+                    ferro_trade::indicators::calculate::bulk::rolling_linreg_slope_gap_guarded(
+                        &dt_for_v2,
+                        inputs[0],
+                        h_bars,
+                    )
+                    .unwrap_or_else(|_| vec![f64::NAN; len]),
+                ]
+            },
+        );
+
+        s.macro_box_hi = ctx.add_rolling_indicator_typed(
+            &[DataColumn::High],
+            IndicatorType::Custom {
+                name: format!("ContMacroBoxHiPrev({h_bars})"),
+                params: Vec::new(),
+            },
+            h_bars,
+            move |inputs| {
+                let hi = inputs[0];
+                let len = hi.len();
+                let raw_hi = ferro_trade::backtest::rolling_horizon::sliding_window_max(hi, h_bars);
+                let mut shifted = vec![f64::NAN; len];
+                if len > h_bars {
+                    shifted[h_bars..].copy_from_slice(&raw_hi[h_bars - 1..len - 1]);
+                }
+                vec![shifted]
+            },
+        );
+
+        s.macro_box_lo = ctx.add_rolling_indicator_typed(
+            &[DataColumn::Low],
+            IndicatorType::Custom {
+                name: format!("ContMacroBoxLoPrev({h_bars})"),
+                params: Vec::new(),
+            },
+            h_bars,
+            move |inputs| {
+                let lo = inputs[0];
+                let len = lo.len();
+                let raw_lo = ferro_trade::backtest::rolling_horizon::sliding_window_min(lo, h_bars);
+                let mut shifted = vec![f64::NAN; len];
+                if len > h_bars {
+                    shifted[h_bars..].copy_from_slice(&raw_lo[h_bars - 1..len - 1]);
+                }
+                vec![shifted]
+            },
+        );
+
         let ef_series = s.ema_fast_macro.clone();
         let es_series = s.ema_slow_macro.clone();
         s.trend_slope = ctx.get_or_compute_custom_series(
@@ -242,12 +371,17 @@ impl SensorManager {
         // =========================================================================
         // TẦNG VI MÔ (`MicroChaos` trên `base_tf` + Nén Chiến Thuật + Triggers)
         // =========================================================================
-        // [H-V3-08]: MicroChaos Tầng 1 thuần OHLC trên khung `Base` (quy đổi từ phút thực sang số nến)
-        let mc_short_bars = ctx.rolling_bars_for_minutes(ind.micro_chaos.period);
-        let mc_long_bars = mc_short_bars * 10;
-        s.micro_chaos_atr_short = ctx.atr_rolling(base_tf, mc_short_bars);
-        s.micro_chaos_atr_long = ctx.atr_rolling(base_tf, mc_long_bars);
-        s.micro_chaos_er = ctx.efficiency_ratio_rolling(base_tf, mc_short_bars);
+        // [DT-01 / EXP 13A]: Chuyển `micro_chaos` sang block >= 15m (`T15m.max(base_tf)`) để không bị mù `0.01-0.02` trên Forex.
+        let chaos_tf = Timeframe::T15m.max(base_tf);
+        let chaos_mins = ind.micro_chaos.period.max(1);
+        let chaos_short_bars = ctx.rolling_bars_for_minutes(chaos_mins).max(1);
+        let chaos_long_bars = chaos_short_bars.saturating_mul(10).max(2);
+        let chaos_block_bars = ctx.rolling_bars_for(chaos_tf).max(1);
+        let mc_short_period = (chaos_short_bars / chaos_block_bars).max(2);
+        let mc_long_period = (chaos_long_bars / chaos_block_bars).max(mc_short_period.saturating_mul(5));
+        s.micro_chaos_atr_short = ctx.atr_rolling(chaos_tf, mc_short_period);
+        s.micro_chaos_atr_long = ctx.atr_rolling(chaos_tf, mc_long_period);
+        s.micro_chaos_er = ctx.efficiency_ratio_rolling(chaos_tf, mc_short_period);
 
         // Trục Nén Chiến Thuật (BbandsParams — tạm tắt Vòng 1, giữ nối R1 Rolling an toàn cho unit tests cũ)
         let (bb_u, bb_m, bb_l) =

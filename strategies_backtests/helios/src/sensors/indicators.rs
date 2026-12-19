@@ -102,6 +102,20 @@ pub struct HeliosSensors {
     /// ATR trên `macro_timeframe` đồng chu kỳ `trend.period` dùng chuẩn hóa `trend_slope / trend_atr`
     pub trend_atr: Arc<Vec<f64>>,
 
+    // --- Gatekeeper V2 Coherent Macro Horizon (`H = horizon_blocks * macro_tf`, EXP 13A..13E) ---
+    /// Rolling Choppiness Index trên `horizon_blocks x macro_tf` (0 đóng băng MTF)
+    pub macro_choppiness: Arc<Vec<f64>>,
+    /// Coherent signed Efficiency Ratio trên toàn tầm nhìn `H = horizon_blocks * macro_tf` (bước `macro_tf`)
+    pub macro_er: Arc<Vec<f64>>,
+    /// Exponential Signed Efficiency (`D5_ExpER`, 0 Boxcar Echo, kẹp gap cuối tuần)
+    pub macro_exp_er: Arc<Vec<f64>>,
+    /// Tổng độ dốc hồi quy tuyến tính qua `H` (nối gap mượt)
+    pub macro_linreg_slope: Arc<Vec<f64>>,
+    /// Đỉnh hộp Donchian `H` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
+    pub macro_box_hi: Arc<Vec<f64>>,
+    /// Đáy hộp Donchian `H` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
+    pub macro_box_lo: Arc<Vec<f64>>,
+
     // --- Macro KAMA Midlines & Đồng Khung KAMA ATR (0 Gen DNA, tách riêng Trend vs Reversal) ---
     pub kama_trend: Arc<Vec<f64>>,
     pub kama_trend_atr: Arc<Vec<f64>>,
@@ -169,6 +183,12 @@ impl Default for HeliosSensors {
             efficiency_ratio: Arc::default(),
             trend_slope: Arc::default(),
             trend_atr: Arc::default(),
+            macro_choppiness: Arc::default(),
+            macro_er: Arc::default(),
+            macro_exp_er: Arc::default(),
+            macro_linreg_slope: Arc::default(),
+            macro_box_hi: Arc::default(),
+            macro_box_lo: Arc::default(),
             kama_trend: Arc::default(),
             kama_trend_atr: Arc::default(),
             kama_reversal: Arc::default(),

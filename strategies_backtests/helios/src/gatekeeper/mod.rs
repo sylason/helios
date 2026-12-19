@@ -54,15 +54,16 @@ pub fn rolling_bars_for_minutes_from_base_ms(base_ms: i64, minutes: usize) -> us
     (bars as usize).max(2)
 }
 
-/// Bộ theo dõi trạng thái liên hoàn `O(1)` cho 3 cơ chế Hysteresis của Gatekeeper (`G1_ER_Slope`):
-/// 1. `flatline_active`: `MacroFlatline` với đệm phục hồi `+10%` (`required_min_natr_pct * 1.10`).
+/// Bộ theo dõi trạng thái liên hoàn `O(1)` cho 3 cơ chế Hysteresis của Gatekeeper V2 (`PA_A_FastEscape + D5_ExpER_Hyst`):
+/// 1. `flatline_active`: `MacroFlatline` với đệm phục hồi `+10%`.
 /// 2. `chaos_tracker`: `ChaosWhipsaw` Schmitt Trigger (`t_enter`, `t_exit = t_enter - delta`).
-/// 3. `regime_dwell`: Máy trạng thái 3 vùng `Trending / RangeBound / Neutral` kèm Dwell tối thiểu `10` phút.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// 3. `regime_v2`: Điểm mềm `Soft2D`, `Fast Escape Valve`, Dwell theo giờ vật lý, và hướng độc lập `Bull/Bear`.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GateStateTracker {
     pub flatline_active: bool,
     pub chaos_tracker: ChaosTracker,
     pub regime_dwell: regime::DwellRegimeState,
+    pub regime_v2: regime::SoftRegimeState,
 }
 
 impl Default for GateStateTracker {
@@ -81,6 +82,18 @@ impl GateStateTracker {
                 regime: MarketRegime::Neutral,
                 dwell_bars: 0,
             },
+            regime_v2: regime::SoftRegimeState {
+                regime_dwell: regime::DwellRegimeState {
+                    regime: MarketRegime::Neutral,
+                    dwell_bars: 0,
+                },
+                dir_hyst: regime::DirectionHystState {
+                    dir: TrendDirection::Neutral,
+                    dwell_bars: 0,
+                },
+                t_ema: None,
+                r_ema: None,
+            },
         }
     }
 
@@ -89,6 +102,7 @@ impl GateStateTracker {
         self.flatline_active = false;
         self.chaos_tracker.reset();
         self.regime_dwell = regime::DwellRegimeState::default();
+        self.regime_v2 = regime::SoftRegimeState::default();
     }
 
     #[inline]
@@ -207,6 +221,27 @@ fn evaluate_bar(
         && current_low <= current_price
         && current_price <= current_high;
 
+    let chop = sensors.macro_choppiness.get(i).copied().unwrap_or(f64::NAN);
+    let er_mac = sensors.macro_er.get(i).copied().unwrap_or(f64::NAN);
+    let exp_er = sensors.macro_exp_er.get(i).copied().unwrap_or(f64::NAN);
+    let slope_tot = sensors.macro_linreg_slope.get(i).copied().unwrap_or(f64::NAN);
+    let atr_mac = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
+    let box_hi = sensors.macro_box_hi.get(i).copied().unwrap_or(f64::NAN);
+    let box_lo = sensors.macro_box_lo.get(i).copied().unwrap_or(f64::NAN);
+
+    // [DT-02]: Kiểm tra đủ 7 cảm biến cấu trúc vĩ mô mới + bảo toàn nguyên trạng hysteresis khi gặp NaN
+    let v2_sensors_ready = !sensors.macro_choppiness.is_empty();
+    let v2_valid = !v2_sensors_ready
+        || (chop.is_finite()
+            && er_mac.is_finite()
+            && exp_er.is_finite()
+            && slope_tot.is_finite()
+            && atr_mac.is_finite()
+            && atr_mac >= 0.0
+            && box_hi.is_finite()
+            && box_lo.is_finite()
+            && box_hi >= box_lo);
+
     let sensors_valid = current_chaos.is_finite()
         && current_chaos >= 0.0
         && market_natr_pct.is_finite()
@@ -216,7 +251,8 @@ fn evaluate_bar(
         && ef_m.is_finite()
         && ef_m > 0.0
         && es_m.is_finite()
-        && es_m > 0.0;
+        && es_m > 0.0
+        && v2_valid;
 
     if !(ohlc_valid && sensors_valid) {
         // Bảo toàn trạng thái Hysteresis cũ khi gặp 1 nến NaN / đứt dữ liệu
@@ -281,18 +317,45 @@ fn evaluate_bar(
         );
     }
 
-    // 4. Cổng G1_ER_Slope + 3-State Dwell Hysteresis
-    let er = sensors.efficiency_ratio.get(i).copied().unwrap_or(f64::NAN);
-    let atr_mac = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
-    let (regime, trend_direction) = regime::classify_g1_er_slope_with_dwell(
-        er,
-        ef_m,
-        es_m,
-        atr_mac,
-        &config.macro_regime,
-        &mut state.regime_dwell,
-        min_dwell_bars,
-    );
+    // 4. Cổng Gatekeeper V2 (`PA_A_FastEscape + D5_ExpER_Hyst`, fallback `G1` nếu mock unit test cũ không nạp mảng V2)
+    let (regime, trend_direction) = if v2_sensors_ready {
+        let base_secs = if sensors.base_bar_secs.is_finite() && sensors.base_bar_secs >= 1.0 {
+            sensors.base_bar_secs
+        } else {
+            60.0
+        };
+        let macro_mins = (config.indicators.macro_timeframe.to_minutes().max(1)) as f64;
+        let smooth_mins = macro_mins.min(60.0);
+        let smooth_bars = ((smooth_mins * 60.0) / base_secs).round().max(3.0);
+        let smooth_alpha = 2.0 / (smooth_bars + 1.0);
+        let (r, d) = regime::classify_pa_a_fast_escape_with_dir(
+            current_price,
+            chop,
+            er_mac,
+            exp_er,
+            slope_tot,
+            atr_mac,
+            box_hi,
+            box_lo,
+            &config.macro_regime,
+            &mut state.regime_v2,
+            smooth_alpha,
+            min_dwell_bars,
+        );
+        state.regime_dwell = state.regime_v2.regime_dwell;
+        (r, d)
+    } else {
+        let er = sensors.efficiency_ratio.get(i).copied().unwrap_or(f64::NAN);
+        regime::classify_g1_er_slope_with_dwell(
+            er,
+            ef_m,
+            es_m,
+            atr_mac,
+            &config.macro_regime,
+            &mut state.regime_dwell,
+            min_dwell_bars,
+        )
+    };
 
     build_eval(regime, trend_direction, None, false, false)
 }
@@ -312,7 +375,13 @@ impl PrecomputedGateSeries {
         matrix: &MarketMatrixV3,
         config: &HeliosConfigV3,
     ) -> Self {
-        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(raw_data.base_bar_ms(), 10);
+        let dwell_h = if config.macro_regime.dwell_hours.is_finite() {
+            config.macro_regime.dwell_hours.clamp(0.5, 4.0)
+        } else {
+            1.5
+        };
+        let dwell_mins = (dwell_h * 60.0).round().max(1.0) as usize;
+        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(raw_data.base_bar_ms(), dwell_mins);
         Self::from_ohlc_with_dwell(
             &raw_data.open,
             &raw_data.high,
@@ -340,7 +409,13 @@ impl PrecomputedGateSeries {
         } else {
             60_000
         };
-        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(base_ms, 10);
+        let dwell_h = if config.macro_regime.dwell_hours.is_finite() {
+            config.macro_regime.dwell_hours.clamp(0.5, 4.0)
+        } else {
+            1.5
+        };
+        let dwell_mins = (dwell_h * 60.0).round().max(1.0) as usize;
+        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(base_ms, dwell_mins);
         Self::from_ohlc_with_dwell(
             opens,
             highs,
@@ -497,6 +572,7 @@ impl RegimeGatekeeper {
             flatline_active: false,
             chaos_tracker: *chaos_tracker,
             regime_dwell: regime::DwellRegimeState::default(),
+            regime_v2: regime::SoftRegimeState::default(),
         };
         let eval = evaluate_bar(
             tick.i,

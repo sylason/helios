@@ -1206,8 +1206,8 @@ impl MockTickEnv {
         let mut matrix = MarketMatrixV3::default();
         matrix.chaos_index = Arc::new(chaos);
 
-        let series = PrecomputedGateSeries::from_ohlc(
-            &opens, &highs, &lows, &closes, &sensors, &matrix, &config,
+        let series = PrecomputedGateSeries::from_ohlc_with_dwell(
+            &opens, &highs, &lows, &closes, &sensors, &matrix, &config, 10,
         );
 
         for bar in 0..9 {

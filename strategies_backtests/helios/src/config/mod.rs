@@ -216,18 +216,21 @@ mod tests {
         assert!(config.indicators.vol_z_score.lookback > 0);
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
         assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
-        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 7);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 8);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 8);
         assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 23);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
         assert!((config.macro_regime.ema_fast_ratio - 0.40).abs() < 1e-12);
         assert!((config.macro_regime.ema_slow_hours - 24.0).abs() < 1e-12);
         assert!((config.macro_regime.max_trending_chop - 60.0).abs() < 1e-12);
-        assert!((config.macro_regime.min_trending_er - 0.20).abs() < 1e-12);
-        assert!((config.macro_regime.min_dir_force - 0.45).abs() < 1e-12);
-        assert!((config.macro_regime.range_threshold_ratio - 0.60).abs() < 1e-12);
+        assert_eq!(config.macro_regime.horizon_blocks, 10);
+        assert!((config.macro_regime.trend_score_min - 0.50).abs() < 1e-12);
+        assert!((config.macro_regime.range_score_min - 0.50).abs() < 1e-12);
+        assert!((config.macro_regime.dwell_hours - 1.5).abs() < 1e-12);
+        assert!((config.macro_regime.escape_er_min - 0.35).abs() < 1e-12);
+        assert!((config.macro_regime.dir_deadband - 0.16).abs() < 1e-12);
         assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
         assert!(config.indicators.bbands_momentum.timeframe <= config.indicators.macro_timeframe);
         assert_eq!(config.indicators.atr_sl.timeframe, Timeframe::T1h);
@@ -342,8 +345,8 @@ mod tests {
         assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 8);
-        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 7);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 23);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 8);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 24);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
@@ -373,13 +376,19 @@ mod tests {
         let root_defs = HeliosConfigV3::parameter_defs();
         assert_eq!(root_defs.len(), HeliosConfigV3::DNA_WIDTH);
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("circuit_breaker.")));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.ema_fast_ratio"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.ema_slow_hours"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.ema_fast_ratio"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.ema_slow_hours"));
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.max_trending_chop"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_trending_er"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_dir_force"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.range_threshold_ratio"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.min_trending_er"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.min_dir_force"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.range_threshold_ratio"));
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.trend_hysteresis_pct"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.horizon_blocks"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.trend_score_min"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.range_score_min"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dwell_hours"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.escape_er_min"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dir_deadband"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.chaos_veto_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_natr_friction_mult"));
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("arbiter.")));
@@ -495,15 +504,16 @@ mod tests {
         let bbm_defs = BbandsMomentumParams::parameter_defs();
         assert!(!bbm_defs.iter().any(|(k, _)| k == "nbdev"));
 
-        // 5. MacroRegimeConfig: 7 gen G1_ER_Slope
+        // 5. MacroRegimeConfig: 8 gen Gatekeeper V2 (PA_A_FastEscape + D5_ExpER_Hyst)
         let mr_defs = MacroRegimeConfig::parameter_defs();
-        assert_eq!(mr_defs.len(), 7);
+        assert_eq!(mr_defs.len(), 8);
         let expected_mr_f64 = [
-            ("ema_fast_ratio", 0.25, 0.60, None),
-            ("ema_slow_hours", 12.0, 72.0, None),
-            ("min_trending_er", 0.10, 0.35, Some(0.02)),
-            ("min_dir_force", 0.20, 0.90, Some(0.05)),
-            ("range_threshold_ratio", 0.45, 0.80, Some(0.05)),
+            ("horizon_blocks", 8.0, 16.0, Some(4.0)),
+            ("trend_score_min", 0.35, 0.75, Some(0.05)),
+            ("range_score_min", 0.35, 0.75, Some(0.05)),
+            ("dwell_hours", 0.5, 4.0, Some(0.5)),
+            ("escape_er_min", 0.20, 0.65, Some(0.05)),
+            ("dir_deadband", 0.04, 0.52, Some(0.06)),
             ("chaos_veto_threshold", 0.25, 0.95, None),
             ("min_natr_friction_mult", 1.00, 15.0, None),
         ];

@@ -451,9 +451,11 @@ fn test_chaos_5b_same_window_5_bar_invariance_and_separation() {
         "Sóng nổ 1 chiều sạch sau đi ngang phải giữ Chaos < 0.30 (không chặn nhầm Breakout), thực tế: {:.4}",
         chaos_breakout
     );
+    // [DT-01 / EXP 13A]: micro_chaos đã chuyển sang block T15m (mc_short_period=2 -> 30m),
+    // nên 15m bão whipsaw cuối cùng vẫn phải vọt mạnh > 0.55 (gấp >3.5x nền êm < 0.15)
     assert!(
-        chaos_whipsaw.is_finite() && chaos_whipsaw > 0.65,
-        "Bão Whipsaw 2 chiều thật phải vọt Chaos > 0.65 ngay cả khi NAtrParams.period = 50, thực tế: {:.4}",
+        chaos_whipsaw.is_finite() && chaos_whipsaw > 0.55,
+        "Bão Whipsaw 2 chiều thật phải vọt Chaos > 0.55 ngay cả khi NAtrParams.period = 50, thực tế: {:.4}",
         chaos_whipsaw
     );
 }

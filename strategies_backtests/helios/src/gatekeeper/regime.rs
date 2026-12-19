@@ -54,6 +54,215 @@ impl Default for DwellRegimeState {
     }
 }
 
+/// Trạng thái trễ `Schmitt Hysteresis` cho hướng độc lập `D5_ExpER_Hyst` (`Bullish` / `Bearish` / `Neutral`).
+/// Hoạt động xuyên suốt trên CẢ `Trending` lẫn `RangeBound`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirectionHystState {
+    pub dir: TrendDirection,
+    pub dwell_bars: usize,
+}
+
+impl Default for DirectionHystState {
+    fn default() -> Self {
+        Self {
+            dir: TrendDirection::Neutral,
+            dwell_bars: 0,
+        }
+    }
+}
+
+impl DirectionHystState {
+    /// Cập nhật hướng độc lập `D5_ExpER_Hyst` từ `exp_er ∈ [-1, +1]`.
+    /// Nếu `exp_er` không hữu hạn (`NaN`/`±Inf`), bảo toàn nguyên trạng `self.dir` cũ.
+    #[inline]
+    pub fn update(&mut self, exp_er: f64, deadband_raw: f64, min_dwell_bars: usize) -> TrendDirection {
+        if !exp_er.is_finite() {
+            return self.dir;
+        }
+        let db = if deadband_raw.is_finite() {
+            deadband_raw.clamp(0.01, 0.80)
+        } else {
+            0.16
+        };
+        let md = min_dwell_bars.max(1);
+        self.dwell_bars = self.dwell_bars.saturating_add(1);
+
+        match self.dir {
+            TrendDirection::Neutral => {
+                if exp_er >= db {
+                    self.dir = TrendDirection::Bullish;
+                    self.dwell_bars = 0;
+                } else if exp_er <= -db {
+                    self.dir = TrendDirection::Bearish;
+                    self.dwell_bars = 0;
+                } else if exp_er >= 0.0 {
+                    self.dir = TrendDirection::Bullish;
+                    self.dwell_bars = 0;
+                } else {
+                    self.dir = TrendDirection::Bearish;
+                    self.dwell_bars = 0;
+                }
+            }
+            TrendDirection::Bullish => {
+                if self.dwell_bars >= md && exp_er <= -db {
+                    self.dir = TrendDirection::Bearish;
+                    self.dwell_bars = 0;
+                }
+            }
+            TrendDirection::Bearish => {
+                if self.dwell_bars >= md && exp_er >= db {
+                    self.dir = TrendDirection::Bullish;
+                    self.dwell_bars = 0;
+                }
+            }
+        }
+        self.dir
+    }
+}
+
+/// Trạng thái liên hoàn `O(1)` cho `Gatekeeper V2` (`PA_A_FastEscape + D5_ExpER_Hyst`):
+/// - `t_ema` / `r_ema`: làm mượt ngắn (`<= 60m`) trên 2 điểm mềm `Soft2D`.
+/// - `regime_dwell`: máy trạng thái 3 vùng nền thuần (`Trending` / `RangeBound` / `Neutral`).
+/// - `dir_hyst`: trục hướng độc lập `Bullish` / `Bearish` trên CẢ `Trending` lẫn `RangeBound`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SoftRegimeState {
+    pub regime_dwell: DwellRegimeState,
+    pub dir_hyst: DirectionHystState,
+    pub t_ema: Option<f64>,
+    pub r_ema: Option<f64>,
+}
+
+/// Phân loại 2 trục trực giao `Gatekeeper V2` (`PA_A_FastEscape + D5_ExpER_Hyst`):
+/// - Trục 1 (`Regime`): `Soft2D(ER, LinReg/ATR, Choppiness)` + làm mượt ngắn + `Fast Escape Valve`
+///   (`esc_r` khi phá biên hộp kèm lực `|exp_er|`; `esc_t` khi trong hộp, lực tắt, và `r_raw >= range_score_min` —
+///   đã khử số ma thuật `52.0` theo `DT-01`).
+/// - Trục 2 (`Direction`): `D5_ExpER_Hyst` độc lập hoạt động trên CẢ `Trending` lẫn `RangeBound`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn classify_pa_a_fast_escape_with_dir(
+    close: f64,
+    chop: f64,
+    er_mac: f64,
+    exp_er: f64,
+    slope_tot: f64,
+    atr_mac: f64,
+    box_hi: f64,
+    box_lo: f64,
+    cfg: &MacroRegimeConfig,
+    state: &mut SoftRegimeState,
+    smooth_alpha: f64,
+    min_dwell_bars: usize,
+) -> (MarketRegime, TrendDirection) {
+    if !(close.is_finite()
+        && chop.is_finite()
+        && er_mac.is_finite()
+        && exp_er.is_finite()
+        && slope_tot.is_finite()
+        && atr_mac.is_finite()
+        && atr_mac >= 0.0
+        && box_hi.is_finite()
+        && box_lo.is_finite()
+        && box_hi >= box_lo)
+    {
+        // Bảo toàn nguyên trạng hysteresis cũ khi gặp NaN (Fail-Closed ở evaluate_bar)
+        return (state.regime_dwell.regime, state.dir_hyst.dir);
+    }
+
+    let slope_atr = if atr_mac > 1e-12 { slope_tot / atr_mac } else { 0.0 };
+    let s_er = (er_mac.abs() / 0.50).clamp(0.0, 1.0);
+    let s_sl = (slope_atr.abs() / 3.00).clamp(0.0, 1.0);
+    let s_ct = ((60.0 - chop) / 30.0).clamp(0.0, 1.0);
+    let s_cr = ((chop - 35.0) / 30.0).clamp(0.0, 1.0);
+
+    let t_raw = 0.40 * s_er + 0.35 * s_sl + 0.25 * s_ct;
+    let r_raw = s_cr;
+
+    let alpha = if smooth_alpha.is_finite() {
+        smooth_alpha.clamp(0.01, 1.0)
+    } else {
+        0.25
+    };
+    let t_sc = match state.t_ema {
+        Some(prev) => prev + alpha * (t_raw - prev),
+        None => t_raw,
+    };
+    let r_sc = match state.r_ema {
+        Some(prev) => prev + alpha * (r_raw - prev),
+        None => r_raw,
+    };
+    state.t_ema = Some(t_sc);
+    state.r_ema = Some(r_sc);
+
+    let t_min = if cfg.trend_score_min.is_finite() {
+        cfg.trend_score_min.clamp(0.10, 0.95)
+    } else {
+        0.50
+    };
+    let r_min = if cfg.range_score_min.is_finite() {
+        cfg.range_score_min.clamp(0.10, 0.95)
+    } else {
+        0.50
+    };
+    let esc_er = if cfg.escape_er_min.is_finite() {
+        cfg.escape_er_min.clamp(0.05, 0.95)
+    } else {
+        0.35
+    };
+
+    let enter_trend = t_sc >= t_min && t_sc > r_sc + 0.05;
+    let exit_trend = t_sc < t_min * 0.72 || r_sc > t_sc;
+    let enter_range = r_sc >= r_min && r_sc > t_sc + 0.05;
+    let exit_range = r_sc < r_min * 0.72 || t_sc > r_sc;
+
+    let brk = close > box_hi || close < box_lo;
+    let esc_from_range = brk && exp_er.abs() >= esc_er * 0.85;
+    // [DT-01]: Thay `chop >= 52.0` hardcode bằng `r_raw >= r_min` đồng bộ 100% với DNA `range_score_min`
+    let esc_from_trend = !brk && exp_er.abs() <= esc_er * 0.30 && r_raw >= r_min;
+
+    let md = min_dwell_bars.max(1);
+    state.regime_dwell.dwell_bars = state.regime_dwell.dwell_bars.saturating_add(1);
+
+    match state.regime_dwell.regime {
+        MarketRegime::Trending => {
+            if esc_from_trend || (state.regime_dwell.dwell_bars >= md && exit_trend) {
+                state.regime_dwell.regime = if enter_range {
+                    MarketRegime::RangeBound
+                } else {
+                    MarketRegime::Neutral
+                };
+                state.regime_dwell.dwell_bars = 0;
+            }
+        }
+        MarketRegime::RangeBound => {
+            if esc_from_range || (state.regime_dwell.dwell_bars >= md && exit_range) {
+                state.regime_dwell.regime = if enter_trend {
+                    MarketRegime::Trending
+                } else {
+                    MarketRegime::Neutral
+                };
+                state.regime_dwell.dwell_bars = 0;
+            }
+        }
+        _ => {
+            if esc_from_range && enter_trend {
+                state.regime_dwell.regime = MarketRegime::Trending;
+                state.regime_dwell.dwell_bars = 0;
+            } else if state.regime_dwell.dwell_bars >= md {
+                if enter_trend && !enter_range {
+                    state.regime_dwell.regime = MarketRegime::Trending;
+                    state.regime_dwell.dwell_bars = 0;
+                } else if enter_range && !enter_trend {
+                    state.regime_dwell.regime = MarketRegime::RangeBound;
+                    state.regime_dwell.dwell_bars = 0;
+                }
+            }
+        }
+    }
+
+    let dir = state.dir_hyst.update(exp_er, cfg.dir_deadband, md);
+    (state.regime_dwell.regime, dir)
+}
+
 /// Phân loại 3 chế độ `G1_ER_Slope` + `3-State Dwell Hysteresis` từ `er` (có dấu `[-1, +1]`) và `slope_norm = (ef - es) / atr_mac`:
 /// - `Trending` entry: `same_sign && |er| >= min_trending_er && |slope_norm| >= min_dir_force`
 /// - `Trending` exit: `!same_sign || |er| < 0.60 * min_trending_er || |slope_norm| < 0.50 * min_dir_force`
@@ -318,5 +527,38 @@ mod tests {
         // Mismatched length -> None (DataAnomaly)
         sensors.trend_atr = Arc::new(vec![1.0]);
         assert_eq!(resolve_directional_force(1, &sensors, &matrix), None);
+    }
+
+    #[test]
+    fn test_pa_a_fast_escape_and_range_direction_bias() {
+        let mut cfg = MacroRegimeConfig::default();
+        cfg.trend_score_min = 0.50;
+        cfg.range_score_min = 0.50;
+        cfg.escape_er_min = 0.35;
+        cfg.dir_deadband = 0.16;
+
+        let mut st = SoftRegimeState::default();
+
+        // 1. Đi ngang trong hộp (`chop = 60`, `er = 0.05`, `exp_er = -0.20`, trong hộp `[95, 105]`):
+        // Phải vào `RangeBound` NHƯNG vẫn trả `Bearish` độc lập (không còn ép `Neutral`!)
+        for _ in 0..5 {
+            let _ = classify_pa_a_fast_escape_with_dir(100.0, 60.0, 0.05, -0.20, 0.1, 2.0, 105.0, 95.0, &cfg, &mut st, 0.5, 5);
+        }
+        let (r_rg, d_rg) = classify_pa_a_fast_escape_with_dir(100.0, 60.0, 0.05, -0.20, 0.1, 2.0, 105.0, 95.0, &cfg, &mut st, 0.5, 5);
+        assert_eq!(r_rg, MarketRegime::RangeBound);
+        assert_eq!(d_rg, TrendDirection::Bearish);
+
+        // 2. Fast Escape Valve: phá đáy hộp (`close = 90 < 95`) kèm lực mạnh (`exp_er = -0.50`)
+        // Phải thoát NGAY khỏi `RangeBound` dù `dwell_bars == 0 < min_dwell = 20`!
+        let (r_esc, d_esc) = classify_pa_a_fast_escape_with_dir(90.0, 58.0, -0.35, -0.50, -5.0, 2.0, 105.0, 95.0, &cfg, &mut st, 0.5, 20);
+        assert_ne!(r_esc, MarketRegime::RangeBound, "Phải thoát khẩn khỏi RangeBound khi phá biên có lực!");
+        assert_eq!(d_esc, TrendDirection::Bearish);
+
+        // 3. NaN preservation: gặp NaN không được xóa trạng thái cũ
+        let prev_state = st;
+        let (r_nan, d_nan) = classify_pa_a_fast_escape_with_dir(f64::NAN, 60.0, 0.05, 0.2, 0.0, 2.0, 105.0, 95.0, &cfg, &mut st, 0.5, 5);
+        assert_eq!(r_nan, prev_state.regime_dwell.regime);
+        assert_eq!(d_nan, prev_state.dir_hyst.dir);
+        assert_eq!(st.t_ema, prev_state.t_ema);
     }
 }

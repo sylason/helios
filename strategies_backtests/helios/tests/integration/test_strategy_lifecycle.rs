@@ -80,7 +80,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 23, "Plan 1+2+3 (G1_ER_Slope + Momentum PA1 + Risk 1R + atr_sl.timeframe): DNA_WIDTH phải là 23!");
+    assert_eq!(width, 24, "Gatekeeper V2 (PA_A_FastEscape + D5_ExpER_Hyst + Chaos 15m): DNA_WIDTH phải là 24!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 1] = [
@@ -137,14 +137,24 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(has_chaos_veto, "defs phải chứa chaos_veto_threshold trong MacroRegimeConfig!");
     assert!(!has_old_min_natr, "defs KHÔNG được còn min_natr_threshold cũ sau Tiểu chặng 4B-3!");
     assert!(has_min_natr_mult, "defs phải chứa min_natr_friction_mult (Cách M2+) trong MacroRegimeConfig!");
-    // 🛡️ Plan 1 (G1_ER_Slope): 4 gen Float thực (step = None) + 3 gen G1_ER_Slope có step trong MacroRegimeConfig
-    assert!(
-        !defs.iter().any(|(name, _)| name.ends_with("macro_regime.max_trending_chop")),
-        "Plan 1 G1_ER_Slope: max_trending_chop phải được #[dna(skip)]!"
-    );
-    let expected_macro_float_genes: [(&str, f64, f64); 4] = [
-        ("macro_regime.ema_fast_ratio", 0.25, 0.60),
-        ("macro_regime.ema_slow_hours", 12.0, 72.0),
+    // 🛡️ Gatekeeper V2 (PA_A_FastEscape + D5_ExpER_Hyst + Chaos 15m):
+    // 2 gen Float thực (step = None) + 6 gen rời rạc có step trong MacroRegimeConfig
+    for skipped_legacy in &[
+        "macro_regime.ema_fast_ratio",
+        "macro_regime.ema_slow_hours",
+        "macro_regime.max_trending_chop",
+        "macro_regime.min_trending_er",
+        "macro_regime.min_dir_force",
+        "macro_regime.range_threshold_ratio",
+        "macro_regime.trend_hysteresis_pct",
+    ] {
+        assert!(
+            !defs.iter().any(|(name, _)| name.ends_with(skipped_legacy)),
+            "Gatekeeper V2: {} phải được #[dna(skip)]!",
+            skipped_legacy
+        );
+    }
+    let expected_macro_float_genes: [(&str, f64, f64); 2] = [
         ("macro_regime.chaos_veto_threshold", 0.25, 0.95),
         ("macro_regime.min_natr_friction_mult", 1.00, 15.0),
     ];
@@ -158,10 +168,13 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
     }
-    let expected_macro_step_genes: [(&str, f64, f64, f64); 3] = [
-        ("macro_regime.min_trending_er", 0.10, 0.35, 0.02),
-        ("macro_regime.min_dir_force", 0.20, 0.90, 0.05),
-        ("macro_regime.range_threshold_ratio", 0.45, 0.80, 0.05),
+    let expected_macro_step_genes: [(&str, f64, f64, f64); 6] = [
+        ("macro_regime.horizon_blocks", 8.0, 16.0, 4.0),
+        ("macro_regime.trend_score_min", 0.35, 0.75, 0.05),
+        ("macro_regime.range_score_min", 0.35, 0.75, 0.05),
+        ("macro_regime.dwell_hours", 0.5, 4.0, 0.5),
+        ("macro_regime.escape_er_min", 0.20, 0.65, 0.05),
+        ("macro_regime.dir_deadband", 0.04, 0.52, 0.06),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_macro_step_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
@@ -270,7 +283,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    assert_eq!(width, 23, "DNA_WIDTH phải là 23 chiều sau Plan 1+2+3!");
+    assert_eq!(width, 24, "DNA_WIDTH phải là 24 chiều sau Gatekeeper V2!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -384,11 +397,12 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.max_breakout_extension_atr", 1.50, 5.50, Some(0.25));
     check_range("tactical_sniper.momentum.min_clv", -0.15, 0.45, Some(0.05));
     check_range("tactical_sniper.momentum.max_adverse_slope", 0.10, 0.60, Some(0.05));
-    check_range("macro_regime.ema_fast_ratio", 0.25, 0.60, None);
-    check_range("macro_regime.ema_slow_hours", 12.0, 72.0, None);
-    check_range("macro_regime.min_trending_er", 0.10, 0.35, Some(0.02));
-    check_range("macro_regime.min_dir_force", 0.20, 0.90, Some(0.05));
-    check_range("macro_regime.range_threshold_ratio", 0.45, 0.80, Some(0.05));
+    check_range("macro_regime.horizon_blocks", 8.0, 16.0, Some(4.0));
+    check_range("macro_regime.trend_score_min", 0.35, 0.75, Some(0.05));
+    check_range("macro_regime.range_score_min", 0.35, 0.75, Some(0.05));
+    check_range("macro_regime.dwell_hours", 0.5, 4.0, Some(0.5));
+    check_range("macro_regime.escape_er_min", 0.20, 0.65, Some(0.05));
+    check_range("macro_regime.dir_deadband", 0.04, 0.52, Some(0.06));
     check_range("risk_management.stop_management.sl_atr_floor_mult", 1.20, 2.80, Some(0.20));
     check_range("risk_management.stop_management.arm_atr", 0.60, 2.00, Some(0.10));
     check_range("risk_management.stop_management.trail_ratio", 0.30, 0.75, Some(0.05));
@@ -638,7 +652,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 23, "Tổng DNA_WIDTH sau Plan 1+2+3 phải là 23 gen!");
+    assert_eq!(width, 24, "Tổng DNA_WIDTH sau Gatekeeper V2 phải là 24 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 

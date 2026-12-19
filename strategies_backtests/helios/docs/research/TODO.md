@@ -4,6 +4,7 @@
 > 1. Giữ **1 `MomentumIgnition` duy nhất** định vị là **Squeeze-Exit / Transition Breakout** (nổ thoát nền nén tại `RangeBound` hoặc giai đoạn đầu `Trending` chưa giãn xa cân bằng EMA vĩ mô; nhường pha hồi giữa sóng cho `TrendPullback`).
 > 2. **KHÔNG viết code Rust** cho tới khi hoàn tất kiểm chứng Python đủ bằng chứng (Ceteris Paribus Ladder + Wide LHS Plateau + Blind Walk-Forward OOS + Stress Test `3x` Phí/Spread + Đồ thị đọc trực quan) và đi qua `/helios-debate -> /helios-solve -> /helios-audit -> /plan`.
 > 3. Danh sách lỗi gốc được theo dõi song song tại [Errors.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/research/Errors.md).
+> 4. Nền tảng Bản chất 6 Regime, Thước đo Noise-to-Signal & Mô hình Research 5 Bước được lưu tại [01_regime_physics_and_research_framework.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/research/01_regime_physics_and_research_framework.md).
 
 ---
 
@@ -71,3 +72,20 @@
   - `Obj1_RustUniversal` toàn `S1` (không bị WFE 3 ngày cắt nhiễu) đạt **`6/8 (+28.6R, +0.1154R/lệnh)`**, `TopK_Med = +0.049R`, và **dương ở `3x` Phí/Spread (`5/8 > 0`, `+1.5R`)**.
   - `EXP 12B` bác bỏ `Obj3B_PostGA_8Perturb` (`-8.6R`) và chứng minh mọi WFE Gate cắt 3 ngày / 20% cuối (`Obj2 / Obj2B / Obj2C`) đều phá `Obj1` (`+9.4R..+12.6R`, `3x Fee -8.8R..-12.8R`) -> **Chốt dùng `Obj1_RustUniversal` thuần trên 100% cửa sổ train (tắt nhánh cắt WFE 3 ngày)** cho Plan 3!
 - [x] **Cập nhật Plan 1 (`Gatekeeper` + `T45m/T8h` + `d_step ER` + `3-State Dwell`) và soạn đủ Plan 2 (`MomentumIgnition PA 1`) & Plan 3 (`Risk + Obj1`)** sẵn sàng cho `swarm-planner` + `/swarm` (đã hoàn tất cả 3 Plans + 3 Wave Rust & PASS `cargo test`).
+- [x] **Sửa lỗi H1 (`trend_atr` dùng `rolling_macro_atr_gap_clamped` đúng thang `macro_tf`) & đối chứng `run_232044`:** Giải phóng `RangeBound` (`11.1%–43.6%`), `Overextended = 0`, `ETH +5.76%`, `ADA -2.40%`, nhưng phanh phui `ERR-GK-08` (lệch tầm nhìn `ER` vs `EMA 20–70h`, `NEUTRAL 53%–69%`, mã vạch `10–35m`, ngược pha `WIF`).
+
+---
+
+## Giai Đoạn 5: Tái Thiết Độc Lập Tầng A (`Gatekeeper V2`) Theo Mô Hình Khoa Học Chuẩn Hóa
+
+> **Nguyên tắc khóa Ceteris Paribus:** Tạm đóng băng `MomentumIgnition` và `Risk` (`T2-B` giữ `tsl_loss_count = 0`) cho tới khi Tầng A sạch triệt để `ERR-GK-04`, `ERR-GK-06`, `ERR-GK-08`, `ERR-VIS-01`.
+
+- [ ] **Bước 5.1 — Thẩm định Bản chất & Tiêu chuẩn Định Lượng Tài sản (Đang làm):**
+  - Chốt bản chất 6 Regime, vai trò `Chaos` (`1m` vs `macro`), cách đo `Noise-to-Signal` (độ nhiễu đường giá của từng asset) & bộ KPI chấm độc lập (`Anti-Barcode >= 3–6h`, `NEUTRAL ~15–30%`, `Zero Phase Inversion`, `Trend vs Range VR gap`).
+  - Xem ghi chép thảo luận mở: [NOTE_regime_quant_metrics_and_horizon.md](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/docs/research/NOTE_regime_quant_metrics_and_horizon.md) *(Bản Note nháp các thước đo Quant, thang đo 6 Regime & câu hỏi kiến trúc dùng chung tầng vĩ mô/vi mô)*.
+- [ ] **Bước 5.2 — `/helios-ideate` & `/helios-debate` Tầng A (Gatekeeper V2):**
+  - Thiết kế 3–4 kiến trúc Gatekeeper tối giản không trễ pha EMA `70h`, đồng nhất thang đo thời gian, tách bạch `RangeBound` thật vs giật chữ V / `Neutral`.
+- [ ] **Bước 5.3 — `/helios-lab` (`EXP 13` — Kiểm chứng Độc lập Tầng A trên Python):**
+  - Đóng băng bộ dữ liệu `run_232044` (`ETH/ADA/WIF` 53D) + `3 MT5 Forex` (`EURUSD/GBPUSD/GBPJPY`), chấm qua `MaximinLHS` (`48–64` DNA) bằng Oracle vật lý (`layer_a_oracle.py`), xuất Chart X-Quang 15m/1h tô đủ 6 màu + overlay chỉ báo so sánh trực tiếp với baseline `232044`.
+- [ ] **Bước 5.4 — Triển khai Rust Tầng A + Sửa `ERR-VIS-01` (`report_oos.html` tô rõ `NEUTRAL` & %):**
+  - Qua cổng `/helios-solve -> /helios-audit -> /plan`, sửa Rust và chạy lại `suite_quick.json` đối chứng trước khi mở sang kiểm toán `Momentum` & `ERR-RISK-03` / `ERR-OPT-01`.

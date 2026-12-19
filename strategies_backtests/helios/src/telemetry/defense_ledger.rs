@@ -118,6 +118,10 @@ pub struct DefenseLedger {
     pub trending_bear_bars: usize,
     /// Số thanh nến thị trường đang ở pha đi ngang hợp lệ (`MarketRegime::RangeBound`)
     pub range_bound_bars: usize,
+    /// Số thanh nến `RangeBound` có hướng độc lập `Bullish` (Gatekeeper V2)
+    pub range_bull_bars: usize,
+    /// Số thanh nến `RangeBound` có hướng độc lập `Bearish` (Gatekeeper V2)
+    pub range_bear_bars: usize,
     /// Số thanh nến thị trường đang ở vùng giao thời trung tính (`MarketRegime::Neutral`)
     pub neutral_bars: usize,
     /// Tổng số lần chuyển đổi trạng thái (Vào bão / Đổi bão / Ra khỏi bão)
@@ -134,8 +138,10 @@ pub struct DefenseLedger {
     pub veto_last_ts: i64,
     /// Số thanh nến tích lũy trong cơn bão hiện tại (miễn nhiễm Sliding Window cố định bar index trên Live/Paper)
     pub active_veto_bars: usize,
-    /// Vùng nền Regime hợp lệ đang mở (`REGIME_TRENDING` / `REGIME_RANGE_BOUND`) cùng điểm đầu và điểm cuối đã quan sát
+    /// Vùng nền Regime thuần đang mở (`REGIME_TRENDING` / `REGIME_RANGE_BOUND` / `REGIME_NEUTRAL`)
     prev_regime_zone: Option<(&'static str, usize, i64, usize, i64)>,
+    /// [DT-03]: Slot độc lập theo dõi hướng `Bull/Bear` (`DIR_BULL` / `DIR_BEAR`) xuyên suốt cả Trending lẫn RangeBound
+    prev_direction_zone: Option<(&'static str, usize, i64, usize, i64)>,
     /// Bộ công tắc cô lập Scanner đang áp dụng (đồng bộ hiển thị Heartbeat)
     pub active_scanners: ActiveScanners,
     /// Dải Scanner Ribbon (`Triggered`) đang mở liên tiếp cho từng Scanner [start_bar, start_ts, last_bar, last_ts]
@@ -219,6 +225,18 @@ impl DefenseLedger {
         }
     }
 
+    fn close_open_direction_zone(&mut self) {
+        if let Some((reason, start_bar, start_ts, end_bar, end_ts)) = self.prev_direction_zone.take() {
+            self.zones.push(GatekeeperZoneRecord {
+                start_bar,
+                end_bar,
+                start_ts,
+                end_ts,
+                reason: reason.to_string(),
+            });
+        }
+    }
+
     fn close_all_scanner_ribbons(&mut self) {
         for id in ScannerId::ALL {
             let idx = scanner_funnel_index(id);
@@ -260,6 +278,7 @@ impl DefenseLedger {
 
         if !gate_eval.passed {
             self.close_open_regime_zone();
+            self.close_open_direction_zone();
             let reason = gate_eval.veto_reason?;
 
             let is_new_veto = match self.prev_gate_veto {
@@ -329,24 +348,25 @@ impl DefenseLedger {
                 MarketRegime::Trending => {
                     self.trending_bars += 1;
                     match gate_eval.trend_direction {
-                        crate::types::TrendDirection::Bullish => {
-                            self.trending_bull_bars += 1;
-                            Some("REGIME_TRENDING_BULL")
-                        }
-                        crate::types::TrendDirection::Bearish => {
-                            self.trending_bear_bars += 1;
-                            Some("REGIME_TRENDING_BEAR")
-                        }
-                        crate::types::TrendDirection::Neutral => Some("REGIME_TRENDING"),
+                        crate::types::TrendDirection::Bullish => self.trending_bull_bars += 1,
+                        crate::types::TrendDirection::Bearish => self.trending_bear_bars += 1,
+                        crate::types::TrendDirection::Neutral => {}
                     }
+                    Some("REGIME_TRENDING")
                 }
                 MarketRegime::RangeBound => {
                     self.range_bound_bars += 1;
+                    match gate_eval.trend_direction {
+                        crate::types::TrendDirection::Bullish => self.range_bull_bars += 1,
+                        crate::types::TrendDirection::Bearish => self.range_bear_bars += 1,
+                        crate::types::TrendDirection::Neutral => {}
+                    }
                     Some("REGIME_RANGE_BOUND")
                 }
                 MarketRegime::Neutral => {
                     self.neutral_bars += 1;
-                    None
+                    // [ERR-VIS-01]: Phát tường minh vùng Neutral để báo cáo không để nền đen trống
+                    Some("REGIME_NEUTRAL")
                 }
                 _ => None,
             };
@@ -367,6 +387,31 @@ impl DefenseLedger {
                 }
             } else {
                 self.close_open_regime_zone();
+            }
+
+            // [DT-03]: Cập nhật slot độc lập `DIR_BULL` / `DIR_BEAR` (chạy xuyên suốt cả Trending lẫn RangeBound!)
+            let dir_label = match gate_eval.trend_direction {
+                crate::types::TrendDirection::Bullish => Some("DIR_BULL"),
+                crate::types::TrendDirection::Bearish => Some("DIR_BEAR"),
+                crate::types::TrendDirection::Neutral => None,
+            };
+            if let Some(new_dir) = dir_label {
+                match self.prev_direction_zone {
+                    Some((old_dir, sb, st, _, _)) if old_dir == new_dir => {
+                        self.prev_direction_zone = Some((old_dir, sb, st, current_bar, current_ts));
+                    }
+                    Some(_) => {
+                        self.close_open_direction_zone();
+                        self.prev_direction_zone =
+                            Some((new_dir, current_bar, current_ts, current_bar, current_ts));
+                    }
+                    None => {
+                        self.prev_direction_zone =
+                            Some((new_dir, current_bar, current_ts, current_bar, current_ts));
+                    }
+                }
+            } else {
+                self.close_open_direction_zone();
             }
 
             if let Some(prev) = self.prev_gate_veto.take() {
@@ -524,6 +569,15 @@ impl DefenseLedger {
     pub fn export_zones_json(&self) -> String {
         let mut all_zones = self.zones.clone();
         if let Some((reason, start_bar, start_ts, end_bar, end_ts)) = self.prev_regime_zone {
+            all_zones.push(GatekeeperZoneRecord {
+                start_bar,
+                end_bar,
+                start_ts,
+                end_ts,
+                reason: reason.to_string(),
+            });
+        }
+        if let Some((reason, start_bar, start_ts, end_bar, end_ts)) = self.prev_direction_zone {
             all_zones.push(GatekeeperZoneRecord {
                 start_bar,
                 end_bar,
@@ -801,7 +855,7 @@ impl DefenseLedger {
         format!(
             "\n📊 PHÂN BỔ REGIME GATEKEEPER ({} nến đã đánh giá):\n\
              \x20 🟢 TRENDING     : {:>6} bars ({:>5.1}%) [Bull: {} ({:.1}%) | Bear: {} ({:.1}%)]\n\
-             \x20 🔵 RANGE_BOUND  : {:>6} bars ({:>5.1}%)\n\
+             \x20 🔵 RANGE_BOUND  : {:>6} bars ({:>5.1}%) [Bull: {} ({:.1}%) | Bear: {} ({:.1}%)]\n\
              \x20 ⚖️ NEUTRAL      : {:>6} bars ({:>5.1}%)\n\
              \x20 🟠 CHAOS_WHIPSAW: {:>6} bars ({:>5.1}%)\n\
              \x20 ⚪ FLATLINE     : {:>6} bars ({:>5.1}%)\n\
@@ -816,6 +870,10 @@ impl DefenseLedger {
             self.trending_bear_bars as f64 * 100.0 / total,
             self.range_bound_bars,
             self.range_bound_bars as f64 * 100.0 / total,
+            self.range_bull_bars,
+            self.range_bull_bars as f64 * 100.0 / total,
+            self.range_bear_bars,
+            self.range_bear_bars as f64 * 100.0 / total,
             self.neutral_bars,
             self.neutral_bars as f64 * 100.0 / total,
             self.chaos_whipsaw_bars,
@@ -1654,8 +1712,9 @@ mod tests {
 
         let zones: Vec<GatekeeperZoneRecord> =
             serde_json::from_str(&ledger.export_zones_json()).unwrap();
-        assert!(zones.iter().any(|z| z.reason == "REGIME_TRENDING_BULL" && z.start_bar == 1 && z.end_bar == 2));
-        assert!(zones.iter().any(|z| z.reason == "REGIME_TRENDING_BEAR" && z.start_bar == 3 && z.end_bar == 3));
+        assert!(zones.iter().any(|z| z.reason == "REGIME_TRENDING" && z.start_bar == 1 && z.end_bar == 3));
+        assert!(zones.iter().any(|z| z.reason == "DIR_BULL" && z.start_bar == 1 && z.end_bar == 2));
+        assert!(zones.iter().any(|z| z.reason == "DIR_BEAR" && z.start_bar == 3 && z.end_bar == 3));
 
         let dist = ledger.format_regime_distribution();
         assert!(dist.contains("Bull: 2"), "Actual: {}", dist);

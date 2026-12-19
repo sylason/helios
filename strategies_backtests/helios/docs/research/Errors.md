@@ -9,7 +9,7 @@
 
 ## 1. Lỗi Kiến Trúc & Ranh Giới Toàn Hệ Thống (`ERR-ARCH`)
 
-- [~] **`ERR-ARCH-01` — Xung đột vai trò `MomentumIgnition` giữa `Arbiter` và `MomentumIgnitionScanner`** *(Đã chốt định hướng `PA 1`; chờ kiểm chứng xong toàn chuỗi trước khi sửa Rust)*
+- [x] **`ERR-ARCH-01` — Xung đột vai trò `MomentumIgnition` giữa `Arbiter` và `MomentumIgnitionScanner`** *(Đã chốt & đưa vào Rust qua `PA 1`: MomentumIgnition chạy đa pha `Trending + RangeBound`)*
   - **Vị trí:** [eligibility.rs L23–28](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/arbiter/eligibility.rs#L23-L28) vs [momentum_ignition.rs L64–77](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/scanners/momentum_ignition.rs#L64-L77).
   - **Bản chất lỗi:** `Arbiter` liệt kê `MomentumIgnition` được phép chạy ở cả `Trending` và `RangeBound`, nhưng `MomentumIgnition` tự chặn `g.regime == MarketRegime::Trending` ở Cổng 1.
   - **Hướng chốt (`PA 1`, 2026-12-17):** Giữ 1 `MomentumIgnition` duy nhất làm **Squeeze-Exit / Transition Breakout** (nổ thoát nền nén tại `RangeBound` + đầu sóng `Trending` chưa giãn xa EMA vĩ mô).
@@ -19,24 +19,22 @@
 ## 2. Lỗi Tầng Gatekeeper (`ERR-GK` — Trọng tâm đang kiểm toán)
 
 ### 2.1. Sai lệch & Thiếu hụt Phân Loại Regime
-- [ ] **`ERR-GK-01` — Mù hoàn toàn trạng thái `RangeBound` trong code Rust**
-  - **Vị trí:** [gatekeeper/mod.rs L269–285](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/gatekeeper/mod.rs#L269-L285), [walk_forward_smart_seed.rs / trades.log L6](file:///e:/Projects/Automations/trading_backtest/trading_bot/bot_engine/examples/logs/run_walk_forward_smart_seed_20261214_173416/futures/ETHUSDT/trades.log#L6).
-  - **Bản chất lỗi:** `evaluate_bar` chỉ trả về `Trending` hoặc `Neutral` (`RangeBound = 0.0%`). Không bật và không nhận diện được `RangeBound` khiến không thể phân tích hay kiểm chứng đúng các pha đi ngang.
+- [x] **`ERR-GK-01` — Mù hoàn toàn trạng thái `RangeBound` trong code Rust** *(Đã bật `RangeBound` trong `G1_ER_Slope` & `suite_quick.json`/`suite_full.json`; xác nhận đạt `11.1%–43.6%` trong log `232044`)*
 
-- [ ] **`ERR-GK-02` — Đóng băng chỉ báo Gatekeeper `2h–4h` theo nến đóng MTF (`add_indicator_mtf_typed`)**
-  - **Vị trí:** [sensors/mod.rs L113–116](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/sensors/mod.rs#L113-L116), [ferro_trade/src/indicators/factory/bulk.rs L185–424](file:///e:/Projects/Automations/trading_backtest/ferro_trade/src/indicators/factory/bulk.rs#L185-L424).
-  - **Bản chất lỗi:** `ema_fast_macro`, `ema_slow_macro`, `chop_macro` dùng `ctx.ema` / `ctx.choppiness` cập nhật bậc thang rời rạc mỗi `2h–4h` (thấy rõ ở đường cam vuông góc trên 4 PNG `EXP 11A` và `Dir_Force +0.32` bất động 4 tiếng trong `ETHUSDT/trades.log`). Khi giá đảo chiều hoặc đi ngang giữa chừng, Gatekeeper mù suốt nhiều giờ.
+- [x] **`ERR-GK-02` — Đóng băng chỉ báo Gatekeeper `2h–4h` theo nến đóng MTF (`add_indicator_mtf_typed`)** *(Đã chuyển sang 1 dòng trượt liên tục trên `Base` tại `sensors/mod.rs`; và sửa thêm lỗi `H1`: `trend_atr` dùng `rolling_macro_atr_gap_clamped` trong `ferro_trade`)*
 
-- [ ] **`ERR-GK-03` — Dán nhầm nhãn `Trending` cho thị trường đi ngang (Dùng sai indicator + thiếu Deadband/ER)**
-  - **Vị trí:** [gatekeeper/mod.rs L270–285](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/gatekeeper/mod.rs#L270-L285), [config/gatekeeper.rs L28–46](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/gatekeeper.rs#L28-L46), [sensors/mod.rs L118–122](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/sensors/mod.rs#L118-L122).
-  - **Bản chất lỗi:**
-    - Chỉ cần `ef_m != es_m` (0 Deadband) và `chop_m <= max_trending_chop` (cho phép tới **`68.0`**, WIF chọn `68.0`, ETH chọn `65.5` trong log `173416`) là kết luận `Trending`!
-    - `min_trending_er` & `min_dir_force` đang bị `#[dna(skip)]` và comment out.
-    - **Bằng chứng `EXP 11A`:** `GK_Rust_Old` phân loại **`74.1%`** thời gian là `Trending`, tô `100%` xanh/đỏ trên cả vùng đi ngang rõ rệt ([02_gk_wif75d_lowliq.png](file:///e:/Projects/Automations/trading_backtest/research_py/charts/exp_11a/02_gk_wif75d_lowliq.png), [03_gk_ada75d_midliq.png](file:///e:/Projects/Automations/trading_backtest/research_py/charts/exp_11a/03_gk_ada75d_midliq.png)), dẫn tới độ chính xác hướng 4h sau đó chỉ **`48.3%` (`Drift = -0.013 ATR`)** — tệ hơn tung đồng xu.
+- [~] **`ERR-GK-03` — Dán nhầm nhãn thị trường & `ERR-GK-08` — Lệch tầm nhìn `er_window (1*macro_tf)` vs `EMA chậm (12..72h)` gây Mã Vạch & Ngược Pha (`232044`)**
+  - **Vị trí:** [sensors/mod.rs L114–207](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/sensors/mod.rs#L114-L207), [gatekeeper/regime.rs L96–103](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/gatekeeper/regime.rs#L96-L103).
+  - **Bản chất lỗi phát hiện từ log & chart `232044`:**
+    - Dù đã bỏ `Choppiness` đóng băng và sửa `trend_atr` (`H1`), Gatekeeper mới (`G1_ER_Slope`) vẫn dùng cặp `EMA_fast - EMA_slow` (`ema_slow = 20..70h`, trễ pha `12–36h`) ghép với `ContER_FIR` chỉ dài `1 * macro_tf` (`30m..6h`, quá ngắn) bằng điều kiện cứng `same_sign = (er * slope_norm) > 0.0`.
+    - **Hậu quả thực tế trên OOS 13 ngày (`232044`):**
+      1. Lật pha **"Mã Vạch"** liên tục: `ETH 246` lần (trung vị Bull `23.5m`), `ADA 459` lần (Bull `13.0m`, Range `12.0m`), `WIF 596` lần (Range `10.0m`).
+      2. **`NEUTRAL` nuốt `52.8%–68.9%`** (biến `NEUTRAL` thành "thùng rác" chặn `70.6%–77.2%` cơ hội ở `NoDirectionOrNeutral`), bỏ lỡ sóng tăng ETH `12-05..12-07` (`+18.9%`) và `12-16..12-17`.
+      3. **Báo ngược pha trên `WIFUSDT`:** Tô **Đỏ `BEAR`** suốt nhịp tăng `+25%` (`12-05..12-06`) -> chết `#001/#002 SHORT`; sau đỉnh mới chuyển **Xanh `BULL`** lúc giá rơi (`12-06..12-07`) -> chết `#003..#005 LONG`.
 
-- [ ] **`ERR-GK-04` — Phân chia 3 vùng `Trending / RangeBound / Neutral` chưa sắc nét (Thiếu trục trực giao & sai ranh giới `Neutral`)**
-  - **Vị trí:** `gatekeeper/mod.rs` (hiện tại) & mô hình thử nghiệm `EXP 10 / 10A / 11A`.
-  - **Bản chất lỗi:** Khi mở `Neutral` cho `Momentum` trong `EXP 10/10A`, các pha `ContADX > 30` nhưng `|ER|` tụt rơi vào `Neutral`, khiến `Momentum` đánh ngược xu hướng cũ (`Neutral` đốt `-20.6R` trên 125/176 lệnh Altcoin `S2`, ảnh [01_eth75d_s2_losing_window.png](file:///e:/Projects/Automations/trading_backtest/research_py/charts/exp_10a/01_eth75d_s2_losing_window.png)). Cần tách rạch ròi: `Trending` (tịnh tiến thẳng + đủ lực), `RangeBound` (thực sự mất xu hướng & dao động trong biên), `Neutral` (xung đột / chuyển tiếp -> **cấm mở mới**).
+- [ ] **`ERR-GK-04` — Phân chia 3 vùng `Trending / RangeBound / Neutral` chưa sắc nét (Thiếu cấu trúc hộp vs chữ V & còn phụ thuộc ngưỡng cứng)**
+  - **Vị trí:** [gatekeeper/regime.rs](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/gatekeeper/regime.rs).
+  - **Bản chất lỗi:** Cần tách bạch `RangeBound` (dao động cân bằng trong biên hộp thật) khỏi các cú giật chữ V / vùng chuyển pha `Neutral`, và đảm bảo `Neutral` chỉ giữ ~15%–30% thị trường.
 
 ### 2.2. Over-Engineer / Code Rác & Bug Phòng Thủ Trong Gatekeeper
 - [ ] **`ERR-GK-05` — Xác code `regime.rs` (217 dòng) & `shock.rs` (129 dòng, còn `.sqrt()`) không còn nối luồng chính**
@@ -55,29 +53,25 @@
 
 ## 3. Lỗi Tầng Scanner `MomentumIgnition` (`ERR-MOM`)
 
-- [~] **`ERR-MOM-01` — `exp_signal` thưởng điểm tối đa cho lúc đã hết nén / cuối sóng** *(Đã sửa & chứng minh hướng trong Python Lab `EXP 11B`; chưa đưa vào Rust)*
-  - **Vị trí:** [momentum_ignition.rs L200–202](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/scanners/momentum_ignition.rs#L200-L202).
-  - **Bản chất lỗi & kết quả `EXP 11B`:** `exp_signal = (1.0 - curr_mom_squeeze).max(sq_drop / prior_mom_squeeze)` đạt `~0.95` khi không có nén `prior_mom_squeeze`. Thay bằng True Squeeze Release (`prev_sq >= prior_sq_min` & `curr_sq < prev_sq`) cùng `G1` giúp Crypto Plateau đạt **`70.0%` (`B3`)** và đảo dương `ETH_75D` (`-10.0R -> +1.1R`), `ADA_75D` (`-7.6R -> +3.9R/+6.1R`), nhưng **`WIF_75D` vẫn lỗ `-6.9R`** (cần kiểm chứng thêm).
-
-- [~] **`ERR-MOM-02` — Thiếu phanh đuổi giá EMA vĩ mô (`#[dna(skip)]`), thiếu đo thực lực nến đóng `CLV_mom` & thiếu chống bắt dao rơi** *(Đã chứng minh hướng trong `EXP 11B`; chưa đưa vào Rust)*
-  - **Vị trí:** [config/tactical.rs L122–124](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/tactical.rs#L122-L124), [momentum_ignition.rs L168–185](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/scanners/momentum_ignition.rs#L168-L185).
-  - **Bản chất lỗi:** Cho phép vào lệnh ngay cả khi cây nến `mom_tf` đóng râu bị đè ngược và giá giãn xa cân bằng vĩ mô. Trong `EXP 11B`, bổ sung `min_clv`, `max_ext_atr`, `max_adverse_slope` làm gen DNA trực giao hoàn chỉnh.
-
-- [~] **`ERR-MOM-03` — Hardcode trọng số `0.25/0.35/0.40` (ép 40% `vol_z_micro`) & lệch khung `orderflow_imbalance` `1m` thiên vị ETH** *(Đã kiểm chứng trong `EXP 11B`; chưa đưa vào Rust)*
-  - **Vị trí:** [momentum_ignition.rs L203–225](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/scanners/momentum_ignition.rs#L203-L225), [sensors/mod.rs L95–104](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/sensors/mod.rs#L95-L104).
-  - **Bằng chứng `EXP 11B`:** Bỏ `orderflow 1m` và thay `40% vol_z` bằng `ResidualVol 15%` (`B3_G1_MomPA1_ResVol`) đạt Crypto Plateau `70.0%` (vs `66.3%` `PurePrice`) và `OOS Crypto = +40.6R` (`+0.0593R/trade`), không làm méo FX.
+- [x] **`ERR-MOM-01`, `ERR-MOM-02`, `ERR-MOM-03` — Đã đưa `MomentumIgnition PA 1` vào Rust** *(True Squeeze Release, `CLV_mom`, `max_ext_atr`, `max_adverse_slope`, `ResVol +15%`; ghi chú: vẫn chờ Tầng A sạch để đánh giá lại chất lượng entry trên WIF/ADA)*
 
 ---
 
-## 4. Lỗi Tầng Risk, Dải DNA & Quy Trình Lab (`ERR-RISK`, `ERR-LAB`)
+## 4. Lỗi Tầng Risk, Optimizer, Trực Quan & Quy Trình Lab (`ERR-RISK`, `ERR-OPT`, `ERR-VIS`, `ERR-LAB`)
 
-- [~] **`ERR-RISK-01` — Đứt gãy `atr_sl (1h)` vs `atr_ref (15m)` & trần `SL_Ceiling (3.5x / 3.0%)` chém nhầm lệnh** *(Đã chứng minh hướng sửa `sl_timeframe` độc lập + cầu chì `20x` trong `EXP 11C`; chưa đưa vào Rust)*
-  - **Vị trí:** [config/mod.rs L120–125](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/mod.rs#L120-L125), [momentum_ignition.rs L246](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/scanners/momentum_ignition.rs#L246), [initial_sl.rs L135–159](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/risk/initial_sl.rs#L135-L159), [config/risk.rs L97–98](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/risk.rs#L97-L98).
-  - **Bằng chứng `EXP 11C`:** Tách `sl_tf` (`15..240m`) thành DNA độc lập (`C1_SplitSlTf`) đưa `Blind WF` từ `-48.8R -> +26.8R`, **`TopK_Med = +0.043R > 0`**, **`MT5_FX PairedWinRate = 65.3%` (`MedMFE 0.50R`)**, `MaxSL% = 3.76%` an toàn dưới `20x` (vs `C0 = 7.16%`).
+- [x] **`ERR-RISK-01`, `ERR-RISK-02` (Đợt 1) — Đã triển khai `Split atr_sl.timeframe` + `T2-B NoZombie` + `Obj1_RustUniversal` thuần trong Rust** *(Chứng minh `tsl_loss_count = 0` qua cả 2 lần chạy `201327` & `232044`)*
 
-- [~] **`ERR-RISK-02` — Hardcode mặc định `"Top Coins"` (`slippage = 0.02%`), bó dải `macro_tf` & `bbands_momentum.timeframe`, và lỗi chọn `Rank-1` khi chạy `T2-B` không Zombie** *(Đã chứng minh dứt điểm `T2-B NoZombie` + `Obj1/Obj3_FlatTop` vượt cổng `6/8` & `3x` phí trong `EXP 12`; sẵn sàng chốt Plan 3)*
-  - **Vị trí:** [config/risk.rs L92](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/risk.rs#L92), [config/mod.rs L105–108](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/mod.rs#L105-L108), [config/indicators.rs L194](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/config/indicators.rs#L194).
-  - **Bằng chứng `EXP 11C-Fix` & `EXP 12`:** Giữ đúng triết lý Rust `Exp-ZOff` (bỏ hẳn Zombie) + `T2-B` (`arm_r + trail_ratio`) với `Obj1_RustUniversal` đạt `6/8 (+28.6R)` & `3x` phí `+1.5R`; bổ sung chọn bình nguyên lân cận `Obj3_FlatTop_Plateau` vọt lên `6/8 (+46.7R)` và `3x` phí **`+18.3R`** (dương cả `Crypto +14.6R` & `FX +3.7R`).
+- [ ] **`ERR-RISK-03` — `StormFloorExceedsCeiling` ở 20x & Mất cân đối `HardSL` trên mid/low-cap (`201327` & `232044`)** *(Tạm hoãn sửa cho tới khi Tầng A sạch theo Ceteris Paribus)*
+  - **Vị trí:** [initial_sl.rs L146–151](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/risk/initial_sl.rs#L146-L151), [trailing.rs L277–288](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/risk/trailing.rs#L277-L288).
+  - **Bằng chứng log:** `ADA 201327` bị `6` lần `RISK-VETO` (`SL_Floor 3.86–4.54% > SL_Ceiling 3.315%`); `WIF 232044` bị `2` lần `RISK-VETO` (`SL_Floor 5.73–5.96% > 3.315%` gồm tín hiệu `Conf 0.971`). Trên `WIF 232044`, `HARD_SL` trung bình mất `-$0.82` trong khi `TSL_WIN` ăn `+$0.51` (nhiều lệnh đạt `MFE +28%..+48%` nhưng chưa chạm `arm_atr` rồi quay đầu chết `HARD_SL`).
+
+- [ ] **`ERR-OPT-01` — DNA bị kẹt chu kỳ qua 11–18 Re-Opt liên tiếp (`Stuck / Frozen DNA` & thiếu mô phỏng trượt giá thanh khoản)**
+  - **Vị trí:** [prospector_runner.rs](file:///e:/Projects/Automations/trading_backtest/trading_bot/bot_engine/src/optimizer/prospector_runner.rs), [walk_forward_smart_seed.rs L1254–1256](file:///e:/Projects/Automations/trading_backtest/trading_bot/bot_engine/examples/walk_forward_smart_seed.rs#L1254-L1256).
+  - **Bằng chứng log:** Trong `232044`, `ADA` kẹt DNA `#006..#014`, `WIF` kẹt DNA `#011..#021` (5.5 ngày), `ETH` kẹt `#002..#014` (`ema_slow = 63h`), làm bot không xoay kịp khi sóng đổi chiều.
+
+- [ ] **`ERR-VIS-01` — `report_oos.html` tô `"transparent"` cho `NEUTRAL` gây vùng đen trống khó phân tích**
+  - **Vị trí:** [visual_report.rs L385](file:///e:/Projects/Automations/trading_backtest/trading_bot/bot_engine/src/telemetry/visual_report.rs#L385).
+  - **Hướng sửa:** Tô xám nhạt rõ rệt cho `NEUTRAL` và thống kê `% NEUTRAL` ngay trên header legend của HTML (cùng tổng hợp nến dễ đọc hơn).
 
 - [x] **`ERR-LAB-01` — `EXP 10` bị Confounding 4 biến cùng lúc; đã chuẩn hóa `MaximinLHS`, `Paired Win-Rate`, `Marginal Slice` & đồ thị Purity mới**
   - **Vị trí:** [dna_lab.py](file:///e:/Projects/Automations/trading_backtest/research_py/core/dna_lab.py), [visual_report.py](file:///e:/Projects/Automations/trading_backtest/research_py/core/visual_report.py).
@@ -91,6 +85,4 @@
   - **Vị trí:** [arbiter/confidence.rs L9–20](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/arbiter/confidence.rs#L9-L20), [arbiter/auction.rs L35–68](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/arbiter/auction.rs#L35-L68).
   - **Bản chất lỗi:** `Two-Stage Auction` (Long vs Short đối đầu, ngang cơ thì `Cash is King`) là đúng bản chất, nhưng `compute_calibrated_confidence` trả thẳng `raw_score` chưa hiệu chỉnh vượt ngưỡng `(raw - s_min) / (1 - s_min)` và chưa có trọng số ưu tiên theo playbook -> khi bật nhiều scanner cùng lúc, scanner nào có công thức hào phóng (`0.85–0.95`) sẽ luôn đè bẹp scanner khắt khe (`0.55–0.65`) bất kể chất lượng thực tế. *(Sẽ xử lý ở Giai đoạn ghép đa Scanner sau khi xong `Gatekeeper + Momentum + Risk`.)*
 
-- [ ] **`ERR-MAT-01` — Fallback `directional_force_or` nhân cứng `* 50.0` theo `% giá` thay vì chuẩn hóa `ATR`, gây lệch Forex vs Memecoin**
-  - **Vị trí:** [matrix/mod.rs L75–90](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/matrix/mod.rs#L75-L90).
-  - **Bản chất lỗi:** Khi `trend_slope` đang comment out ở [sensors/mod.rs L120–122](file:///e:/Projects/Automations/trading_backtest/strategies_backtests/helios/src/sensors/mod.rs#L120-L122), `directional_force_or` rơi về `(((ef - es) / es) * 50.0).tanh()` đọc từ EMA đóng băng `2h–4h` -> Forex (`0.2%`) ra `~0.10`, còn Memecoin (`4%`) ra `~0.96`. Do đó bật thêm `RangeOsc`/`Absorption` lúc này sẽ đọc trực tiếp tín hiệu sai lệch này.
+- [x] **`ERR-MAT-01` — Đã bỏ fallback `* 50.0` và nối `trend_slope` + `trend_atr` (Rolling `macro_tf`) vào `MarketMatrixV3`** *(Đã sửa qua Plan 1 + bản vá H1)*
