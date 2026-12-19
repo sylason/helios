@@ -255,10 +255,9 @@ impl VisualReportGenerator {
             Chaos,
             Flatline,
             Anomaly,
-            TrendingBull,
-            TrendingBear,
-            TrendingLegacy,
+            Trending,
             RangeBound,
+            Neutral,
         }
         impl BgKind {
             fn priority(self) -> u8 {
@@ -267,14 +266,15 @@ impl VisualReportGenerator {
                     BgKind::Chaos => 5,
                     BgKind::Flatline => 4,
                     BgKind::Anomaly => 3,
-                    BgKind::TrendingBull | BgKind::TrendingBear | BgKind::TrendingLegacy => 2,
-                    BgKind::RangeBound => 2,
+                    BgKind::Trending | BgKind::RangeBound => 2,
+                    BgKind::Neutral => 1,
                     BgKind::None => 0,
                 }
             }
         }
 
         let mut bg_kinds = vec![BgKind::None; n_bars];
+        let mut dir_states = vec![0i8; n_bars];
         let mut scanner_active_bars: [Vec<bool>; 5] = [
             vec![false; n_bars],
             vec![false; n_bars],
@@ -309,6 +309,19 @@ impl VisualReportGenerator {
                 continue;
             }
 
+            // Direction bias độc lập (vẽ bằng 2 đường SuperTrend, KHÔNG trộn vào màu nền Regime)
+            if r == "DIR_BULL" {
+                for d in &mut dir_states[start_idx..end_idx] {
+                    *d = 1;
+                }
+                continue;
+            } else if r == "DIR_BEAR" {
+                for d in &mut dir_states[start_idx..end_idx] {
+                    *d = -1;
+                }
+                continue;
+            }
+
             let kind = if r.contains("FlashCrash") || r.contains("FLASH_CRASH") {
                 BgKind::FlashCrash
             } else if r.contains("Chaos") || r.contains("CHAOS") {
@@ -318,13 +331,21 @@ impl VisualReportGenerator {
             } else if r.contains("Anomaly") || r.contains("ANOMALY") {
                 BgKind::Anomaly
             } else if r == "REGIME_TRENDING_BULL" {
-                BgKind::TrendingBull
+                for d in &mut dir_states[start_idx..end_idx] {
+                    *d = 1;
+                }
+                BgKind::Trending
             } else if r == "REGIME_TRENDING_BEAR" {
-                BgKind::TrendingBear
+                for d in &mut dir_states[start_idx..end_idx] {
+                    *d = -1;
+                }
+                BgKind::Trending
             } else if r == "REGIME_TRENDING" {
-                BgKind::TrendingLegacy
+                BgKind::Trending
             } else if r == "REGIME_RANGE_BOUND" {
                 BgKind::RangeBound
+            } else if r == "REGIME_NEUTRAL" {
+                BgKind::Neutral
             } else {
                 BgKind::None
             };
@@ -344,9 +365,11 @@ impl VisualReportGenerator {
         let mut chaos_bar_count = 0usize;
         let mut flash_crash_bar_count = 0usize;
         let mut anomaly_bar_count = 0usize;
-        let mut trending_bull_bar_count = 0usize;
-        let mut trending_bear_bar_count = 0usize;
+        let mut trending_bar_count = 0usize;
         let mut range_bound_bar_count = 0usize;
+        let mut neutral_bar_count = 0usize;
+        let mut dir_bull_bar_count = 0usize;
+        let mut dir_bear_bar_count = 0usize;
 
         for (idx, c) in candles.iter().enumerate() {
             if idx > 0 {
@@ -359,28 +382,27 @@ impl VisualReportGenerator {
                 }
                 BgKind::Chaos => {
                     chaos_bar_count += 1;
-                    (1, "rgba(249, 115, 22, 0.28)")
+                    (1, "rgba(249, 115, 22, 0.30)")
                 }
                 BgKind::Flatline => {
                     flatline_bar_count += 1;
-                    (1, "rgba(100, 116, 139, 0.28)")
+                    (1, "rgba(30, 41, 59, 0.45)")
                 }
                 BgKind::Anomaly => {
                     anomaly_bar_count += 1;
                     (1, "rgba(168, 85, 247, 0.30)")
                 }
-                BgKind::TrendingBull => {
-                    trending_bull_bar_count += 1;
-                    (1, "rgba(34, 197, 94, 0.16)")
+                BgKind::Trending => {
+                    trending_bar_count += 1;
+                    (1, "rgba(124, 58, 237, 0.20)")
                 }
-                BgKind::TrendingBear => {
-                    trending_bear_bar_count += 1;
-                    (1, "rgba(239, 68, 68, 0.15)")
-                }
-                BgKind::TrendingLegacy => (1, "rgba(34, 197, 94, 0.14)"),
                 BgKind::RangeBound => {
                     range_bound_bar_count += 1;
-                    (1, "rgba(59, 130, 246, 0.15)")
+                    (1, "rgba(14, 165, 233, 0.18)")
+                }
+                BgKind::Neutral => {
+                    neutral_bar_count += 1;
+                    (1, "rgba(100, 116, 139, 0.18)")
                 }
                 BgKind::None => (0, "transparent"),
             };
@@ -392,6 +414,59 @@ impl VisualReportGenerator {
             ));
         }
         regime_data_json.push(']');
+
+        // 6a. Hai đường Direction Bias kiểu SuperTrend (Xanh #22c55e dưới nến = Bull, Đỏ #f43f5e trên nến = Bear)
+        let mut dir_bull_json = String::with_capacity(n_bars * 28);
+        let mut dir_bear_json = String::with_capacity(n_bars * 28);
+        dir_bull_json.push('[');
+        dir_bear_json.push('[');
+        let mut atr_acc = 0.0f64;
+        const DIR_ATR_ALPHA: f64 = 2.0 / 15.0; // EMA-14 True Range cục bộ để ôm nến mượt, không kéo giãn trục giá
+        for (idx, c) in candles.iter().enumerate() {
+            let prev_close = if idx > 0 { candles[idx - 1].close } else { c.open };
+            let tr = (c.high - c.low)
+                .max((c.high - prev_close).abs())
+                .max((c.low - prev_close).abs());
+            atr_acc = if idx == 0 {
+                tr
+            } else {
+                DIR_ATR_ALPHA * tr + (1.0 - DIR_ATR_ALPHA) * atr_acc
+            };
+            let band = (atr_acc * 1.2).max(c.close.abs() * 0.0004);
+            let t_sec = c.timestamp / 1000;
+            if idx > 0 {
+                dir_bull_json.push(',');
+                dir_bear_json.push(',');
+            }
+            match dir_states[idx] {
+                1 => {
+                    dir_bull_bar_count += 1;
+                    dir_bull_json.push_str(&format!(
+                        "{{\"time\":{},\"value\":{:.prec$}}}",
+                        t_sec,
+                        c.low - band,
+                        prec = price_prec
+                    ));
+                    dir_bear_json.push_str(&format!("{{\"time\":{}}}", t_sec));
+                }
+                -1 => {
+                    dir_bear_bar_count += 1;
+                    dir_bull_json.push_str(&format!("{{\"time\":{}}}", t_sec));
+                    dir_bear_json.push_str(&format!(
+                        "{{\"time\":{},\"value\":{:.prec$}}}",
+                        t_sec,
+                        c.high + band,
+                        prec = price_prec
+                    ));
+                }
+                _ => {
+                    dir_bull_json.push_str(&format!("{{\"time\":{}}}", t_sec));
+                    dir_bear_json.push_str(&format!("{{\"time\":{}}}", t_sec));
+                }
+            }
+        }
+        dir_bull_json.push(']');
+        dir_bear_json.push(']');
 
         let build_sparse_ribbon_json = |flags: &[bool]| -> String {
             let mut s = String::from("[");
@@ -631,9 +706,11 @@ r#"<!DOCTYPE html>
             font-size: 13px;
         }}
         .dot {{ width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 4px; }}
-        .dot-trending {{ background-color: #22c55e; }}
-        .dot-bear {{ background-color: #ef4444; }}
-        .dot-rangebound {{ background-color: #3b82f6; }}
+        .dot-trending {{ background-color: #7c3aed; }}
+        .dot-rangebound {{ background-color: #0ea5e9; }}
+        .dot-neutral {{ background-color: #64748b; }}
+        .dot-bull {{ background-color: #22c55e; }}
+        .dot-bear {{ background-color: #f43f5e; }}
         .dna-grid {{
             display: grid;
             grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -653,7 +730,7 @@ r#"<!DOCTYPE html>
         .dna-v {{ color: #38bdf8; font-weight: 700; white-space: nowrap; }}
         .dna-hist-vals {{ font-size: 11px; line-height: 1.6; }}
         .dna-hist-vals code {{ background: #0f172a; padding: 1px 4px; border-radius: 3px; color: #cbd5e1; }}
-        .dot-flatline {{ background-color: #64748b; }}
+        .dot-flatline {{ background-color: #1e293b; border: 1px solid #64748b; }}
         .dot-chaos {{ background-color: #f97316; }}
         .dot-flashcrash {{ background-color: #f59e0b; }}
         .dot-anomaly {{ background-color: #a855f7; }}
@@ -758,9 +835,11 @@ r#"<!DOCTYPE html>
             <div class="meta">Asset: <b>{symbol}</b> | OOS Span: <b>{start_time_str}</b> &rarr; <b>{end_time_str}</b> | Bars: <b>{candles_len}</b></div>
         </div>
         <div class="badge-regime">
-            <span><span class="dot dot-trending"></span>Bull ({trending_bull_bar_count} bars / {trending_bull_pct:.1}%)</span>
-            <span><span class="dot dot-bear"></span>Bear ({trending_bear_bar_count} bars / {trending_bear_pct:.1}%)</span>
+            <span><span class="dot dot-trending"></span>Trending ({trending_bar_count} bars / {trending_pct:.1}%)</span>
             <span><span class="dot dot-rangebound"></span>RangeBound ({range_bound_bar_count} bars / {range_bound_pct:.1}%)</span>
+            <span><span class="dot dot-neutral"></span>Neutral ({neutral_bar_count} bars / {neutral_pct:.1}%)</span>
+            <span><span class="dot dot-bull"></span>Dir Bull ({dir_bull_bar_count} bars / {dir_bull_pct:.1}%)</span>
+            <span><span class="dot dot-bear"></span>Dir Bear ({dir_bear_bar_count} bars / {dir_bear_pct:.1}%)</span>
             <span><span class="dot dot-flashcrash"></span>FlashCrash Frozen ({flash_crash_bar_count} bars / {flash_crash_hours:.1}h)</span>
             <span><span class="dot dot-flatline"></span>Flatline Protected ({flatline_bar_count} bars / {flatline_hours:.1}h)</span>
             <span><span class="dot dot-chaos"></span>Chaos Whipsaw ({chaos_bar_count} bars / {chaos_hours:.1}h)</span>
@@ -807,7 +886,8 @@ r#"<!DOCTYPE html>
         </div>
         <div class="layer-toggles">
             <span><b>Lớp màu:</b></span>
-            <label><input type="checkbox" checked onchange="regimeSeries.applyOptions({{visible: this.checked}})"> Nền Regime (Xanh=Bull, Đỏ=Bear, Lam=Range, Cam=Chaos)</label>
+            <label><input type="checkbox" checked onchange="regimeSeries.applyOptions({{visible: this.checked}})"> Nền Regime (Tím=Trend, Lam=Range, Xám=Neutral, Cam=Chaos)</label>
+            <label style="color:#22c55e;"><input type="checkbox" checked onchange="dirBullSeries.applyOptions({{visible: this.checked}}); dirBearSeries.applyOptions({{visible: this.checked}});"> Chiều Bull/Bear (SuperTrend)</label>
             <label style="color:#22c55e;"><input type="checkbox" checked onchange="tslLongSeries.applyOptions({{visible: this.checked}}); tslShortSeries.applyOptions({{visible: this.checked}});"> Trailing SL (SuperTrend)</label>
             <label style="color:#38bdf8;"><input type="checkbox" checked onchange="momSeries.applyOptions({{visible: this.checked}})"> Momentum</label>
             <label style="color:#2dd4bf;"><input type="checkbox" checked onchange="tpbSeries.applyOptions({{visible: this.checked}})"> TrendPB</label>
@@ -855,6 +935,8 @@ r#"<!DOCTYPE html>
         const candleData = {candle_data_json};
         const volumeData = {volume_data_json};
         const regimeData = {regime_data_json};
+        const dirBullData = {dir_bull_json};
+        const dirBearData = {dir_bear_json};
         const momRibbonData = {mom_ribbon_json};
         const tpbRibbonData = {trend_pb_ribbon_json};
         const rngRibbonData = {range_ribbon_json};
@@ -935,6 +1017,33 @@ r#"<!DOCTYPE html>
         }});
         candleSeries.setData(candleData);
         candleSeries.setMarkers(markersData);
+
+        // Direction Bias SuperTrend Lines (Xanh #22c55e dưới nến = Bull, Đỏ #f43f5e trên nến = Bear)
+        const dirBullSeries = mainChart.addLineSeries({{
+            color: '#22c55e',
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
+        }});
+        dirBullSeries.setData(dirBullData);
+
+        const dirBearSeries = mainChart.addLineSeries({{
+            color: '#f43f5e',
+            lineWidth: 2,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
+        }});
+        dirBearSeries.setData(dirBearData);
 
         // Trailing SL SuperTrend Lines (Xanh = Long dưới nến, Đỏ = Short trên nến, whitespace ngắt đoạn giữa các lệnh)
         const tslLongSeries = mainChart.addLineSeries({{
@@ -1032,12 +1141,16 @@ r#"<!DOCTYPE html>
             start_time_str = start_time_str,
             end_time_str = end_time_str,
             candles_len = candles.len(),
-            trending_bull_bar_count = trending_bull_bar_count,
-            trending_bull_pct = if n_bars > 0 { (trending_bull_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
-            trending_bear_bar_count = trending_bear_bar_count,
-            trending_bear_pct = if n_bars > 0 { (trending_bear_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            trending_bar_count = trending_bar_count,
+            trending_pct = if n_bars > 0 { (trending_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
             range_bound_bar_count = range_bound_bar_count,
             range_bound_pct = if n_bars > 0 { (range_bound_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            neutral_bar_count = neutral_bar_count,
+            neutral_pct = if n_bars > 0 { (neutral_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            dir_bull_bar_count = dir_bull_bar_count,
+            dir_bull_pct = if n_bars > 0 { (dir_bull_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
+            dir_bear_bar_count = dir_bear_bar_count,
+            dir_bear_pct = if n_bars > 0 { (dir_bear_bar_count as f64 / n_bars as f64) * 100.0 } else { 0.0 },
             flatline_bar_count = flatline_bar_count,
             flatline_hours = flatline_bar_count as f64 / 60.0,
             chaos_bar_count = chaos_bar_count,
@@ -1063,6 +1176,8 @@ r#"<!DOCTYPE html>
             candle_data_json = candle_data_json,
             volume_data_json = volume_data_json,
             regime_data_json = regime_data_json,
+            dir_bull_json = dir_bull_json,
+            dir_bear_json = dir_bear_json,
             mom_ribbon_json = mom_ribbon_json,
             trend_pb_ribbon_json = trend_pb_ribbon_json,
             range_ribbon_json = range_ribbon_json,
@@ -1289,7 +1404,7 @@ mod tests {
             "Re-Opt #0001".to_string(),
             active_dna.clone(),
         )];
-        let zones_json = r#"[{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"REGIME_TRENDING_BULL"},{"start_bar":2,"end_bar":2,"start_ts":1728000120000,"end_ts":1728000120000,"reason":"REGIME_TRENDING_BEAR"}]"#;
+        let zones_json = r#"[{"start_bar":0,"end_bar":0,"start_ts":1728000000000,"end_ts":1728000000000,"reason":"REGIME_TRENDING"},{"start_bar":1,"end_bar":1,"start_ts":1728000060000,"end_ts":1728000060000,"reason":"REGIME_RANGE_BOUND"},{"start_bar":2,"end_bar":2,"start_ts":1728000120000,"end_ts":1728000120000,"reason":"REGIME_NEUTRAL"},{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"DIR_BULL"},{"start_bar":2,"end_bar":2,"start_ts":1728000120000,"end_ts":1728000120000,"reason":"DIR_BEAR"}]"#;
 
         let telemetry = VisualReportTelemetry {
             sl_trajectory: &sl_trajectory,
@@ -1309,10 +1424,18 @@ mod tests {
         .unwrap();
 
         let content = std::fs::read_to_string(&path).unwrap();
-        assert!(content.contains("rgba(34, 197, 94, 0.16)"), "Phải tô nền Bull xanh lá");
-        assert!(content.contains("rgba(239, 68, 68, 0.15)"), "Phải tô nền Bear đỏ");
-        assert!(content.contains("Bull (2 bars"));
-        assert!(content.contains("Bear (1 bars"));
+        assert!(content.contains("rgba(124, 58, 237, 0.20)"), "Phải tô nền Trending màu tím");
+        assert!(content.contains("rgba(14, 165, 233, 0.18)"), "Phải tô nền RangeBound màu xanh lam");
+        assert!(content.contains("rgba(100, 116, 139, 0.18)"), "Phải tô nền Neutral màu xám Slate");
+        assert!(!content.contains("rgba(34, 197, 94, 0.16)"), "Không được tô nền xanh lá lẫn với nến/SuperTrend");
+        assert!(!content.contains("rgba(239, 68, 68, 0.15)"), "Không được tô nền đỏ lẫn với nến/SuperTrend");
+        assert!(content.contains("Trending (1 bars"));
+        assert!(content.contains("RangeBound (1 bars"));
+        assert!(content.contains("Neutral (1 bars"));
+        assert!(content.contains("Dir Bull (2 bars"));
+        assert!(content.contains("Dir Bear (1 bars"));
+        assert!(content.contains("dirBullSeries"));
+        assert!(content.contains("dirBearSeries"));
         assert!(content.contains("{\"time\":1728000000,\"value\":2480.00}"));
         assert!(content.contains("{\"time\":1728000060}"));
         assert!(content.contains("{\"time\":1728000120,\"value\":2525.00}"));
