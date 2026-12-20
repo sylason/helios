@@ -732,7 +732,7 @@ impl ProspectorRunner {
                 if let Some(tx) = &dna_tx {
                     let _ = tx.send(DnaChannelState::Active(opt_dna));
                 }
-                info!("✨ [OPTIMIZER] New DNA deployed to Actor (Fitness: {:.2}%).", champion.stats.return_pct);
+                info!("✨ [OPTIMIZER] New DNA deployed to Actor (IS Return: {:.2}%).", champion.stats.return_pct);
             }
         } else {
             // Kiểm tra DB xem đã có DNA nào lưu trước đó chưa
@@ -766,7 +766,7 @@ impl ProspectorRunner {
 
                         info!(
                             "🌱 [WFE GATE: COLD START FALLBACK] Symbol: {} | DB trống và toàn bộ Top-K không có lệnh OOS. \
-                            Khởi tạo giống mồi bằng Candidate #1 In-Sample (Fitness: {:.2}%, Trades: {})...",
+                            Khởi tạo giống mồi bằng Candidate #1 In-Sample (IS Return: {:.2}%, Trades: {})...",
                             symbol, first_champ.stats.return_pct, first_champ.stats.total_trades
                         );
 

@@ -815,7 +815,7 @@ async fn run_fast_chunked_oos(
                             }
                             let fitness = opt.fitness;
                             warn!(
-                                "🔒 [LOCK DNA ON ACTIVE TRADE] (FastChunked) Đang giữ {} @ {:.2} -> Giữ DNA cũ quản lý Trailing SL, hoãn nạp DNA {} (Fitness: {:.2}%) tới khi đóng lệnh.",
+                                "🔒 [LOCK DNA ON ACTIVE TRADE] (FastChunked) Đang giữ {} @ {:.2} -> Giữ DNA cũ quản lý Trailing SL, hoãn nạp DNA {} (IS Return: {:.2}%) tới khi đóng lệnh.",
                                 side_str, pos.entry_price, reopt_label, fitness
                             );
                             pending_dna_state = Some((reopt_label, DnaChannelState::Active(opt)));
@@ -1312,7 +1312,7 @@ async fn run_single_case(
 
     let initial_champ = db_store.get_best_dna(&cfg.symbol, &cfg.strategy_id).await?;
     let current_dna_vec = if let Some(ref champ) = initial_champ {
-        let max_dd = champ.stats.get("max_drawdown").cloned().unwrap_or(0.0);
+        let max_dd = champ.stats.get("Max DD %").cloned().unwrap_or(0.0);
         info!("🏆 [INITIAL CHAMPION] In-Sample Return: {:.2}% | Max DD: {:.2}%", champ.fitness, max_dd);
         champ.dna.clone()
     } else {

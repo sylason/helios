@@ -908,8 +908,8 @@ r#"<!DOCTYPE html>
         <div class="layer-toggles">
             <span><b>Lớp màu:</b></span>
             <label><input type="checkbox" checked onchange="regimeSeries.applyOptions({{visible: this.checked}})"> Nền Regime (Tím=Trend, Lam=Range, Xám=Neutral, Cam=Chaos)</label>
-            <label style="color:#22c55e;"><input type="checkbox" checked onchange="dirBullSeries.applyOptions({{visible: this.checked}}); dirBearSeries.applyOptions({{visible: this.checked}});"> Chiều Bull/Bear (SuperTrend)</label>
-            <label style="color:#22c55e;"><input type="checkbox" checked onchange="tslLongSeries.applyOptions({{visible: this.checked}}); tslShortSeries.applyOptions({{visible: this.checked}});"> Trailing SL (SuperTrend)</label>
+            <label style="color:#22c55e;"><input type="checkbox" checked onchange="dirBullSeries.applyOptions({{visible: this.checked}}); dirBearSeries.applyOptions({{visible: this.checked}});"> Chiều Bull/Bear (SuperTrend nét liền)</label>
+            <label style="color:#facc15;"><input type="checkbox" checked onchange="tslLongSeries.applyOptions({{visible: this.checked}}); tslShortSeries.applyOptions({{visible: this.checked}});"> Trailing SL (Vàng/Xanh dương nét đứt)</label>
             <label style="color:#38bdf8;"><input type="checkbox" checked onchange="momSeries.applyOptions({{visible: this.checked}})"> Momentum</label>
             <label style="color:#2dd4bf;"><input type="checkbox" checked onchange="tpbSeries.applyOptions({{visible: this.checked}})"> TrendPB</label>
             <label style="color:#f472b6;"><input type="checkbox" checked onchange="rngSeries.applyOptions({{visible: this.checked}})"> RangeOsc</label>
@@ -1065,33 +1065,8 @@ r#"<!DOCTYPE html>
             }};
         }}
 
-        // Direction Bias SuperTrend Lines (Xanh #22c55e dưới nến = Bull, Đỏ #f43f5e trên nến = Bear)
+        // Direction Bias SuperTrend Lines (Xanh #22c55e dưới nến = Bull, Đỏ #f43f5e trên nến = Bear, nét liền bậc thang)
         const dirBullSeries = addSegmentedLines(dirBullData, {{
-            color: '#22c55e',
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            priceFormat: {{
-                type: 'price',
-                precision: {price_prec},
-                minMove: {min_move_str},
-            }},
-        }});
-
-        const dirBearSeries = addSegmentedLines(dirBearData, {{
-            color: '#f43f5e',
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            priceFormat: {{
-                type: 'price',
-                precision: {price_prec},
-                minMove: {min_move_str},
-            }},
-        }});
-
-        // Trailing SL SuperTrend Lines (Xanh = Long dưới nến, Đỏ = Short trên nến, tách rời từng lệnh)
-        const tslLongSeries = addSegmentedLines(tslLongData, {{
             color: '#22c55e',
             lineWidth: 2,
             lineType: LightweightCharts.LineType.WithSteps,
@@ -1104,9 +1079,38 @@ r#"<!DOCTYPE html>
             }},
         }});
 
-        const tslShortSeries = addSegmentedLines(tslShortData, {{
-            color: '#ef4444',
+        const dirBearSeries = addSegmentedLines(dirBearData, {{
+            color: '#f43f5e',
             lineWidth: 2,
+            lineType: LightweightCharts.LineType.WithSteps,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
+        }});
+
+        // Trailing SL Lines (Vàng nét đứt = Long, Xanh dương nét đứt = Short — tách hẳn khỏi DIR_LINE xanh/đỏ)
+        const tslLongSeries = addSegmentedLines(tslLongData, {{
+            color: '#facc15',
+            lineWidth: 2,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
+            lineType: LightweightCharts.LineType.WithSteps,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            priceFormat: {{
+                type: 'price',
+                precision: {price_prec},
+                minMove: {min_move_str},
+            }},
+        }});
+
+        const tslShortSeries = addSegmentedLines(tslShortData, {{
+            color: '#38bdf8',
+            lineWidth: 2,
+            lineStyle: LightweightCharts.LineStyle.Dashed,
             lineType: LightweightCharts.LineType.WithSteps,
             priceLineVisible: false,
             lastValueVisible: false,
@@ -1486,6 +1490,9 @@ mod tests {
         assert!(content.contains("2.00"));
         assert!(content.contains("tslLongSeries"));
         assert!(content.contains("tslShortSeries"));
+        assert!(content.contains("color: '#facc15'"));
+        assert!(content.contains("color: '#38bdf8'"));
+        assert!(content.contains("LightweightCharts.LineStyle.Dashed"));
 
         // Kiểm chứng DIR_LINE thật ghi đè fallback ATR band (chỉ ở nến 0..1; nến 2 không có DIR_LINE -> fallback)
         let zones_with_line = r#"[{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"DIR_BULL"},{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"DIR_LINE","value":2444.44},{"start_bar":2,"end_bar":2,"start_ts":1728000120000,"end_ts":1728000120000,"reason":"DIR_BEAR"}]"#;

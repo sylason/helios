@@ -2,7 +2,7 @@
   "suite_name": "universal_quick_45d",
   "market_enabled": {
     "crypto_futures": true,
-    "forex_ctrader": false
+    "forex_ctrader": true
   },
   "market_defaults": {
     "forex_ctrader": {
