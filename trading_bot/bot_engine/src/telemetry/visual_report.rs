@@ -34,6 +34,8 @@ pub struct GatekeeperZoneInput {
     pub start_ts: i64,
     pub end_ts: i64,
     pub reason: String,
+    #[serde(default)]
+    pub value: Option<f64>,
 }
 
 pub struct VisualReportGenerator;
@@ -275,6 +277,7 @@ impl VisualReportGenerator {
 
         let mut bg_kinds = vec![BgKind::None; n_bars];
         let mut dir_states = vec![0i8; n_bars];
+        let mut dir_line_vals = vec![f64::NAN; n_bars];
         let mut scanner_active_bars: [Vec<bool>; 5] = [
             vec![false; n_bars],
             vec![false; n_bars],
@@ -310,6 +313,14 @@ impl VisualReportGenerator {
             }
 
             // Direction bias độc lập (vẽ bằng 2 đường SuperTrend, KHÔNG trộn vào màu nền Regime)
+            if r == "DIR_LINE" {
+                if let Some(v) = z.value.filter(|v| v.is_finite()) {
+                    for slot in &mut dir_line_vals[start_idx..end_idx] {
+                        *slot = v;
+                    }
+                }
+                continue;
+            }
             if r == "DIR_BULL" {
                 for d in &mut dir_states[start_idx..end_idx] {
                     *d = 1;
@@ -441,21 +452,31 @@ impl VisualReportGenerator {
             match dir_states[idx] {
                 1 => {
                     dir_bull_bar_count += 1;
+                    let y = if dir_line_vals[idx].is_finite() {
+                        dir_line_vals[idx]
+                    } else {
+                        c.low - band
+                    };
                     dir_bull_json.push_str(&format!(
                         "{{\"time\":{},\"value\":{:.prec$}}}",
                         t_sec,
-                        c.low - band,
+                        y,
                         prec = price_prec
                     ));
                     dir_bear_json.push_str(&format!("{{\"time\":{}}}", t_sec));
                 }
                 -1 => {
                     dir_bear_bar_count += 1;
+                    let y = if dir_line_vals[idx].is_finite() {
+                        dir_line_vals[idx]
+                    } else {
+                        c.high + band
+                    };
                     dir_bull_json.push_str(&format!("{{\"time\":{}}}", t_sec));
                     dir_bear_json.push_str(&format!(
                         "{{\"time\":{},\"value\":{:.prec$}}}",
                         t_sec,
-                        c.high + band,
+                        y,
                         prec = price_prec
                     ));
                 }
@@ -1465,6 +1486,24 @@ mod tests {
         assert!(content.contains("2.00"));
         assert!(content.contains("tslLongSeries"));
         assert!(content.contains("tslShortSeries"));
+
+        // Kiểm chứng DIR_LINE thật ghi đè fallback ATR band (chỉ ở nến 0..1; nến 2 không có DIR_LINE -> fallback)
+        let zones_with_line = r#"[{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"DIR_BULL"},{"start_bar":0,"end_bar":1,"start_ts":1728000000000,"end_ts":1728000060000,"reason":"DIR_LINE","value":2444.44},{"start_bar":2,"end_bar":2,"start_ts":1728000120000,"end_ts":1728000120000,"reason":"DIR_BEAR"}]"#;
+        let path_line = VisualReportGenerator::generate_with_telemetry(
+            "ETHUSDT_V3",
+            &candles,
+            &[],
+            &[],
+            Some(zones_with_line),
+            60.0,
+            out_dir.to_str().unwrap(),
+            &telemetry,
+        )
+        .unwrap();
+        let content_line = std::fs::read_to_string(&path_line).unwrap();
+        assert!(content_line.contains("{\"time\":1728000000,\"value\":2444.44}"));
+        assert!(content_line.contains("{\"time\":1728000060,\"value\":2444.44}"));
+        assert!(content_line.contains("const dirBearData = [{\"time\":1728000000},{\"time\":1728000060},{\"time\":1728000120,\"value\":"));
 
         let _ = std::fs::remove_dir_all(&out_dir);
     }

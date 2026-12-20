@@ -14,7 +14,7 @@
   },
   "defaults": {
     "strategy_id": "walk_forward_smart_seed",
-    "total_fetch_days": 47,
+    "total_fetch_days": 49,
     "train_window_days": 40,
     "validation_span_days": 0,
     "reopt_interval_mins": 720,
