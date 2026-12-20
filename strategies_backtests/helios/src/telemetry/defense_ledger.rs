@@ -55,7 +55,7 @@ pub struct MomentumFunnelBreakdown {
     pub no_squeeze: usize,
     pub no_rising_edge: usize,
     pub overextended: usize,
-    pub low_or_zero_volume: usize,
+    pub low_activation_score: usize,
     pub adverse_orderflow: usize,
     pub passed: usize,
 }
@@ -69,7 +69,7 @@ impl MomentumFunnelBreakdown {
             + self.no_squeeze
             + self.no_rising_edge
             + self.overextended
-            + self.low_or_zero_volume
+            + self.low_activation_score
             + self.adverse_orderflow
             + self.passed
     }
@@ -126,8 +126,12 @@ pub struct DefenseLedger {
     pub range_bear_bars: usize,
     /// Số thanh nến thị trường đang ở vùng giao thời trung tính (`MarketRegime::Neutral`)
     pub neutral_bars: usize,
-    /// Tổng số lần chuyển đổi trạng thái (Vào bão / Đổi bão / Ra khỏi bão)
+    /// Tổng số lần chuyển đổi trạng thái Veto (Vào bão / Đổi bão / Ra khỏi bão)
     pub gatekeeper_state_transitions: usize,
+    /// Tổng số lần đổi pha nền giữa `TRENDING` / `RANGE_BOUND` / `NEUTRAL` (không đếm gián đoạn do `CHAOS`)
+    pub regime_transitions: usize,
+    /// Pha nền hợp lệ gần nhất để chỉ đếm chuyển đổi thực sự (`TR -> CHAOS -> TR` = 0 lần đổi pha)
+    last_active_regime: Option<&'static str>,
     /// Trạng thái Veto trước đó để bắt sự kiện biên (Edge Detection)
     pub prev_gate_veto: Option<GateVetoReason>,
     /// Mốc thanh nến bắt đầu rơi vào bão
@@ -393,6 +397,12 @@ impl DefenseLedger {
                 _ => None,
             };
             if let Some(new_label) = regime_label {
+                if let Some(old_active) = self.last_active_regime {
+                    if old_active != new_label {
+                        self.regime_transitions += 1;
+                    }
+                }
+                self.last_active_regime = Some(new_label);
                 match self.prev_regime_zone {
                     Some((old_label, sb, st, _, _)) if old_label == new_label => {
                         self.prev_regime_zone = Some((old_label, sb, st, current_bar, current_ts));
@@ -900,7 +910,7 @@ impl DefenseLedger {
             MomentumGateDrop::NoSqueeze => self.momentum_funnel.no_squeeze += 1,
             MomentumGateDrop::NoRisingEdge => self.momentum_funnel.no_rising_edge += 1,
             MomentumGateDrop::Overextended => self.momentum_funnel.overextended += 1,
-            MomentumGateDrop::LowOrZeroVolume => self.momentum_funnel.low_or_zero_volume += 1,
+            MomentumGateDrop::LowActivationScore => self.momentum_funnel.low_activation_score += 1,
             MomentumGateDrop::AdverseOrderflow => self.momentum_funnel.adverse_orderflow += 1,
             MomentumGateDrop::Passed => self.momentum_funnel.passed += 1,
         }
@@ -979,8 +989,12 @@ impl DefenseLedger {
             self.data_anomaly_bars, anomaly_hours
         ));
         lines.push(format!(
-            "║    - Total Gatekeeper State Shifts : {:>8} times                                                     ║",
+            "║    - Veto Transitions (Chaos/Flat) : {:>8} times                                                     ║",
             self.gatekeeper_state_transitions
+        ));
+        lines.push(format!(
+            "║    - Regime Transitions (TR<->RG)  : {:>8} times                                                     ║",
+            self.regime_transitions
         ));
         lines.push("╠═══════════════════════════════════════════════════════════════════════════════════════════════════════╣".to_string());
         lines.push("║ 2. TẦNG 2: BOUNDARY GUARD (TrendPB)                                                                  ║".to_string());
@@ -1046,7 +1060,7 @@ impl DefenseLedger {
                 ("NoSqueeze", mf.no_squeeze),
                 ("NoRisingEdge", mf.no_rising_edge),
                 ("Overextended", mf.overextended),
-                ("LowOrZeroVolume", mf.low_or_zero_volume),
+                ("LowActivationScore", mf.low_activation_score),
                 ("AdverseOrderflow", mf.adverse_orderflow),
                 ("Passed", mf.passed),
             ];
@@ -1671,7 +1685,7 @@ mod tests {
         ledger.on_momentum_tick(MomentumGateDrop::NoSqueeze);
         ledger.on_momentum_tick(MomentumGateDrop::NoRisingEdge);
         ledger.on_momentum_tick(MomentumGateDrop::Overextended);
-        ledger.on_momentum_tick(MomentumGateDrop::LowOrZeroVolume);
+        ledger.on_momentum_tick(MomentumGateDrop::LowActivationScore);
         ledger.on_momentum_tick(MomentumGateDrop::AdverseOrderflow);
         ledger.on_momentum_tick(MomentumGateDrop::Passed);
         ledger.on_momentum_tick(MomentumGateDrop::Passed);
@@ -1683,7 +1697,7 @@ mod tests {
         assert_eq!(ledger.momentum_funnel.no_squeeze, 1);
         assert_eq!(ledger.momentum_funnel.no_rising_edge, 1);
         assert_eq!(ledger.momentum_funnel.overextended, 1);
-        assert_eq!(ledger.momentum_funnel.low_or_zero_volume, 1);
+        assert_eq!(ledger.momentum_funnel.low_activation_score, 1);
         assert_eq!(ledger.momentum_funnel.adverse_orderflow, 1);
         assert_eq!(ledger.momentum_funnel.passed, 2);
 
@@ -1691,7 +1705,43 @@ mod tests {
         assert!(summary.contains("MOMENTUM_IGN INTERNAL GATE FUNNEL (      11 ticks evaluated)"), "Actual:\n{}", summary);
         assert!(summary.contains("NoDirectionOrNeutral  :        2 ticks ( 18.2%)"), "Actual:\n{}", summary);
         assert!(summary.contains("WaitingMicroBarClose  :        1 ticks (  9.1%)"), "Actual:\n{}", summary);
+        assert!(summary.contains("LowActivationScore    :        1 ticks (  9.1%)"), "Actual:\n{}", summary);
         assert!(summary.contains("Passed                :        2 ticks ( 18.2%)"), "Actual:\n{}", summary);
+    }
+
+    #[test]
+    fn test_regime_transitions_separated_from_veto_and_ignores_chaos_blip() {
+        let mut ledger = DefenseLedger::new();
+        let ev_tr = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::Trending,
+            ..Default::default()
+        };
+        let ev_rg = GateEvaluation {
+            passed: true,
+            regime: MarketRegime::RangeBound,
+            ..Default::default()
+        };
+        let ev_ch = GateEvaluation {
+            passed: false,
+            regime: MarketRegime::TurbulentChaos,
+            veto_reason: Some(GateVetoReason::ChaosWhipsaw),
+            ..Default::default()
+        };
+
+        let _ = ledger.on_gatekeeper_tick(0, 60_000, &ev_tr);
+        let _ = ledger.on_gatekeeper_tick(1, 120_000, &ev_ch);
+        let _ = ledger.on_gatekeeper_tick(2, 180_000, &ev_tr); // TR -> CHAOS -> TR: 0 regime flips!
+        assert_eq!(ledger.gatekeeper_state_transitions, 2);
+        assert_eq!(ledger.regime_transitions, 0);
+
+        let _ = ledger.on_gatekeeper_tick(3, 240_000, &ev_rg); // TR -> RG: 1 flip
+        let _ = ledger.on_gatekeeper_tick(4, 300_000, &ev_tr); // RG -> TR: 2 flips
+        assert_eq!(ledger.gatekeeper_state_transitions, 2);
+        assert_eq!(ledger.regime_transitions, 2);
+        let summary = ledger.format_summary_table();
+        assert!(summary.contains("Veto Transitions (Chaos/Flat) :        2 times"), "Actual:\n{}", summary);
+        assert!(summary.contains("Regime Transitions (TR<->RG)  :        2 times"), "Actual:\n{}", summary);
     }
 
     #[test]

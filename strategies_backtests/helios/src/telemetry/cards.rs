@@ -252,7 +252,25 @@ impl DecisionCardFormatter {
         lines.push("║ ⚖️ ARBITER AUCTION LEDGER:                                                                            ║".to_string());
         Self::push_auction_ledger(&mut lines, decision);
 
-        let clv_tag = format!("CLV: {:+.2}", clv);
+        let clv_tag = if decision.winning_scanner == Some(ScannerId::MomentumIgnition) {
+            let clv_mom = sensors.mom_micro_clv.get(i).copied().unwrap_or(f64::NAN);
+            let clv_mom_str = if clv_mom.is_finite() {
+                format!("{:+.2}", clv_mom)
+            } else {
+                "N/A".to_string()
+            };
+            let ef = sensors.ema_fast_macro.get(i).copied().unwrap_or(f64::NAN);
+            let atr_mac = sensors.trend_atr.get(i).copied().unwrap_or(f64::NAN);
+            let side = if is_long { 1.0 } else { -1.0 };
+            let ext_str = if price.is_finite() && ef.is_finite() && atr_mac.is_finite() && atr_mac > 0.0 {
+                format!("{:+.2}", ((price - ef) * side) / atr_mac)
+            } else {
+                "N/A".to_string()
+            };
+            format!("CLV1m: {:+.2} CLVm: {} Ext: {}", clv, clv_mom_str, ext_str)
+        } else {
+            format!("CLV: {:+.2}", clv)
+        };
         Self::push_sensors_and_matrix(
             &mut lines,
             tick,

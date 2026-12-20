@@ -36,7 +36,7 @@ pub enum MomentumGateDrop {
     NoSqueeze,
     NoRisingEdge,
     Overextended,
-    LowOrZeroVolume,
+    LowActivationScore,
     AdverseOrderflow,
     Passed,
 }
@@ -265,7 +265,7 @@ impl MomentumIgnitionScanner {
         let raw_score = (p_core + 0.15 * (1.0 - p_core) * s_vol).clamp(0.0, 1.0);
 
         if !raw_score.is_finite() || raw_score < mom_cfg.min_activation_score {
-            record_drop(&mut diag, MomentumGateDrop::LowOrZeroVolume);
+            record_drop(&mut diag, MomentumGateDrop::LowActivationScore);
             return None;
         }
 
