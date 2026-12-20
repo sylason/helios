@@ -120,6 +120,72 @@ impl DirectionHystState {
     }
 }
 
+/// [V3] Phân loại `DualER(H, H/4)` 2-State (`Trending` <-> `RangeBound`, **0 `NEUTRAL`**) + hướng độc lập `SuperTrend` 1-Stream.
+/// - `fast_mult = 1.0`, `exit_ratio = 0.70` (đã ablation trên 6 thị trường `EXP 14D`).
+/// - Trả `None` khi warmup chưa đủ (`NaN` hoặc `st_dir == 0`) để tầng `evaluate_bar` fail-closed về `DataAnomaly`.
+/// - `dwell_hours == 0.0` truyền `min_dwell_bars = 1` (NoDwell thật).
+#[inline]
+pub fn classify_v3_dual_er_2state(
+    er_slow: f64,
+    er_fast: f64,
+    st_dir: i8,
+    cfg: &MacroRegimeConfig,
+    state: &mut DwellRegimeState,
+    min_dwell_bars: usize,
+) -> Option<(MarketRegime, TrendDirection)> {
+    const GK_DUAL_ER_EXIT_RATIO: f64 = 0.70;
+    if !er_slow.is_finite() || !er_fast.is_finite() || (st_dir != 1 && st_dir != -1) {
+        return None;
+    }
+
+    let t_min = if cfg.trend_er_min.is_finite() {
+        cfg.trend_er_min.clamp(0.05, 0.90)
+    } else {
+        0.25
+    };
+    let exit_th = t_min * GK_DUAL_ER_EXIT_RATIO;
+    let abs_s = er_slow.abs();
+    let abs_f = er_fast.abs();
+
+    let enter_trend = abs_s >= t_min || abs_f >= t_min;
+    let exit_trend = abs_s < exit_th && abs_f < exit_th;
+    let md = min_dwell_bars.max(1);
+
+    // Khởi tạo trực tiếp vào `RangeBound` (0 `NEUTRAL`) ngay khi hết warmup
+    if !matches!(state.regime, MarketRegime::Trending | MarketRegime::RangeBound) {
+        state.regime = if enter_trend {
+            MarketRegime::Trending
+        } else {
+            MarketRegime::RangeBound
+        };
+        state.dwell_bars = 0;
+    } else {
+        state.dwell_bars = state.dwell_bars.saturating_add(1);
+        match state.regime {
+            MarketRegime::Trending => {
+                if state.dwell_bars >= md && exit_trend {
+                    state.regime = MarketRegime::RangeBound;
+                    state.dwell_bars = 0;
+                }
+            }
+            MarketRegime::RangeBound => {
+                if state.dwell_bars >= md && enter_trend {
+                    state.regime = MarketRegime::Trending;
+                    state.dwell_bars = 0;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let dir = if st_dir > 0 {
+        TrendDirection::Bullish
+    } else {
+        TrendDirection::Bearish
+    };
+    Some((state.regime, dir))
+}
+
 /// Trạng thái liên hoàn `O(1)` cho `Gatekeeper V2` (`PA_A_FastEscape + D5_ExpER_Hyst`):
 /// - `t_ema` / `r_ema`: làm mượt ngắn (`<= 60m`) trên 2 điểm mềm `Soft2D`.
 /// - `regime_dwell`: máy trạng thái 3 vùng nền thuần (`Trending` / `RangeBound` / `Neutral`).
@@ -562,5 +628,46 @@ mod tests {
         assert_eq!(r_nan, prev_state.regime_dwell.regime);
         assert_eq!(d_nan, prev_state.dir_hyst.dir);
         assert_eq!(st.t_ema, prev_state.t_ema);
+    }
+
+    #[test]
+    fn test_v3_dual_er_2state_no_neutral_and_st_dir_independence() {
+        let mut cfg = MacroRegimeConfig::default();
+        cfg.trend_er_min = 0.25;
+        let mut st = DwellRegimeState::default();
+
+        // Warmup invalid -> None (DataAnomaly ở evaluate_bar)
+        assert_eq!(classify_v3_dual_er_2state(f64::NAN, 0.30, 1, &cfg, &mut st, 1), None);
+        assert_eq!(classify_v3_dual_er_2state(0.10, 0.10, 0, &cfg, &mut st, 1), None);
+
+        // First valid bar in low ER -> RangeBound with independent Bearish dir (0 Neutral!)
+        assert_eq!(
+            classify_v3_dual_er_2state(0.10, 0.12, -1, &cfg, &mut st, 1),
+            Some((MarketRegime::RangeBound, TrendDirection::Bearish))
+        );
+
+        // Dwell=3 blocks early flip on bar 1 & 2, switches on bar 3
+        assert_eq!(
+            classify_v3_dual_er_2state(0.10, 0.30, 1, &cfg, &mut st, 3),
+            Some((MarketRegime::RangeBound, TrendDirection::Bullish))
+        );
+        assert_eq!(
+            classify_v3_dual_er_2state(0.10, 0.30, 1, &cfg, &mut st, 3),
+            Some((MarketRegime::RangeBound, TrendDirection::Bullish))
+        );
+        assert_eq!(
+            classify_v3_dual_er_2state(0.10, 0.30, 1, &cfg, &mut st, 3),
+            Some((MarketRegime::Trending, TrendDirection::Bullish))
+        );
+
+        // Hysteresis holds Trending while 0.175 <= |er| < 0.25; exits below 0.175 when dwell=1 (NoDwell)
+        assert_eq!(
+            classify_v3_dual_er_2state(0.20, 0.10, -1, &cfg, &mut st, 1),
+            Some((MarketRegime::Trending, TrendDirection::Bearish))
+        );
+        assert_eq!(
+            classify_v3_dual_er_2state(0.15, 0.12, -1, &cfg, &mut st, 1),
+            Some((MarketRegime::RangeBound, TrendDirection::Bearish))
+        );
     }
 }

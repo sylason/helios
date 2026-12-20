@@ -128,8 +128,8 @@ pub struct TacticalMomentumParams {
     #[serde(default = "default_momentum_min_clv")]
     pub min_clv: f64,
 
-    /// 🛡️ Chốt chống bắt dao rơi khi phá biên trong `RangeBound` ngược dốc Macro (`side * slope_norm >= -max_adverse_slope`, `0.10 -> 0.60`, Step `0.05`)
-    #[dna(min = 0.10, max = 0.60, step = 0.05)]
+    /// 🛡️ [V3 #[dna(skip)]] Chốt chống bắt dao rơi cũ — EXP 14D chứng minh `B3 == B1` (`0` tác dụng khi MomentumIgnition tuân `SuperTrend` 1 nguồn duy nhất).
+    #[dna(skip)]
     #[serde(default = "default_momentum_max_adverse_slope")]
     pub max_adverse_slope: f64,
 

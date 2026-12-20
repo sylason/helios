@@ -198,67 +198,63 @@ mod tests {
     }
 
     #[test]
-    fn test_momentum_pa1_range_bound_and_anti_falling_knife() {
-        let mut config = HeliosConfigV3::default();
-        config.tactical_sniper.momentum.max_adverse_slope = 0.35;
+    fn test_momentum_v3_range_bound_strictly_obeys_gate_direction() {
+        let config = HeliosConfigV3::default();
         let matrix = MarketMatrixV3::default();
-        let gate_range = make_gate(MarketRegime::RangeBound, TrendDirection::Neutral);
+        let gate_range_bull = make_gate(MarketRegime::RangeBound, TrendDirection::Bullish);
+        let gate_range_bear = make_gate(MarketRegime::RangeBound, TrendDirection::Bearish);
+        let gate_range_neutral = make_gate(MarketRegime::RangeBound, TrendDirection::Neutral);
         let trades = Vec::new();
 
-        // 1. RangeBound phá lên (mclose > dc_u && dc_mid < close) với dốc nhẹ thuận/trung tính -> PASS Long & atr_ref == None
+        // 1. RangeBound + Bullish phá lên (mclose > dc_u && dc_mid < close) -> PASS Long & atr_ref == None
         let (o_l, h_l, l_l, c_l, v_l) = default_ohlcv(2030.0);
         let (dv_l, im_l) = make_data(o_l, h_l, l_l, c_l, v_l, None);
         let mut acts_l = SmallVec::new();
         let tick_l = make_tick(&dv_l, &im_l, &trades, &mut acts_l);
 
-        let mut s_range_ok = default_pa1_sensors(true);
-        // slope_norm = (1995 - 2000) / 20 = -0.25 -> side * slope_norm = -0.25 >= -0.35 (được phép)
-        s_range_ok.ema_fast_macro = Arc::new(vec![1995.0; LEN]);
-        s_range_ok.ema_slow_macro = Arc::new(vec![2000.0; LEN]);
+        let s_range_long = default_pa1_sensors(true);
         let prop_rl = MomentumIgnitionScanner
-            .scan_with_gate(&tick_l, &s_range_ok, &matrix, &gate_range, &config)
-            .expect("RangeBound phá biên trên với dốc nhẹ phải nổ Long!");
+            .scan_with_gate(&tick_l, &s_range_long, &matrix, &gate_range_bull, &config)
+            .expect("RangeBound + Bullish phá biên trên phải nổ Long!");
         assert_eq!(prop_rl.signal_type, SignalType::Long);
         assert_eq!(prop_rl.sl_anchor, Some(2000.0));
         assert_eq!(prop_rl.atr_ref, None);
 
-        // 2. RangeBound phá xuống (mclose < dc_l && dc_mid > close) -> PASS Short
+        // 2. RangeBound + Bearish phá xuống (mclose < dc_l && dc_mid > close) -> PASS Short
         let (o_s, h_s, l_s, c_s, v_s) = default_ohlcv(1970.0);
         let (dv_s, im_s) = make_data(o_s, h_s, l_s, c_s, v_s, None);
         let mut acts_s = SmallVec::new();
         let tick_s = make_tick(&dv_s, &im_s, &trades, &mut acts_s);
-        let mut s_range_short = default_pa1_sensors(false);
-        s_range_short.ema_fast_macro = Arc::new(vec![2004.0; LEN]); // slope_norm = +0.20 -> (-1)*(+0.20) = -0.20 >= -0.35
-        s_range_short.ema_slow_macro = Arc::new(vec![2000.0; LEN]);
+        let s_range_short = default_pa1_sensors(false);
         let prop_rs = MomentumIgnitionScanner
-            .scan_with_gate(&tick_s, &s_range_short, &matrix, &gate_range, &config)
-            .expect("RangeBound phá biên dưới với dốc nhẹ phải nổ Short!");
+            .scan_with_gate(&tick_s, &s_range_short, &matrix, &gate_range_bear, &config)
+            .expect("RangeBound + Bearish phá biên dưới phải nổ Short!");
         assert_eq!(prop_rs.signal_type, SignalType::Short);
         assert_eq!(prop_rs.atr_ref, None);
 
-        // 3. Chốt Chống Bắt Dao Rơi trong RangeBound: Long nhưng slope_norm = -0.50 -> side * slope_norm = -0.50 < -0.35 -> VETO
-        let mut s_knife_long = default_pa1_sensors(true);
-        s_knife_long.ema_fast_macro = Arc::new(vec![1990.0; LEN]);
-        s_knife_long.ema_slow_macro = Arc::new(vec![2000.0; LEN]); // slope_norm = -0.50
+        // 3. [V3 Single-Source]: Phá lên khi Gatekeeper đang Bearish -> bị chặn NoRisingEdge (cấm chart ĐỎ mà bot vào LONG!)
         assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_knife_long, &matrix, &config, &gate_range),
+            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_range_long, &matrix, &config, &gate_range_bear),
+            MomentumGateDrop::NoRisingEdge
+        );
+
+        // 4. [V3 Single-Source]: Phá xuống khi Gatekeeper đang Bullish -> bị chặn NoRisingEdge
+        assert_eq!(
+            MomentumIgnitionScanner.diagnose_tick(&tick_s, &s_range_short, &matrix, &config, &gate_range_bull),
+            MomentumGateDrop::NoRisingEdge
+        );
+
+        // 5. RangeBound + Neutral -> NoDirectionOrNeutral
+        assert_eq!(
+            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_range_long, &matrix, &config, &gate_range_neutral),
             MomentumGateDrop::NoDirectionOrNeutral
         );
 
-        // 4. Chốt Chống Bắt Dao Rơi chiều Short: Short nhưng slope_norm = +0.50 -> (-1)*(0.50) = -0.50 < -0.35 -> VETO
-        let mut s_knife_short = default_pa1_sensors(false);
-        s_knife_short.ema_fast_macro = Arc::new(vec![2010.0; LEN]);
-        s_knife_short.ema_slow_macro = Arc::new(vec![2000.0; LEN]); // slope_norm = +0.50
-        assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick_s, &s_knife_short, &matrix, &config, &gate_range),
-            MomentumGateDrop::NoDirectionOrNeutral
-        );
-
-        // 5. Không phá Donchian trong RangeBound -> NoRisingEdge
+        // 6. Không phá Donchian trong RangeBound + Bullish -> NoRisingEdge
         let mut s_inside = default_pa1_sensors(true);
         s_inside.mom_micro_close = Arc::new(vec![2010.0; LEN]); // nằm trong [1980, 2020]
         assert_eq!(
-            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_inside, &matrix, &config, &gate_range),
+            MomentumIgnitionScanner.diagnose_tick(&tick_l, &s_inside, &matrix, &config, &gate_range_bull),
             MomentumGateDrop::NoRisingEdge
         );
     }

@@ -42,6 +42,8 @@ pub struct GateEvaluation {
     pub min_alpha_pct: f64,
     /// 🌪️ Ngưỡng cắt bão Chaos
     pub chaos_threshold: f64,
+    /// ↕️ [V3] Mức giá đường chặn `SuperTrend` thật (đã cộng bù `cum_shift` về giá gốc, `NAN` khi warmup/legacy)
+    pub dir_line: f64,
 }
 
 /// Quy đổi số phút sang số thanh nến trên khung dữ liệu gốc (`base_ms`),
@@ -275,7 +277,8 @@ fn evaluate_bar(
                       trend_direction: TrendDirection,
                       veto: Option<GateVetoReason>,
                       hyst: bool,
-                      shock: bool| GateEvaluation {
+                      shock: bool,
+                      dir_line: f64| GateEvaluation {
         regime,
         trend_direction,
         passed: veto.is_none(),
@@ -288,7 +291,14 @@ fn evaluate_bar(
         fee_floor_pct: thresholds.roundtrip_fee_pct,
         min_alpha_pct: thresholds.min_alpha_pct,
         chaos_threshold: thresholds.t_enter,
+        dir_line,
     };
+
+    let v3_sensors_ready = !sensors.gk_er_slow.is_empty();
+    let v3_er_s = sensors.gk_er_slow.get(i).copied().unwrap_or(f64::NAN);
+    let v3_er_f = sensors.gk_er_fast.get(i).copied().unwrap_or(f64::NAN);
+    let v3_st_dir = sensors.gk_st_dir.get(i).copied().unwrap_or(0);
+    let v3_st_line = sensors.gk_st_line.get(i).copied().unwrap_or(f64::NAN);
 
     // Cập nhật đồng bộ các máy trạng thái Hysteresis trên mỗi tick hợp lệ
     // để không bao giờ bị mất đồng bộ khi cổng trước phủ quyết sớm.
@@ -309,7 +319,7 @@ fn evaluate_bar(
         } else {
             MarketRegime::VolatilityFlatline
         };
-        return build_eval(regime, TrendDirection::Neutral, Some(veto), false, false);
+        return build_eval(regime, TrendDirection::Neutral, Some(veto), false, false, v3_st_line);
     }
 
     // 3. Cổng ChaosWhipsaw (Schmitt Trigger O(1) — bảo vệ mọi regime kể cả RangeBound)
@@ -320,11 +330,33 @@ fn evaluate_bar(
             Some(veto),
             is_hyst,
             false,
+            v3_st_line,
         );
     }
 
-    // 4. Cổng Gatekeeper V2 (`PA_A_FastEscape + D5_ExpER_Hyst`, fallback `G1` nếu mock unit test cũ không nạp mảng V2)
-    let (regime, trend_direction) = if v2_sensors_ready {
+    // 4. Cổng Gatekeeper V3 (`DualER` 2-State + `SuperTrend` 1-Stream), fallback `V2`/`G1` cho mock test cũ
+    let (regime, trend_direction) = if v3_sensors_ready {
+        match regime::classify_v3_dual_er_2state(
+            v3_er_s,
+            v3_er_f,
+            v3_st_dir,
+            &config.macro_regime,
+            &mut state.regime_dwell,
+            min_dwell_bars,
+        ) {
+            Some((r, d)) => (r, d),
+            None => {
+                return build_eval(
+                    MarketRegime::DataAnomaly,
+                    TrendDirection::Neutral,
+                    Some(GateVetoReason::DataAnomaly),
+                    false,
+                    false,
+                    f64::NAN,
+                );
+            }
+        }
+    } else if v2_sensors_ready {
         let base_secs = if sensors.base_bar_secs.is_finite() && sensors.base_bar_secs >= 1.0 {
             sensors.base_bar_secs
         } else {
@@ -364,7 +396,7 @@ fn evaluate_bar(
         )
     };
 
-    build_eval(regime, trend_direction, None, false, false)
+    build_eval(regime, trend_direction, None, false, false, v3_st_line)
 }
 
 /// Chuỗi thẩm định Gatekeeper được tiền tính toán tuần tự `0..len` một lần duy nhất trong `init()`,
@@ -383,12 +415,16 @@ impl PrecomputedGateSeries {
         config: &HeliosConfigV3,
     ) -> Self {
         let dwell_h = if config.macro_regime.dwell_hours.is_finite() {
-            config.macro_regime.dwell_hours.clamp(0.5, 4.0)
+            config.macro_regime.dwell_hours.clamp(0.0, 4.0)
         } else {
-            1.5
+            1.0
         };
-        let dwell_mins = (dwell_h * 60.0).round().max(1.0) as usize;
-        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(raw_data.base_bar_ms(), dwell_mins);
+        let dwell_mins = (dwell_h * 60.0).round().max(0.0) as usize;
+        let min_dwell_bars = if dwell_mins == 0 {
+            1
+        } else {
+            rolling_bars_for_minutes_from_base_ms(raw_data.base_bar_ms(), dwell_mins)
+        };
         Self::from_ohlc_with_dwell(
             &raw_data.open,
             &raw_data.high,
@@ -417,12 +453,16 @@ impl PrecomputedGateSeries {
             60_000
         };
         let dwell_h = if config.macro_regime.dwell_hours.is_finite() {
-            config.macro_regime.dwell_hours.clamp(0.5, 4.0)
+            config.macro_regime.dwell_hours.clamp(0.0, 4.0)
         } else {
-            1.5
+            1.0
         };
-        let dwell_mins = (dwell_h * 60.0).round().max(1.0) as usize;
-        let min_dwell_bars = rolling_bars_for_minutes_from_base_ms(base_ms, dwell_mins);
+        let dwell_mins = (dwell_h * 60.0).round().max(0.0) as usize;
+        let min_dwell_bars = if dwell_mins == 0 {
+            1
+        } else {
+            rolling_bars_for_minutes_from_base_ms(base_ms, dwell_mins)
+        };
         Self::from_ohlc_with_dwell(
             opens,
             highs,

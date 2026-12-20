@@ -118,6 +118,16 @@ pub struct HeliosSensors {
     /// Đáy hộp Donchian `horizon_hours` nến quá khứ (dịch 1 nến, zero look-ahead) phục vụ `PA_A_FastEscape`
     pub macro_box_lo: Arc<Vec<f64>>,
 
+    // --- Gatekeeper V3 (`DualER` 2-State + `SuperTrend` 1-Stream Closed-Bar Gap-Rebased) ---
+    /// Signed FIR Efficiency Ratio chậm trên tầm nhìn `horizon_hours` (đã nối gap Forex 48h)
+    pub gk_er_slow: Arc<Vec<f64>>,
+    /// Signed FIR Efficiency Ratio nhanh trên tầm nhìn `horizon_hours / 4` (đã nối gap Forex 48h)
+    pub gk_er_fast: Arc<Vec<f64>>,
+    /// Hướng `SuperTrend` 1 luồng nến đóng `dir_block_tf` (`+1` Bull / `-1` Bear / `0` warmup)
+    pub gk_st_dir: Arc<Vec<i8>>,
+    /// Đường chặn `SuperTrend` thật (đã cộng bù `cum_shift` về giá gốc trên Forex) phục vụ `visual_report.rs`
+    pub gk_st_line: Arc<Vec<f64>>,
+
     // --- Macro KAMA Midlines & Đồng Khung KAMA ATR (0 Gen DNA, tách riêng Trend vs Reversal) ---
     pub kama_trend: Arc<Vec<f64>>,
     pub kama_trend_atr: Arc<Vec<f64>>,
@@ -192,6 +202,10 @@ impl Default for HeliosSensors {
             macro_gk_atr: Arc::default(),
             macro_box_hi: Arc::default(),
             macro_box_lo: Arc::default(),
+            gk_er_slow: Arc::default(),
+            gk_er_fast: Arc::default(),
+            gk_st_dir: Arc::default(),
+            gk_st_line: Arc::default(),
             kama_trend: Arc::default(),
             kama_trend_atr: Arc::default(),
             kama_reversal: Arc::default(),

@@ -216,20 +216,23 @@ mod tests {
         assert!(config.indicators.vol_z_score.lookback > 0);
         assert_eq!(MatrixConfig::DNA_WIDTH, 0);
         assert_eq!(ArbiterConfig::DNA_WIDTH, 0);
-        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 8);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 7);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 7);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 23);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 21);
         assert!((config.macro_regime.trend_hysteresis_pct - 0.15).abs() < 1e-12);
         assert!((config.macro_regime.ema_fast_ratio - 0.40).abs() < 1e-12);
         assert!((config.macro_regime.ema_slow_hours - 24.0).abs() < 1e-12);
         assert!((config.macro_regime.max_trending_chop - 60.0).abs() < 1e-12);
         assert_eq!(config.macro_regime.horizon_blocks, 10);
-        assert_eq!(config.macro_regime.horizon_hours, 16);
+        assert_eq!(config.macro_regime.horizon_hours, 12);
+        assert!((config.macro_regime.trend_er_min - 0.25).abs() < 1e-12);
         assert!((config.macro_regime.trend_score_min - 0.50).abs() < 1e-12);
         assert!((config.macro_regime.range_score_min - 0.50).abs() < 1e-12);
-        assert!((config.macro_regime.dwell_hours - 1.5).abs() < 1e-12);
+        assert!((config.macro_regime.dwell_hours - 1.0).abs() < 1e-12);
+        assert_eq!(config.macro_regime.dir_block_tf, Timeframe::T15m);
+        assert!((config.macro_regime.dir_atr_mult - 2.5).abs() < 1e-12);
         assert!((config.macro_regime.escape_er_min - 0.35).abs() < 1e-12);
         assert!((config.macro_regime.dir_deadband - 0.16).abs() < 1e-12);
         assert!(config.indicators.bbands.timeframe < config.indicators.macro_timeframe);
@@ -341,13 +344,13 @@ mod tests {
         assert_eq!(TrendParams::DNA_WIDTH, 1);
         assert_eq!(NAtrParams::DNA_WIDTH, 1);
         assert_eq!(BbandsMomentumParams::DNA_WIDTH, 2);
-        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 5);
-        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 5);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
+        assert_eq!(TacticalSniperConfig::DNA_WIDTH, 4);
         assert_eq!(RiskStopParams::DNA_WIDTH, 3);
         assert_eq!(RiskManagementConfig::DNA_WIDTH, 3);
         assert_eq!(IndicatorsConfig::DNA_WIDTH, 7);
-        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 8);
-        assert_eq!(HeliosConfigV3::DNA_WIDTH, 23);
+        assert_eq!(MacroRegimeConfig::DNA_WIDTH, 7);
+        assert_eq!(HeliosConfigV3::DNA_WIDTH, 21);
 
         let ind_defs = IndicatorsConfig::parameter_defs();
         assert_eq!(ind_defs.len(), IndicatorsConfig::DNA_WIDTH);
@@ -386,11 +389,14 @@ mod tests {
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.trend_hysteresis_pct"));
         assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.horizon_blocks"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.horizon_hours"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.trend_score_min"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.range_score_min"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.trend_er_min"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.trend_score_min"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.range_score_min"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dwell_hours"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.escape_er_min"));
-        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dir_deadband"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dir_block_tf"));
+        assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.dir_atr_mult"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.escape_er_min"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "macro_regime.dir_deadband"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.chaos_veto_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "macro_regime.min_natr_friction_mult"));
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("arbiter.")));
@@ -400,7 +406,7 @@ mod tests {
         assert!(!root_defs.iter().any(|(k, _)| k.starts_with("tactical_sniper.absorption.")));
         assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.struct_sl_buffer_atr"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_clv"));
-        assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_adverse_slope"));
+        assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.max_adverse_slope"));
         assert!(!root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.vol_z_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.squeeze_threshold"));
         assert!(root_defs.iter().any(|(k, _)| k == "tactical_sniper.momentum.min_activation_score"));
@@ -498,16 +504,21 @@ mod tests {
         let bbm_defs = BbandsMomentumParams::parameter_defs();
         assert!(!bbm_defs.iter().any(|(k, _)| k == "nbdev"));
 
-        // 5. MacroRegimeConfig: 8 gen Gatekeeper V2.1 (PA_A_FastEscape + D5_ExpER_Hyst + decoupled horizon_hours)
+        // 5. MacroRegimeConfig: 7 gen Gatekeeper V3 (DualER 2-State + SuperTrend 1-Stream)
         let mr_defs = MacroRegimeConfig::parameter_defs();
-        assert_eq!(mr_defs.len(), 8);
+        assert_eq!(mr_defs.len(), 7);
+        let st_tf_def = mr_defs.iter().find(|(k, _)| k == "dir_block_tf").unwrap();
+        if let ferro_trade::optimizer::ParamDefinition::Options { values } = &st_tf_def.1 {
+            let str_values: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert_eq!(str_values, vec!["15m", "30m", "1h", "2h"]);
+        } else {
+            panic!("dir_block_tf phải là ParamDefinition::Options");
+        }
         let expected_mr_f64 = [
-            ("horizon_hours", 8.0, 28.0, Some(4.0)),
-            ("trend_score_min", 0.35, 0.75, Some(0.05)),
-            ("range_score_min", 0.35, 0.75, Some(0.05)),
-            ("dwell_hours", 0.5, 4.0, Some(0.5)),
-            ("escape_er_min", 0.20, 0.65, Some(0.05)),
-            ("dir_deadband", 0.04, 0.52, Some(0.06)),
+            ("horizon_hours", 4.0, 28.0, Some(4.0)),
+            ("trend_er_min", 0.10, 0.50, Some(0.05)),
+            ("dwell_hours", 0.0, 4.0, Some(0.5)),
+            ("dir_atr_mult", 1.5, 4.5, Some(0.5)),
             ("chaos_veto_threshold", 0.25, 0.95, None),
             ("min_natr_friction_mult", 1.00, 15.0, None),
         ];
@@ -527,10 +538,10 @@ mod tests {
             }
         }
 
-        // 6. TacticalMomentumParams: 5 gen PA 1 (min_activation_score, squeeze_threshold, max_breakout_extension_atr, min_clv, max_adverse_slope)
+        // 6. TacticalMomentumParams: 4 gen PA 1 / V3 (max_adverse_slope đã #[dna(skip)])
         let mom_defs = TacticalMomentumParams::parameter_defs();
         assert_eq!(mom_defs.len(), TacticalMomentumParams::DNA_WIDTH);
-        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 5);
+        assert_eq!(TacticalMomentumParams::DNA_WIDTH, 4);
         let expected_mom_float = [
             ("min_activation_score", 0.35, 0.80),
             ("squeeze_threshold", 0.15, 0.85),
@@ -549,7 +560,6 @@ mod tests {
         let expected_mom_stepped = [
             ("max_breakout_extension_atr", 1.50, 5.50, 0.25),
             ("min_clv", -0.15, 0.45, 0.05),
-            ("max_adverse_slope", 0.10, 0.60, 0.05),
         ];
         for (field, exp_min, exp_max, exp_step) in expected_mom_stepped {
             let def = mom_defs.iter().find(|(k, _)| k == field).unwrap();

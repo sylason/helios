@@ -80,7 +80,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!defs.iter().any(|(name, _)| name.contains("chaos_lookback")), "defs không được chứa chaos_lookback đã xóa bỏ!");
     let has_stoch_climax = defs.iter().any(|(name, _)| name.contains("stoch_climax_thresh"));
     assert!(!has_stoch_climax, "defs KHÔNG được chứa stoch_climax_thresh đã bị khai trừ!");
-    assert_eq!(width, 23, "Gatekeeper V2.1 (decoupled horizon_hours + C3 chaos skip): DNA_WIDTH phải là 23!");
+    assert_eq!(width, 21, "Gatekeeper V3 (DualER 2-State + ST 1-Stream + Momentum 1-source dir): DNA_WIDTH phải là 21!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.micro_natr")), "defs KHÔNG được còn indicators.micro_natr sau Chặng 4A PA 4D+!");
     assert!(!defs.iter().any(|(name, _)| name.contains("indicators.keltner")), "defs KHÔNG được còn indicators.keltner sau Chặng 4A PA 3B+!");
     let expected_v1b_step_genes: [(&str, f64, f64, f64); 1] = [
@@ -168,13 +168,19 @@ fn test_dna_width_and_parameter_defs_integrity() {
             other => panic!("{} phải là Range, nhận {:?}", suffix, other),
         }
     }
-    let expected_macro_step_genes: [(&str, f64, f64, f64); 6] = [
-        ("macro_regime.horizon_hours", 8.0, 28.0, 4.0),
-        ("macro_regime.trend_score_min", 0.35, 0.75, 0.05),
-        ("macro_regime.range_score_min", 0.35, 0.75, 0.05),
-        ("macro_regime.dwell_hours", 0.5, 4.0, 0.5),
-        ("macro_regime.escape_er_min", 0.20, 0.65, 0.05),
-        ("macro_regime.dir_deadband", 0.04, 0.52, 0.06),
+    let st_tf_def = defs.iter().find(|(n, _)| n.ends_with("macro_regime.dir_block_tf")).expect("Missing macro_regime.dir_block_tf");
+    match &st_tf_def.1 {
+        ferro_trade::optimizer::params::ParamDefinition::Options { values } => {
+            let svals: Vec<&str> = values.iter().filter_map(|v| v.as_str()).collect();
+            assert_eq!(svals, vec!["15m", "30m", "1h", "2h"]);
+        }
+        other => panic!("dir_block_tf phải là Options, nhận {:?}", other),
+    }
+    let expected_macro_step_genes: [(&str, f64, f64, f64); 4] = [
+        ("macro_regime.horizon_hours", 4.0, 28.0, 4.0),
+        ("macro_regime.trend_er_min", 0.10, 0.50, 0.05),
+        ("macro_regime.dwell_hours", 0.0, 4.0, 0.5),
+        ("macro_regime.dir_atr_mult", 1.5, 4.5, 0.5),
     ];
     for (suffix, exp_min, exp_max, exp_step) in expected_macro_step_genes {
         let def = defs.iter().find(|(n, _)| n.ends_with(suffix)).unwrap_or_else(|| panic!("Missing {}", suffix));
@@ -252,8 +258,8 @@ fn test_dna_width_and_parameter_defs_integrity() {
     assert!(!has_mom_adverse, "defs KHÔNG được chứa tên cũ tactical_sniper.momentum.max_adverse_force!");
     assert!(has_mom_clv, "Plan 2 Momentum PA1 phải chứa tactical_sniper.momentum.min_clv!");
     assert!(
-        defs.iter().any(|(name, _)| name == "tactical_sniper.momentum.max_adverse_slope"),
-        "Plan 2 Momentum PA1 phải chứa tactical_sniper.momentum.max_adverse_slope!"
+        !defs.iter().any(|(name, _)| name == "tactical_sniper.momentum.max_adverse_slope"),
+        "Gatekeeper V3: max_adverse_slope đã #[dna(skip)] (EXP 14D B3 == B1)!"
     );
     assert!(!has_mom_flow, "defs KHÔNG được chứa tactical_sniper.momentum.min_flow_dir ở PA1!");
     assert!(!has_matrix_adx, "defs KHÔNG được chứa matrix.adx_trend_threshold (đã loại bỏ theo TASK-MAT-07)!");
@@ -283,7 +289,7 @@ fn test_dna_width_and_parameter_defs_integrity() {
     // ⚡ [PA T1 — Soft-Lock, H-V3-07]: circuit_breaker đã đổi sang #[dna(skip)] -> không còn nằm trong DNA
     assert!(!defs.iter().any(|(name, _)| name.starts_with("circuit_breaker.")), "PA T1 Soft-Lock: circuit_breaker không được nằm trong DNA!");
 
-    assert_eq!(width, 23, "DNA_WIDTH phải là 23 chiều sau Gatekeeper V2.1!");
+    assert_eq!(width, 21, "DNA_WIDTH phải là 21 chiều sau Gatekeeper V3!");
     // Xác minh JSON ArbiterConfig cũ chứa đủ 8 trường legacy vẫn deserialize sạch 100%
     let legacy_arbiter_json = serde_json::json!({
         "min_confidence_threshold": 0.35,
@@ -396,13 +402,19 @@ fn test_dna_width_and_parameter_defs_integrity() {
     check_range("tactical_sniper.momentum.squeeze_threshold", 0.15, 0.85, None);
     check_range("tactical_sniper.momentum.max_breakout_extension_atr", 1.50, 5.50, Some(0.25));
     check_range("tactical_sniper.momentum.min_clv", -0.15, 0.45, Some(0.05));
-    check_range("tactical_sniper.momentum.max_adverse_slope", 0.10, 0.60, Some(0.05));
-    check_range("macro_regime.horizon_hours", 8.0, 28.0, Some(4.0));
-    check_range("macro_regime.trend_score_min", 0.35, 0.75, Some(0.05));
-    check_range("macro_regime.range_score_min", 0.35, 0.75, Some(0.05));
-    check_range("macro_regime.dwell_hours", 0.5, 4.0, Some(0.5));
-    check_range("macro_regime.escape_er_min", 0.20, 0.65, Some(0.05));
-    check_range("macro_regime.dir_deadband", 0.04, 0.52, Some(0.06));
+    assert!(!defs.iter().any(|(n, _)| n == "tactical_sniper.momentum.max_adverse_slope"));
+    check_range("macro_regime.horizon_hours", 4.0, 28.0, Some(4.0));
+    check_range("macro_regime.trend_er_min", 0.10, 0.50, Some(0.05));
+    check_range("macro_regime.dwell_hours", 0.0, 4.0, Some(0.5));
+    check_range("macro_regime.dir_atr_mult", 1.5, 4.5, Some(0.5));
+    for legacy_v22 in &[
+        "macro_regime.trend_score_min",
+        "macro_regime.range_score_min",
+        "macro_regime.escape_er_min",
+        "macro_regime.dir_deadband",
+    ] {
+        assert!(!defs.iter().any(|(n, _)| n == legacy_v22), "{} phải được #[dna(skip)] ở Gatekeeper V3!", legacy_v22);
+    }
     check_range("risk_management.stop_management.sl_atr_floor_mult", 1.20, 2.80, Some(0.20));
     check_range("risk_management.stop_management.arm_atr", 0.60, 2.00, Some(0.10));
     check_range("risk_management.stop_management.trail_ratio", 0.30, 0.75, Some(0.05));
@@ -653,7 +665,7 @@ fn test_all_dna_genes_min_max_boundaries_safe() {
     use ferro_trade::stats::StatItem;
 
     let width = HeliosConfigV3::DNA_WIDTH;
-    assert_eq!(width, 23, "Tổng DNA_WIDTH sau Gatekeeper V2.1 phải là 23 gen!");
+    assert_eq!(width, 21, "Tổng DNA_WIDTH sau Gatekeeper V3 phải là 21 gen!");
     let defs = HeliosConfigV3::parameter_defs();
     assert_eq!(defs.len(), width);
 
@@ -936,13 +948,10 @@ fn test_gatekeeper_v2_1_invariant_across_macro_timeframe() {
     let s4h = run_with_mtf(Timeframe::T4h);
 
     for idx in 1000..len {
-        assert_eq!(s15.sensors.macro_choppiness[idx].to_bits(), s4h.sensors.macro_choppiness[idx].to_bits(), "macro_choppiness lệch tại {}", idx);
-        assert_eq!(s15.sensors.macro_er[idx].to_bits(), s4h.sensors.macro_er[idx].to_bits(), "macro_er lệch tại {}", idx);
-        assert_eq!(s15.sensors.macro_exp_er[idx].to_bits(), s4h.sensors.macro_exp_er[idx].to_bits(), "macro_exp_er lệch tại {}", idx);
-        assert_eq!(s15.sensors.macro_linreg_slope[idx].to_bits(), s4h.sensors.macro_linreg_slope[idx].to_bits(), "macro_linreg_slope lệch tại {}", idx);
-        assert_eq!(s15.sensors.macro_gk_atr[idx].to_bits(), s4h.sensors.macro_gk_atr[idx].to_bits(), "macro_gk_atr lệch tại {}", idx);
-        assert_eq!(s15.sensors.macro_box_hi[idx].to_bits(), s4h.sensors.macro_box_hi[idx].to_bits(), "macro_box_hi lệch tại {}", idx);
-        assert_eq!(s15.sensors.macro_box_lo[idx].to_bits(), s4h.sensors.macro_box_lo[idx].to_bits(), "macro_box_lo lệch tại {}", idx);
+        assert_eq!(s15.sensors.gk_er_slow[idx].to_bits(), s4h.sensors.gk_er_slow[idx].to_bits(), "gk_er_slow lệch tại {}", idx);
+        assert_eq!(s15.sensors.gk_er_fast[idx].to_bits(), s4h.sensors.gk_er_fast[idx].to_bits(), "gk_er_fast lệch tại {}", idx);
+        assert_eq!(s15.sensors.gk_st_dir[idx], s4h.sensors.gk_st_dir[idx], "gk_st_dir lệch tại {}", idx);
+        assert_eq!(s15.sensors.gk_st_line[idx].to_bits(), s4h.sensors.gk_st_line[idx].to_bits(), "gk_st_line lệch tại {}", idx);
         assert_eq!(s15.matrix.chaos_index[idx].to_bits(), s4h.matrix.chaos_index[idx].to_bits(), "chaos_index lệch tại {}", idx);
         // Lưu ý: chỉ check `regime` & `trend_direction` khi `natr` của cả 2 khung không kẹt Flatline
         let g15 = s15.gate_timeline.get(idx).unwrap();

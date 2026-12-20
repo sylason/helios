@@ -209,163 +209,86 @@ impl SensorManager {
             },
         );
 
-        // --- Gatekeeper V2.1 Decoupled Macro Horizon (`horizon_hours` độc lập 100% với `macro_timeframe`, EXP 13F) ---
-        let (h_mins, gk_block_mins) = macro_cfg.resolve_gk_horizon_mins();
-        let gk_block_bars = ctx.rolling_bars_for_minutes(gk_block_mins).max(1);
-        let h_bars = ctx
-            .rolling_bars_for_minutes(h_mins)
-            .max(gk_block_bars.saturating_mul(6));
-        let h_blocks = (h_bars / gk_block_bars).max(6);
-        let dt_for_v2 = ctx.raw_data.datetime.clone();
-        let dt_for_er = ctx.raw_data.datetime.clone();
-        let dt_for_gk_atr = ctx.raw_data.datetime.clone();
+        // --- Gatekeeper V3 (`DualER(H, H/4)` 2-State + `SuperTrend` 1-Stream Closed-Bar Gap-Rebased) ---
+        const GK_ST_PERIOD: usize = 10;
+        let (gk_slow_mins, gk_fast_mins) = macro_cfg.resolve_gk_dual_er_mins();
+        let gk_slow_step_bars = ctx.rolling_bars_for_minutes(15).max(1);
+        let gk_fast_step_bars = ctx.rolling_bars_for_minutes(10).max(1);
+        let gk_slow_bars = ctx
+            .rolling_bars_for_minutes(gk_slow_mins)
+            .max(gk_slow_step_bars.saturating_mul(2));
+        let gk_fast_bars = ctx
+            .rolling_bars_for_minutes(gk_fast_mins)
+            .max(gk_fast_step_bars.saturating_mul(2));
+        let dt_for_v3_slow = ctx.raw_data.datetime.clone();
+        let dt_for_v3_fast = ctx.raw_data.datetime.clone();
 
-        s.macro_gk_atr = ctx.add_rolling_indicator_typed(
-            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
-            IndicatorType::Custom {
-                name: format!("ContMacroGkATR_GapClamped({gk_block_bars},14)"),
-                params: Vec::new(),
-            },
-            gk_block_bars.saturating_mul(2),
-            move |inputs| {
-                let len = inputs[0].len();
-                vec![
-                    ferro_trade::indicators::calculate::bulk::rolling_macro_atr_gap_clamped(
-                        &dt_for_gk_atr,
-                        inputs[0],
-                        inputs[1],
-                        inputs[2],
-                        gk_block_bars,
-                        MACRO_TREND_ATR_PERIOD,
-                    )
-                    .unwrap_or_else(|_| vec![f64::NAN; len]),
-                ]
-            },
-        );
-
-        s.macro_choppiness = ctx.add_rolling_indicator_typed(
-            &[DataColumn::High, DataColumn::Low, DataColumn::Close],
-            IndicatorType::Custom {
-                name: format!("ContMacroChopBlock({gk_block_bars},{h_blocks})"),
-                params: Vec::new(),
-            },
-            h_bars,
-            move |inputs| {
-                let len = inputs[0].len();
-                vec![
-                    ferro_trade::indicators::calculate::bulk::rolling_choppiness_block(
-                        inputs[0],
-                        inputs[1],
-                        inputs[2],
-                        gk_block_bars,
-                        h_blocks,
-                    )
-                    .unwrap_or_else(|_| vec![f64::NAN; len]),
-                ]
-            },
-        );
-
-        s.macro_er = ctx.add_rolling_indicator_typed(
+        s.gk_er_slow = ctx.add_rolling_indicator_typed(
             &[DataColumn::Close],
             IndicatorType::Custom {
-                name: format!("ContMacroER({gk_block_bars},{h_bars})"),
+                name: format!("ContGkV3ErSlow_Gap({gk_slow_step_bars},{gk_slow_bars})"),
                 params: Vec::new(),
             },
-            h_bars,
+            gk_slow_bars,
             move |inputs| {
                 let len = inputs[0].len();
                 vec![
-                    ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir(
+                    ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir_gap_guarded(
+                        &dt_for_v3_slow,
                         inputs[0],
-                        gk_block_bars,
-                        h_bars,
+                        gk_slow_step_bars,
+                        gk_slow_bars,
                     )
                     .unwrap_or_else(|_| vec![f64::NAN; len]),
                 ]
             },
         );
 
-        let exp_step_mins = (gk_block_mins / 4).clamp(5, 15);
-        let exp_step_bars = ctx.rolling_bars_for_minutes(exp_step_mins).max(1);
-        let exp_span_bars = (h_bars / 3).max(4);
-        s.macro_exp_er = ctx.add_rolling_indicator_typed(
+        s.gk_er_fast = ctx.add_rolling_indicator_typed(
             &[DataColumn::Close],
             IndicatorType::Custom {
-                name: format!("ContMacroExpER({exp_step_bars},{exp_span_bars})"),
+                name: format!("ContGkV3ErFast_Gap({gk_fast_step_bars},{gk_fast_bars})"),
                 params: Vec::new(),
             },
-            exp_span_bars,
+            gk_fast_bars,
             move |inputs| {
                 let len = inputs[0].len();
                 vec![
-                    ferro_trade::indicators::calculate::bulk::exp_signed_efficiency_gap_guarded(
-                        &dt_for_er,
+                    ferro_trade::indicators::calculate::bulk::efficiency_ratio_signed_fir_gap_guarded(
+                        &dt_for_v3_fast,
                         inputs[0],
-                        exp_step_bars,
-                        exp_span_bars,
+                        gk_fast_step_bars,
+                        gk_fast_bars,
                     )
                     .unwrap_or_else(|_| vec![f64::NAN; len]),
                 ]
             },
         );
 
-        s.macro_linreg_slope = ctx.add_rolling_indicator_typed(
-            &[DataColumn::Close],
-            IndicatorType::Custom {
-                name: format!("ContMacroLinRegSlope({h_bars})"),
-                params: Vec::new(),
-            },
-            h_bars,
-            move |inputs| {
-                let len = inputs[0].len();
-                vec![
-                    ferro_trade::indicators::calculate::bulk::rolling_linreg_slope_gap_guarded(
-                        &dt_for_v2,
-                        inputs[0],
-                        h_bars,
-                    )
-                    .unwrap_or_else(|_| vec![f64::NAN; len]),
-                ]
-            },
-        );
-
-        s.macro_box_hi = ctx.add_rolling_indicator_typed(
-            &[DataColumn::High],
-            IndicatorType::Custom {
-                name: format!("ContMacroBoxHiPrev({h_bars})"),
-                params: Vec::new(),
-            },
-            h_bars,
-            move |inputs| {
-                let hi = inputs[0];
-                let len = hi.len();
-                let raw_hi = ferro_trade::backtest::rolling_horizon::sliding_window_max(hi, h_bars);
-                let mut shifted = vec![f64::NAN; len];
-                if len > h_bars {
-                    shifted[h_bars..].copy_from_slice(&raw_hi[h_bars - 1..len - 1]);
-                }
-                vec![shifted]
-            },
-        );
-
-        s.macro_box_lo = ctx.add_rolling_indicator_typed(
-            &[DataColumn::Low],
-            IndicatorType::Custom {
-                name: format!("ContMacroBoxLoPrev({h_bars})"),
-                params: Vec::new(),
-            },
-            h_bars,
-            move |inputs| {
-                let lo = inputs[0];
-                let len = lo.len();
-                let raw_lo = ferro_trade::backtest::rolling_horizon::sliding_window_min(lo, h_bars);
-                let mut shifted = vec![f64::NAN; len];
-                if len > h_bars {
-                    shifted[h_bars..].copy_from_slice(&raw_lo[h_bars - 1..len - 1]);
-                }
-                vec![shifted]
-            },
-        );
+        let st_tf = macro_cfg.dir_block_tf;
+        let st_tf_ms = st_tf.to_ms();
+        let st_mult = if macro_cfg.dir_atr_mult.is_finite() {
+            macro_cfg.dir_atr_mult.clamp(0.5, 10.0)
+        } else {
+            2.5
+        };
+        let (st_dir_vec, st_line_vec) =
+            ferro_trade::indicators::calculate::bulk::supertrend_closed_bar_1stream_gap_guarded(
+                &ctx.raw_data.datetime,
+                &ctx.raw_data.open,
+                &ctx.raw_data.high,
+                &ctx.raw_data.low,
+                &ctx.raw_data.close,
+                st_tf_ms,
+                GK_ST_PERIOD,
+                st_mult,
+            )
+            .unwrap_or_else(|_| {
+                let n = ctx.raw_data.close.len();
+                (vec![0i8; n], vec![f64::NAN; n])
+            });
+        s.gk_st_dir = std::sync::Arc::new(st_dir_vec);
+        s.gk_st_line = std::sync::Arc::new(st_line_vec);
 
         let ef_series = s.ema_fast_macro.clone();
         let es_series = s.ema_slow_macro.clone();

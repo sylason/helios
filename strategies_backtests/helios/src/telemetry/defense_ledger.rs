@@ -34,6 +34,8 @@ pub struct GatekeeperZoneRecord {
     pub start_ts: i64,
     pub end_ts: i64,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -142,6 +144,8 @@ pub struct DefenseLedger {
     prev_regime_zone: Option<(&'static str, usize, i64, usize, i64)>,
     /// [DT-03]: Slot độc lập theo dõi hướng `Bull/Bear` (`DIR_BULL` / `DIR_BEAR`) xuyên suốt cả Trending lẫn RangeBound
     prev_direction_zone: Option<(&'static str, usize, i64, usize, i64)>,
+    /// [V3 / DT-V3-02]: Run-encoded mức giá `SuperTrend` thật (`DIR_LINE`, chỉ tách đoạn khi giá đổi)
+    prev_dir_line_zone: Option<(f64, usize, i64, usize, i64)>,
     /// Bộ công tắc cô lập Scanner đang áp dụng (đồng bộ hiển thị Heartbeat)
     pub active_scanners: ActiveScanners,
     /// Dải Scanner Ribbon (`Triggered`) đang mở liên tiếp cho từng Scanner [start_bar, start_ts, last_bar, last_ts]
@@ -221,6 +225,7 @@ impl DefenseLedger {
                 start_ts,
                 end_ts,
                 reason: reason.to_string(),
+                value: None,
             });
         }
     }
@@ -233,6 +238,20 @@ impl DefenseLedger {
                 start_ts,
                 end_ts,
                 reason: reason.to_string(),
+                value: None,
+            });
+        }
+    }
+
+    fn close_open_dir_line_zone(&mut self) {
+        if let Some((val, start_bar, start_ts, end_bar, end_ts)) = self.prev_dir_line_zone.take() {
+            self.zones.push(GatekeeperZoneRecord {
+                start_bar,
+                end_bar,
+                start_ts,
+                end_ts,
+                reason: "DIR_LINE".to_string(),
+                value: Some(val),
             });
         }
     }
@@ -249,6 +268,7 @@ impl DefenseLedger {
                     start_ts,
                     end_ts,
                     reason: scanner_ribbon_label(id).to_string(),
+                    value: None,
                 });
             }
         }
@@ -279,6 +299,7 @@ impl DefenseLedger {
         if !gate_eval.passed {
             self.close_open_regime_zone();
             self.close_open_direction_zone();
+            self.close_open_dir_line_zone();
             let reason = gate_eval.veto_reason?;
 
             let is_new_veto = match self.prev_gate_veto {
@@ -291,6 +312,7 @@ impl DefenseLedger {
                         start_ts: self.veto_start_ts,
                         end_ts: self.veto_last_ts,
                         reason: old_reason.as_str().to_string(),
+                        value: None,
                     });
                     self.veto_start_bar = current_bar;
                     self.veto_start_ts = current_ts;
@@ -414,6 +436,25 @@ impl DefenseLedger {
                 self.close_open_direction_zone();
             }
 
+            // [V3 / DT-V3-02]: Ghi nhận run-encoded mức giá đường SuperTrend thật (giá > 0.0, bỏ qua 0.0 từ Default::default())
+            if gate_eval.dir_line.is_finite() && gate_eval.dir_line > 0.0 {
+                let v = gate_eval.dir_line;
+                match self.prev_dir_line_zone {
+                    Some((old_v, sb, st, _, _)) if (old_v - v).abs() <= 1e-12 => {
+                        self.prev_dir_line_zone = Some((old_v, sb, st, current_bar, current_ts));
+                    }
+                    Some(_) => {
+                        self.close_open_dir_line_zone();
+                        self.prev_dir_line_zone = Some((v, current_bar, current_ts, current_bar, current_ts));
+                    }
+                    None => {
+                        self.prev_dir_line_zone = Some((v, current_bar, current_ts, current_bar, current_ts));
+                    }
+                }
+            } else {
+                self.close_open_dir_line_zone();
+            }
+
             if let Some(prev) = self.prev_gate_veto.take() {
                 // Sự kiện cạnh xuống (Falling Edge): Bão vừa tan, thị trường ổn định trở lại.
                 // Kết hợp `active_veto_bars` (đúng trên Live Sliding Window) và hiệu bar index (đúng khi skip bar).
@@ -436,6 +477,7 @@ impl DefenseLedger {
                     start_ts: self.veto_start_ts,
                     end_ts: self.veto_last_ts,
                     reason: prev.as_str().to_string(),
+                    value: None,
                 });
 
                 Some(format!(
@@ -575,6 +617,7 @@ impl DefenseLedger {
                 start_ts,
                 end_ts,
                 reason: reason.to_string(),
+                value: None,
             });
         }
         if let Some((reason, start_bar, start_ts, end_bar, end_ts)) = self.prev_direction_zone {
@@ -584,6 +627,17 @@ impl DefenseLedger {
                 start_ts,
                 end_ts,
                 reason: reason.to_string(),
+                value: None,
+            });
+        }
+        if let Some((val, start_bar, start_ts, end_bar, end_ts)) = self.prev_dir_line_zone {
+            all_zones.push(GatekeeperZoneRecord {
+                start_bar,
+                end_bar,
+                start_ts,
+                end_ts,
+                reason: "DIR_LINE".to_string(),
+                value: Some(val),
             });
         }
         for id in ScannerId::ALL {
@@ -597,6 +651,7 @@ impl DefenseLedger {
                     start_ts,
                     end_ts,
                     reason: scanner_ribbon_label(id).to_string(),
+                    value: None,
                 });
             }
         }
@@ -607,6 +662,7 @@ impl DefenseLedger {
                 start_ts: self.veto_start_ts,
                 end_ts: self.veto_last_ts,
                 reason: active_reason.as_str().to_string(),
+                value: None,
             });
         }
         serde_json::to_string(&all_zones).unwrap_or_else(|_| "[]".to_string())
@@ -749,6 +805,7 @@ impl DefenseLedger {
                     start_ts,
                     end_ts,
                     reason: scanner_ribbon_label(id).to_string(),
+                    value: None,
                 });
             }
         }

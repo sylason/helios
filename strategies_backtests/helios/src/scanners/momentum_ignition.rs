@@ -100,7 +100,6 @@ impl MomentumIgnitionScanner {
             || !mom_cfg.min_activation_score.is_finite()
             || !mom_cfg.max_breakout_extension_atr.is_finite()
             || !mom_cfg.min_clv.is_finite()
-            || !mom_cfg.max_adverse_slope.is_finite()
             || !sensors.bb_mom_nbdev.is_finite()
             || sensors.bb_mom_nbdev <= 0.0
         {
@@ -163,13 +162,15 @@ impl MomentumIgnitionScanner {
         }
 
         // =====================================================================
-        // CỔNG 1C & 2: ĐỊNH TUYẾN HƯỚNG, CHỐNG BẮT DAO RƠI & PHANH ĐUỔI EMA
+        // CỔNG 1C & 2: ĐỊNH TUYẾN 1 NGUỒN SỰ THẬT TỪ GATEKEEPER & PHANH ĐUỔI EMA
+        // [Gatekeeper V3 / EXP 14D]: Trong CẢ `Trending` lẫn `RangeBound`, MomentumIgnition
+        // bắt buộc đánh thuận `gate_eval.trend_direction` (`SuperTrend` 1-stream), bỏ hẳn
+        // `slope_norm` / `max_adverse_slope` trùng lặp (`B3 == B1` tuyệt đối).
         // =====================================================================
-        let slope_norm = (ef - es) / atr_mac;
         let dc_mid = 0.5 * (dc_u + dc_l);
 
         let (allowed_side, side, break_dist) = match gate_eval.regime {
-            MarketRegime::Trending => {
+            MarketRegime::Trending | MarketRegime::RangeBound => {
                 let (sig, s_val) = match gate_eval.trend_direction {
                     TrendDirection::Bullish => (SignalType::Long, 1.0),
                     TrendDirection::Bearish => (SignalType::Short, -1.0),
@@ -194,21 +195,6 @@ impl MomentumIgnitionScanner {
                 };
                 if !anchor_safe {
                     record_drop(&mut diag, MomentumGateDrop::InvalidOrWarmup);
-                    return None;
-                }
-                (sig, s_val, b_dist)
-            }
-            MarketRegime::RangeBound => {
-                let (sig, s_val, b_dist) = if micro_close > dc_u && dc_mid < close {
-                    (SignalType::Long, 1.0, micro_close - dc_u)
-                } else if micro_close < dc_l && dc_mid > close {
-                    (SignalType::Short, -1.0, dc_l - micro_close)
-                } else {
-                    record_drop(&mut diag, MomentumGateDrop::NoRisingEdge);
-                    return None;
-                };
-                if s_val * slope_norm < -mom_cfg.max_adverse_slope {
-                    record_drop(&mut diag, MomentumGateDrop::NoDirectionOrNeutral);
                     return None;
                 }
                 (sig, s_val, b_dist)
