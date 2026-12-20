@@ -259,7 +259,9 @@ pub fn classify_pa_a_fast_escape_with_dir(
         }
     }
 
-    let dir = state.dir_hyst.update(exp_er, cfg.dir_deadband, md);
+    // [DT-V22 / Probe 6 assets]: Tách `dir_hyst` khỏi `dwell_hours` của `Regime` (truyền `min_dwell = 1`),
+    // vì `exp_er` + `Schmitt dir_deadband` đã đủ mượt để chống giật mà không gây trễ kép.
+    let dir = state.dir_hyst.update(exp_er, cfg.dir_deadband, 1);
     (state.regime_dwell.regime, dir)
 }
 

@@ -427,10 +427,12 @@ impl SensorManager {
                 ]
             },
         );
+        // [DT-V22 / Probe 6 assets]: Tỷ lệ chuẩn `1:10` (`5` vs `50` = EMA `75m` / `750m` trên `30m` TR)
+        // để bung trọn thang `[0.0 .. 1.0]` khớp `chaos_veto_threshold ∈ [0.25..0.95]` (thay `1:2` cũ có Max=0.46!).
         s.micro_chaos_atr_long = ctx.add_rolling_indicator_typed(
             &[DataColumn::High, DataColumn::Low, DataColumn::Close],
             IndicatorType::Custom {
-                name: format!("ContChaosC3Long_GapClamped({c3_block_bars},10)"),
+                name: format!("ContChaosC3Long_GapClamped({c3_block_bars},50)"),
                 params: Vec::new(),
             },
             c3_block_bars.saturating_mul(2),
@@ -443,7 +445,7 @@ impl SensorManager {
                         inputs[1],
                         inputs[2],
                         c3_block_bars,
-                        10,
+                        50,
                     )
                     .unwrap_or_else(|_| vec![f64::NAN; len]),
                 ]
