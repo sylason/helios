@@ -1018,8 +1018,34 @@ r#"<!DOCTYPE html>
         candleSeries.setData(candleData);
         candleSeries.setMarkers(markersData);
 
+        // Helper tách các đoạn liên tục thành nhiều LineSeries rời để LightweightCharts v4.2
+        // TUYỆT ĐỐI không nối dây thẳng xuyên qua khoảng nghỉ (fix bug Bull/Bear & Trailing SL kéo ngang).
+        function addSegmentedLines(data, options) {{
+            const segs = [];
+            let cur = [];
+            for (let i = 0; i < data.length; i++) {{
+                const pt = data[i];
+                if (pt && pt.value !== undefined && pt.value !== null && Number.isFinite(pt.value)) {{
+                    cur.push(pt);
+                }} else if (cur.length > 0) {{
+                    const s = mainChart.addLineSeries(options);
+                    s.setData(cur);
+                    segs.push(s);
+                    cur = [];
+                }}
+            }}
+            if (cur.length > 0) {{
+                const s = mainChart.addLineSeries(options);
+                s.setData(cur);
+                segs.push(s);
+            }}
+            return {{
+                applyOptions: (opts) => segs.forEach(s => s.applyOptions(opts)),
+            }};
+        }}
+
         // Direction Bias SuperTrend Lines (Xanh #22c55e dưới nến = Bull, Đỏ #f43f5e trên nến = Bear)
-        const dirBullSeries = mainChart.addLineSeries({{
+        const dirBullSeries = addSegmentedLines(dirBullData, {{
             color: '#22c55e',
             lineWidth: 2,
             priceLineVisible: false,
@@ -1030,9 +1056,8 @@ r#"<!DOCTYPE html>
                 minMove: {min_move_str},
             }},
         }});
-        dirBullSeries.setData(dirBullData);
 
-        const dirBearSeries = mainChart.addLineSeries({{
+        const dirBearSeries = addSegmentedLines(dirBearData, {{
             color: '#f43f5e',
             lineWidth: 2,
             priceLineVisible: false,
@@ -1043,10 +1068,9 @@ r#"<!DOCTYPE html>
                 minMove: {min_move_str},
             }},
         }});
-        dirBearSeries.setData(dirBearData);
 
-        // Trailing SL SuperTrend Lines (Xanh = Long dưới nến, Đỏ = Short trên nến, whitespace ngắt đoạn giữa các lệnh)
-        const tslLongSeries = mainChart.addLineSeries({{
+        // Trailing SL SuperTrend Lines (Xanh = Long dưới nến, Đỏ = Short trên nến, tách rời từng lệnh)
+        const tslLongSeries = addSegmentedLines(tslLongData, {{
             color: '#22c55e',
             lineWidth: 2,
             lineType: LightweightCharts.LineType.WithSteps,
@@ -1058,9 +1082,8 @@ r#"<!DOCTYPE html>
                 minMove: {min_move_str},
             }},
         }});
-        tslLongSeries.setData(tslLongData);
 
-        const tslShortSeries = mainChart.addLineSeries({{
+        const tslShortSeries = addSegmentedLines(tslShortData, {{
             color: '#ef4444',
             lineWidth: 2,
             lineType: LightweightCharts.LineType.WithSteps,
@@ -1072,7 +1095,6 @@ r#"<!DOCTYPE html>
                 minMove: {min_move_str},
             }},
         }});
-        tslShortSeries.setData(tslShortData);
 
         // Volume Series
         const volumeSeries = mainChart.addHistogramSeries({{
