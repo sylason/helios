@@ -8,11 +8,7 @@ edition = "2021"
 ferro_trade = { path = "../../ferro_trade" }
 
 chrono = { version = "0.4", features = ["serde"] }
-lazy_static = "1.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0" 
-strum = "0.27.2"
-strum_macros = "0.27.2"
-toml = "0.8" 
 tracing = "0.1"
 smallvec = "1.13"
